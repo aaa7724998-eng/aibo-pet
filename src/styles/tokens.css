@@ -1,0 +1,87 @@
+:root {
+  --bg-page: #faf6f0;
+  --bg-room: #f3ece2;
+  --bg-card: #fffdf9;
+  --bg-subtle: #efe7dc;
+  --bg-bubble-pet: #ffffff;
+  --bg-bubble-user: #e88972;
+
+  --ink-primary: #2d2622;
+  --ink-secondary: #675d56;
+  --ink-muted: #978b82;
+  --ink-on-accent: #fffcf9;
+
+  --accent: #d97862;
+  --accent-hover: #c4644e;
+  --accent-soft: #f7e4dc;
+  --accent-warm: #e8b57d;
+
+  --border-soft: rgba(74, 57, 45, 0.1);
+  --border-strong: rgba(74, 57, 45, 0.18);
+
+  --shadow-sm: 0 2px 8px rgba(66, 48, 36, 0.05);
+  --shadow-md: 0 10px 30px rgba(66, 48, 36, 0.08);
+  --shadow-lg: 0 18px 48px rgba(45, 32, 24, 0.14);
+
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 24px;
+  --radius-pill: 999px;
+
+  --font-sans: 'Noto Sans TC', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: 'Zen Maru Gothic', 'Noto Sans TC', sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='system'] {
+    --bg-page: #181513;
+    --bg-room: #211d1a;
+    --bg-card: #282320;
+    --bg-subtle: #312b27;
+    --bg-bubble-pet: #2d2824;
+    --bg-bubble-user: #c96f5a;
+
+    --ink-primary: #f4eee8;
+    --ink-secondary: #bfb5ac;
+    --ink-muted: #8a7f76;
+    --ink-on-accent: #fffaf6;
+
+    --accent: #e18873;
+    --accent-hover: #eb9a86;
+    --accent-soft: rgba(225, 136, 115, 0.16);
+    --accent-warm: #d4a16a;
+
+    --border-soft: rgba(244, 238, 232, 0.08);
+    --border-strong: rgba(244, 238, 232, 0.16);
+
+    --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.25);
+    --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.35);
+    --shadow-lg: 0 20px 52px rgba(0, 0, 0, 0.5);
+  }
+}
+
+:root[data-theme='dark'] {
+  --bg-page: #181513;
+  --bg-room: #211d1a;
+  --bg-card: #282320;
+  --bg-subtle: #312b27;
+  --bg-bubble-pet: #2d2824;
+  --bg-bubble-user: #c96f5a;
+
+  --ink-primary: #f4eee8;
+  --ink-secondary: #bfb5ac;
+  --ink-muted: #8a7f76;
+  --ink-on-accent: #fffaf6;
+
+  --accent: #e18873;
+  --accent-hover: #eb9a86;
+  --accent-soft: rgba(225, 136, 115, 0.16);
+  --accent-warm: #d4a16a;
+
+  --border-soft: rgba(244, 238, 232, 0.08);
+  --border-strong: rgba(244, 238, 232, 0.16);
+
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.25);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.35);
+  --shadow-lg: 0 20px 52px rgba(0, 0, 0, 0.5);
+}
