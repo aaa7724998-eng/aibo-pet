@@ -1,10 +1,21 @@
 import { DEFAULT_SETTINGS } from '../config/models'
 import type { PetAppState } from '../types/pet'
 
-const STORAGE_KEY = 'aibo_pet_state_v1'
-const CURRENT_VERSION = 1
+const DB_NAME = 'aibo_pet_db'
+const STORE_NAME = 'state'
+const STATE_KEY = 'main_v2'
+const LEGACY_LS_KEY = 'aibo_pet_state_v1'
+const CURRENT_VERSION = 2
+
+export function getLocalDateKey(now = new Date()): string {
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
 
 export function createInitialPetState(now = Date.now()): PetAppState {
+  const todayKey = getLocalDateKey(new Date(now))
   return {
     version: CURRENT_VERSION,
     settings: { ...DEFAULT_SETTINGS },
@@ -22,56 +33,204 @@ export function createInitialPetState(now = Date.now()): PetAppState {
     },
     memories: [],
     turns: [],
+    weather: {
+      current: null,
+      manualCity: '',
+      accessoryMode: 'auto',
+    },
+    hydration: {
+      dateKey: todayKey,
+      todayMl: 0,
+      goalMl: 2000,
+      cupsToday: 0,
+      lastDrinkAt: null,
+    },
+    pomodoro: {
+      dateKey: todayKey,
+      todaySessions: 0,
+      todayMinutes: 0,
+      focusPresetMin: 25,
+    },
   }
 }
 
-export function loadPetState(): PetAppState {
+export function mergeWithDefaults(raw: Partial<PetAppState> | null | undefined): PetAppState {
   const base = createInitialPetState()
-  if (typeof window === 'undefined') return base
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY)
-    if (!raw) return base
-    const parsed = JSON.parse(raw) as Partial<PetAppState>
-    if (!parsed || typeof parsed !== 'object') return base
-    return {
-      version: CURRENT_VERSION,
-      settings: {
-        ...base.settings,
-        ...(parsed.settings ?? {}),
-      },
-      pet: {
-        ...base.pet,
-        ...(parsed.pet ?? {}),
-        pendingTouchHint: parsed.pet?.pendingTouchHint ?? null,
-      },
-      memories: Array.isArray(parsed.memories) ? parsed.memories : [],
-      turns: Array.isArray(parsed.turns)
-        ? parsed.turns.filter((t) => !t.isPending).slice(-80)
-        : [],
-    }
-  } catch {
-    return base
+  if (!raw || typeof raw !== 'object') return base
+
+  const todayKey = getLocalDateKey()
+  const rawHydration = raw.hydration
+  const hydration =
+    rawHydration && rawHydration.dateKey === todayKey
+      ? { ...base.hydration, ...rawHydration }
+      : { ...base.hydration, goalMl: rawHydration?.goalMl ?? base.hydration.goalMl, dateKey: todayKey }
+
+  const rawPomodoro = raw.pomodoro
+  const pomodoro =
+    rawPomodoro && rawPomodoro.dateKey === todayKey
+      ? { ...base.pomodoro, ...rawPomodoro }
+      : {
+          ...base.pomodoro,
+          focusPresetMin: rawPomodoro?.focusPresetMin ?? base.pomodoro.focusPresetMin,
+          dateKey: todayKey,
+        }
+
+  return {
+    version: CURRENT_VERSION,
+    settings: {
+      ...base.settings,
+      ...(raw.settings ?? {}),
+    },
+    pet: {
+      ...base.pet,
+      ...(raw.pet ?? {}),
+      pendingTouchHint: raw.pet?.pendingTouchHint ?? null,
+    },
+    memories: Array.isArray(raw.memories) ? raw.memories : [],
+    turns: Array.isArray(raw.turns)
+      ? raw.turns.filter((t) => !t.isPending).slice(-120)
+      : [],
+    weather: {
+      ...base.weather,
+      ...(raw.weather ?? {}),
+    },
+    hydration,
+    pomodoro,
   }
 }
 
-export function savePetState(state: PetAppState): void {
-  if (typeof window === 'undefined') return
-  try {
-    const toPersist: PetAppState = {
-      ...state,
-      turns: state.turns.filter((t) => !t.isPending).slice(-80),
+function openDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null)
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(DB_NAME, 1)
+      req.onupgradeneeded = () => {
+        const db = req.result
+        if (!db.objectStoreNames.contains(STORE_NAME)) {
+          db.createObjectStore(STORE_NAME)
+        }
+      }
+      req.onsuccess = () => resolve(req.result)
+      req.onerror = () => resolve(null)
+    } catch {
+      resolve(null)
     }
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(toPersist))
+  })
+}
+
+export function loadPetStateSyncFallback(): PetAppState {
+  if (typeof window === 'undefined') return createInitialPetState()
+  try {
+    const raw = window.localStorage.getItem(LEGACY_LS_KEY)
+    if (!raw) return createInitialPetState()
+    return mergeWithDefaults(JSON.parse(raw) as Partial<PetAppState>)
   } catch {
-    // ignore storage quota errors
+    return createInitialPetState()
   }
 }
 
-export function clearPetStorage(): void {
-  if (typeof window === 'undefined') return
-  try {
-    window.localStorage.removeItem(STORAGE_KEY)
-  } catch {
-    // ignore
+export async function loadPetStateAsync(): Promise<PetAppState> {
+  const db = await openDb()
+  if (db) {
+    try {
+      const persisted = await new Promise<Partial<PetAppState> | null>((resolve) => {
+        const tx = db.transaction(STORE_NAME, 'readonly')
+        const req = tx.objectStore(STORE_NAME).get(STATE_KEY)
+        req.onsuccess = () => resolve((req.result as Partial<PetAppState>) ?? null)
+        req.onerror = () => resolve(null)
+      })
+      if (persisted) {
+        return mergeWithDefaults(persisted)
+      }
+    } catch {
+      // fall through to legacy localStorage
+    }
   }
+  return loadPetStateSyncFallback()
+}
+
+export async function savePetStateAsync(state: PetAppState): Promise<void> {
+  const cleanState: PetAppState = {
+    ...state,
+    turns: state.turns.filter((t) => !t.isPending).slice(-120),
+  }
+
+  const db = await openDb()
+  if (db) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite')
+        tx.objectStore(STORE_NAME).put(cleanState, STATE_KEY)
+        tx.oncomplete = () => resolve()
+        tx.onerror = () => reject(tx.error)
+      })
+      return
+    } catch {
+      // fallback to localStorage without images if IDB fails
+    }
+  }
+
+  if (typeof window !== 'undefined') {
+    try {
+      const compactFallback: PetAppState = {
+        ...cleanState,
+        turns: cleanState.turns.slice(-60).map((t) => ({ ...t, images: undefined })),
+      }
+      window.localStorage.setItem(LEGACY_LS_KEY, JSON.stringify(compactFallback))
+    } catch {
+      // ignore quota errors
+    }
+  }
+}
+
+export async function clearPetStorageAsync(): Promise<void> {
+  const db = await openDb()
+  if (db) {
+    try {
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite')
+        tx.objectStore(STORE_NAME).delete(STATE_KEY)
+        tx.oncomplete = () => resolve()
+        tx.onerror = () => resolve()
+      })
+    } catch {
+      // ignore
+    }
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.removeItem(LEGACY_LS_KEY)
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function exportPetBackupJson(state: PetAppState): string {
+  // Strip API keys from exported backup for user safety
+  const safeCopy: PetAppState = {
+    ...state,
+    settings: {
+      ...state.settings,
+      geminiApiKey: '',
+      compatApiKey: '',
+    },
+    turns: state.turns.filter((t) => !t.isPending),
+  }
+  return JSON.stringify(safeCopy, null, 2)
+}
+
+export function parsePetBackupJson(rawText: string, currentSettings: PetAppState['settings']): PetAppState {
+  const parsed = JSON.parse(rawText) as Partial<PetAppState>
+  if (!parsed || typeof parsed !== 'object' || !parsed.pet) {
+    throw new Error('備份檔格式不正確，找不到 Aibo 的資料。')
+  }
+  const merged = mergeWithDefaults(parsed)
+  // Preserve current API keys if backup stripped them
+  merged.settings = {
+    ...merged.settings,
+    geminiApiKey: merged.settings.geminiApiKey || currentSettings.geminiApiKey,
+    compatApiKey: merged.settings.compatApiKey || currentSettings.compatApiKey,
+  }
+  return merged
 }

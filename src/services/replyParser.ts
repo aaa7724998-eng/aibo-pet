@@ -1,5 +1,23 @@
 import type { ExpressionId } from '../types/pet'
 
+const STAGE_DIRECTION_VERB_RE =
+  /歪頭|探頭|低頭|點頭|搖頭|眨眼|看你|望著|輕笑|偷笑|微笑|嘆氣|呼氣|轉身|靠近|縮起|趴下|耳朵|尾巴|小聲|語氣|眼神|動作/
+
+/**
+ * Strips stray leading/standalone theatrical stage-direction parentheses (e.g. `（歪頭看你）`)
+ * if a lightweight model slips back into roleplay narration, while leaving natural spoken text intact.
+ */
+function stripStageDirections(text: string): string {
+  return text
+    .replace(/^[（(]([^）)]{2,24})[）)]\s*/g, (full, inner: string) =>
+      STAGE_DIRECTION_VERB_RE.test(inner) ? '' : full
+    )
+    .replace(/\s*[（(]([^）)]{2,24})[）)]$/g, (full, inner: string) =>
+      STAGE_DIRECTION_VERB_RE.test(inner) ? '' : full
+    )
+    .trim()
+}
+
 /**
  * Splits a raw model reply into 1-3 short LINE-style spoken bubbles.
  * Strips accidental AI formatting (bold stars, stray [OS] tags, leading bullets, stage-direction noise)
@@ -34,9 +52,9 @@ export function parsePetReply(raw: string): string[] {
     }
   }
 
-  // Strip leading markdown list markers if a lightweight model slips them in
+  // Strip leading markdown list markers and stray theatrical stage directions
   parts = parts
-    .map((p) => p.replace(/^[-•*]\s+/, '').trim())
+    .map((p) => stripStageDirections(p.replace(/^[-•*]\s+/, '').trim()))
     .filter(Boolean)
 
   // Cap at 3 bubbles by merging overflow into the 3rd bubble so replies stay tidy

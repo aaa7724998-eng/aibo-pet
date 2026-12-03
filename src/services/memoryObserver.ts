@@ -1,9 +1,16 @@
 import { hasConfiguredKey } from '../config/models'
 import type { MemoryNote, PetSettings } from '../types/pet'
 import { callLightweightText } from './aiClient'
+import { embedTextForMemory } from './vectorMemory'
+
+export interface ExtractedMemory {
+  text: string
+  embedding?: number[]
+  embeddingModel?: string
+}
 
 export interface BackgroundObserveResult {
-  newMemories: string[]
+  newMemories: ExtractedMemory[]
   detectedOwnerName?: string
   bondDelta: number
 }
@@ -43,7 +50,7 @@ function localDemoObserve(
   currentOwnerName: string
 ): BackgroundObserveResult {
   const clean = userText.trim()
-  const newMemories: string[] = []
+  const newMemories: ExtractedMemory[] = []
   let detectedOwnerName: string | undefined
 
   const nameMatch = clean.match(/(?:我叫|叫我|我是)([^\s，。！!？?]{1,6})/)
@@ -54,13 +61,13 @@ function localDemoObserve(
   const likeMatch = clean.match(/我(?:很|超|最)?喜歡([^，。！!？?]{2,16})/)
   if (likeMatch?.[1]) {
     const note = `喜歡${likeMatch[1].trim()}`
-    if (!isDuplicateMemory(note, existingMemories)) newMemories.push(note)
+    if (!isDuplicateMemory(note, existingMemories)) newMemories.push({ text: note })
   }
 
   const dislikeMatch = clean.match(/我(?:很|超|最)?討厭([^，。！!？?]{2,16})/)
   if (dislikeMatch?.[1]) {
     const note = `不喜歡${dislikeMatch[1].trim()}`
-    if (!isDuplicateMemory(note, existingMemories)) newMemories.push(note)
+    if (!isDuplicateMemory(note, existingMemories)) newMemories.push({ text: note })
   }
 
   const bondDelta = clean.length >= 12 ? 3 : 2
@@ -69,8 +76,8 @@ function localDemoObserve(
 
 /**
  * Quiet background observer that runs AFTER the main reply is displayed.
- * Zero added chat latency, zero tool-calling pollution in the chat prompt,
- * and skips trivial greetings to conserve Gemini free-tier daily quota.
+ * Extracts durable personal facts AND computes 256-dim vector embeddings silently
+ * so long-term memory recall scales effortlessly without bloating the chat prompt.
  */
 export async function observeTurnInBackground(params: {
   settings: PetSettings
@@ -82,7 +89,6 @@ export async function observeTurnInBackground(params: {
   const { settings, userText, petReply, existingMemories, currentOwnerName } = params
   const clean = userText.trim()
 
-  // Simple greetings still warm up the bond slowly, without wasting an extra API call
   if (!clean || clean.length < 5 || TRIVIAL_MSG_RE.test(clean)) {
     return { newMemories: [], bondDelta: 1 }
   }
@@ -125,18 +131,24 @@ Aibo 回：${petReply.slice(0, 180)}`
       userPrompt: prompt,
       temperature: 0.1,
       maxOutputTokens: 180,
+      isBackground: true,
     })
 
     const parsed = extractJsonObject(raw)
     if (!parsed) return { newMemories: [], bondDelta: 2 }
 
     const rawMems = Array.isArray(parsed.memories) ? parsed.memories : []
-    const newMemories: string[] = []
+    const newMemories: ExtractedMemory[] = []
     for (const item of rawMems) {
       if (typeof item !== 'string') continue
       const text = item.trim().slice(0, 40)
       if (!text || isDuplicateMemory(text, existingMemories)) continue
-      newMemories.push(text)
+      const emb = await embedTextForMemory(text, settings, 'document')
+      newMemories.push({
+        text,
+        embedding: emb?.vector,
+        embeddingModel: emb?.model,
+      })
       if (newMemories.length >= 2) break
     }
 

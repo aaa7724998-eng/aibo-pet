@@ -1,15 +1,21 @@
-import { SendHorizontal } from 'lucide-react'
+import { ImagePlus, Search, SendHorizontal, Volume2, VolumeX, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { getBondStage } from '../services/bondStages'
-import type { ChatTurn, PetProfile } from '../types/pet'
+import type { ChatImage, ChatTurn, PetProfile } from '../types/pet'
 import { formatShortTime } from '../utils/id'
+import { compressImageFile } from '../utils/image'
 
 interface ChatRoomProps {
   pet: PetProfile
   turns: ChatTurn[]
   isReplying: boolean
+  isSearching: boolean
   hasApiKey: boolean
-  onSend: (text: string) => void
+  ttsEnabled: boolean
+  speakingTurnId: string | null
+  onSend: (text: string, images: ChatImage[], forceSearch: boolean) => void
+  onSpeakTurn: (turnId: string, text: string) => void
+  onStopSpeech: () => void
   onOpenSettings: () => void
 }
 
@@ -17,13 +23,21 @@ export function ChatRoom({
   pet,
   turns,
   isReplying,
+  isSearching,
   hasApiKey,
+  ttsEnabled,
+  speakingTurnId,
   onSend,
+  onSpeakTurn,
+  onStopSpeech,
   onOpenSettings,
 }: ChatRoomProps) {
   const [input, setInput] = useState('')
+  const [pendingImages, setPendingImages] = useState<ChatImage[]>([])
+  const [searchMode, setSearchMode] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
 
   const stage = getBondStage(pet.bond)
 
@@ -33,11 +47,24 @@ export function ChatRoom({
     el.scrollTop = el.scrollHeight
   }, [turns, isReplying])
 
+  const handlePickFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return
+    for (const file of Array.from(files).slice(0, 2)) {
+      const compressed = await compressImageFile(file)
+      if (compressed) {
+        setPendingImages((prev) => [...prev.slice(-1), compressed])
+      }
+    }
+    if (fileRef.current) fileRef.current.value = ''
+  }
+
   const submit = () => {
     const clean = input.trim()
-    if (!clean || isReplying) return
-    onSend(clean)
+    if ((!clean && pendingImages.length === 0) || isReplying) return
+    onSend(clean, pendingImages, searchMode)
     setInput('')
+    setPendingImages([])
+    setSearchMode(false)
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto'
     }
@@ -60,7 +87,7 @@ export function ChatRoom({
             <h2 className="chat-empty-title">{pet.name} 剛窩進這個小角落</h2>
             <p className="chat-empty-desc">
               {stage.level === 1
-                ? '她現在還不太認識你，有點好奇又有點怕生。隨口打聲招呼，慢慢聊熟就好。'
+                ? '她現在還不太認識你，有點好奇又有點怕生。隨口打聲招呼、或拍張照給她看，慢慢聊熟就好。'
                 : `她現在處於「${stage.title}」階段，隨口說句什麼她就會探出頭來。`}
             </p>
             <div className="starter-row">
@@ -69,7 +96,7 @@ export function ChatRoom({
                   key={text}
                   type="button"
                   className="starter-chip"
-                  onClick={() => onSend(text)}
+                  onClick={() => onSend(text, [], false)}
                   disabled={isReplying}
                 >
                   {text}
@@ -78,40 +105,126 @@ export function ChatRoom({
             </div>
           </div>
         ) : (
-          turns.map((turn) => (
-            <div key={turn.id} className={`turn-group ${turn.role}`}>
-              {turn.actionNote && <span className="turn-action-note">{turn.actionNote}</span>}
+          turns.map((turn) => {
+            const spokenFull = turn.bubbles.join('，')
+            const isThisSpeaking = speakingTurnId === turn.id
+            return (
+              <div key={turn.id} className={`turn-group ${turn.role}`}>
+                {turn.actionNote && <span className="turn-action-note">{turn.actionNote}</span>}
 
-              {turn.bubbles.map((bubble, idx) => (
-                <div
-                  key={`${turn.id}_${idx}`}
-                  className={`msg-bubble ${turn.isError ? 'error' : ''}`}
-                >
-                  {bubble}
-                </div>
-              ))}
+                {turn.images && turn.images.length > 0 && (
+                  <div className="turn-images">
+                    {turn.images.map((img) => (
+                      <img key={img.id} src={img.previewUrl} alt="分享的照片" className="turn-photo" />
+                    ))}
+                  </div>
+                )}
 
-              {turn.isPending && (
-                <div className="typing-bubble" aria-label={`${pet.name} 正在輸入`}>
-                  <span className="typing-dot" />
-                  <span className="typing-dot" />
-                  <span className="typing-dot" />
-                </div>
-              )}
+                {turn.bubbles.map((bubble, idx) => (
+                  <div
+                    key={`${turn.id}_${idx}`}
+                    className={`msg-bubble ${turn.isError ? 'error' : ''}`}
+                  >
+                    {bubble}
+                  </div>
+                ))}
 
-              {!turn.isPending && <span className="turn-time">{formatShortTime(turn.createdAt)}</span>}
-            </div>
-          ))
+                {turn.isPending && (
+                  <div className="typing-bubble" aria-label={`${pet.name} 正在輸入`}>
+                    {isSearching ? (
+                      <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>悄悄查一下…</span>
+                    ) : (
+                      <>
+                        <span className="typing-dot" />
+                        <span className="typing-dot" />
+                        <span className="typing-dot" />
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {!turn.isPending && (
+                  <div className="turn-meta-row">
+                    <span className="turn-time">{formatShortTime(turn.createdAt)}</span>
+                    {turn.role === 'assistant' && !turn.isError && ttsEnabled && spokenFull.trim() && (
+                      <button
+                        type="button"
+                        className={`quiet-tts-btn ${isThisSpeaking ? 'speaking' : ''}`}
+                        onClick={() =>
+                          isThisSpeaking ? onStopSpeech() : onSpeakTurn(turn.id, spokenFull)
+                        }
+                        aria-label={isThisSpeaking ? '停止唸出' : '聽她唸這句'}
+                        title={isThisSpeaking ? '停止唸出' : '聽她唸這句'}
+                      >
+                        {isThisSpeaking ? <VolumeX size={12} /> : <Volume2 size={12} />}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })
         )}
       </div>
 
+      {pendingImages.length > 0 && (
+        <div className="pending-photo-strip">
+          {pendingImages.map((img) => (
+            <div key={img.id} className="pending-photo-item">
+              <img src={img.previewUrl} alt="待傳送照片" />
+              <button
+                type="button"
+                className="pending-photo-remove"
+                onClick={() => setPendingImages((prev) => prev.filter((p) => p.id !== img.id))}
+                aria-label="移除照片"
+              >
+                <X size={11} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="chat-composer">
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={(e) => void handlePickFiles(e.target.files)}
+        />
+
+        <button
+          type="button"
+          className="composer-tool-btn"
+          onClick={() => fileRef.current?.click()}
+          disabled={isReplying}
+          title="傳照片給她看"
+          aria-label="傳照片給她看"
+        >
+          <ImagePlus size={18} />
+        </button>
+
+        <button
+          type="button"
+          className={`composer-tool-btn ${searchMode ? 'active' : ''}`}
+          onClick={() => setSearchMode((v) => !v)}
+          disabled={isReplying}
+          title={searchMode ? '已開啟：這輪會先上網查證再聊' : '這輪請她幫忙上網查資料'}
+          aria-label="切換上網查資料"
+        >
+          <Search size={17} />
+        </button>
+
         <textarea
           ref={textareaRef}
           className="composer-input"
           rows={1}
           value={input}
-          placeholder={`跟 ${pet.name} 說句話…`}
+          placeholder={
+            searchMode ? `想請 ${pet.name} 順手查什麼？` : `跟 ${pet.name} 說句話…`
+          }
           onChange={(e) => {
             setInput(e.target.value)
             e.target.style.height = 'auto'
@@ -128,7 +241,7 @@ export function ChatRoom({
           type="button"
           className="send-btn"
           onClick={submit}
-          disabled={isReplying || input.trim().length === 0}
+          disabled={isReplying || (input.trim().length === 0 && pendingImages.length === 0)}
           aria-label="傳送訊息"
         >
           <SendHorizontal size={18} />

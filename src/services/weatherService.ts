@@ -1,0 +1,180 @@
+import type { WeatherCondition, WeatherSnapshot, WeatherState } from '../types/pet'
+
+export interface QuickCity {
+  name: string
+  lat: number
+  lon: number
+}
+
+export const TAIWAN_CITIES: QuickCity[] = [
+  { name: '台北', lat: 25.033, lon: 121.5654 },
+  { name: '新北', lat: 25.012, lon: 121.4657 },
+  { name: '桃園', lat: 24.9936, lon: 121.301 },
+  { name: '新竹', lat: 24.8138, lon: 120.9675 },
+  { name: '台中', lat: 24.1477, lon: 120.6736 },
+  { name: '台南', lat: 22.9997, lon: 120.227 },
+  { name: '高雄', lat: 22.6273, lon: 120.3014 },
+  { name: '花蓮', lat: 23.9872, lon: 121.6015 },
+]
+
+export type ActiveAccessory = 'umbrella' | 'sunglasses' | 'none'
+
+export function interpretWmoCode(
+  code: number,
+  isDay: boolean,
+  tempC = 24
+): { condition: WeatherCondition; label: string; emoji: string } {
+  if (code === 95 || code === 96 || code === 99) {
+    return { condition: 'storm', label: '雷陣雨', emoji: '⛈️' }
+  }
+  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) {
+    const heavy = code >= 63 || code >= 81
+    return { condition: 'rainy', label: heavy ? '大雨' : '下雨', emoji: heavy ? '🌧️' : '🌦️' }
+  }
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) {
+    return { condition: 'snowy', label: '下雪', emoji: '❄️' }
+  }
+  if (code === 0 || code === 1) {
+    if (!isDay) return { condition: 'clear_night', label: '晴朗夜晚', emoji: '🌙' }
+    return { condition: 'sunny', label: tempC >= 29 ? '大太陽' : '晴天', emoji: '☀️' }
+  }
+  if (code === 2) {
+    return { condition: isDay ? 'sunny' : 'cloudy', label: '多雲時晴', emoji: isDay ? '⛅' : '☁️' }
+  }
+  return { condition: 'cloudy', label: '陰天', emoji: '☁️' }
+}
+
+export function resolveWeatherAccessory(weather?: WeatherState | null): ActiveAccessory {
+  if (!weather) return 'none'
+  if (weather.accessoryMode === 'umbrella') return 'umbrella'
+  if (weather.accessoryMode === 'sunglasses') return 'sunglasses'
+  if (weather.accessoryMode === 'none') return 'none'
+
+  const cur = weather.current
+  if (!cur) return 'none'
+  if (cur.condition === 'rainy' || cur.condition === 'storm' || cur.precipProbPct >= 65) {
+    return 'umbrella'
+  }
+  if (cur.condition === 'sunny' && cur.isDay) {
+    return 'sunglasses'
+  }
+  return 'none'
+}
+
+/**
+ * Naturalness Firewall gate for weather:
+ * Returns EMPTY string on ordinary turns; only injects a tiny <=22 char phrase
+ * when it's actively raining/storming OR the user explicitly asks about weather/going out.
+ */
+export function getMinimalWeatherHint(
+  weather: WeatherState | undefined,
+  userText: string
+): string {
+  const cur = weather?.current
+  if (!cur) return ''
+
+  const mentionsWeather = /天氣|下雨|雨傘|帶傘|太陽|好冷|好熱|出門|颱風|氣溫|冷不冷|熱不熱/.test(
+    userText
+  )
+  const isRaining = cur.condition === 'rainy' || cur.condition === 'storm'
+
+  if (!mentionsWeather && !isRaining) return ''
+
+  const temp = `${Math.round(cur.temperatureC)}°C`
+  if (mentionsWeather) {
+    return `${cur.city}現在${cur.conditionLabel}（${temp}）`
+  }
+  return `窗外正在${cur.conditionLabel}（${temp}）`
+}
+
+async function fetchJsonTimeout<T>(url: string, timeoutMs = 7500): Promise<T> {
+  const controller = new AbortController()
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const res = await fetch(url, { signal: controller.signal })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    return (await res.json()) as T
+  } finally {
+    globalThis.clearTimeout(timer)
+  }
+}
+
+function getBrowserCoords(timeoutMs = 5000): Promise<{ lat: number; lon: number } | null> {
+  if (typeof navigator === 'undefined' || !navigator.geolocation) {
+    return Promise.resolve(null)
+  }
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({ lat: pos.coords.latitude, lon: pos.coords.longitude }),
+      () => resolve(null),
+      { enableHighAccuracy: false, timeout: timeoutMs, maximumAge: 15 * 60_000 }
+    )
+  })
+}
+
+export async function fetchLiveWeather(options?: {
+  manualCity?: string
+  preferGps?: boolean
+}): Promise<WeatherSnapshot> {
+  let city = options?.manualCity?.trim() || ''
+  let lat = TAIWAN_CITIES[0].lat
+  let lon = TAIWAN_CITIES[0].lon
+
+  if (city) {
+    const preset = TAIWAN_CITIES.find((c) => c.name === city)
+    if (preset) {
+      lat = preset.lat
+      lon = preset.lon
+    } else {
+      const geo = await fetchJsonTimeout<{
+        results?: Array<{ name: string; latitude: number; longitude: number }>
+      }>(
+        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(
+          city
+        )}&count=1&language=zh&format=json`
+      )
+      const hit = geo.results?.[0]
+      if (hit) {
+        city = hit.name
+        lat = hit.latitude
+        lon = hit.longitude
+      }
+    }
+  } else if (options?.preferGps !== false) {
+    const coords = await getBrowserCoords()
+    if (coords) {
+      lat = coords.lat
+      lon = coords.lon
+      city = '你這邊'
+    } else {
+      city = TAIWAN_CITIES[0].name
+    }
+  } else {
+    city = TAIWAN_CITIES[0].name
+  }
+
+  const meteo = await fetchJsonTimeout<{
+    current?: { temperature_2m?: number; weather_code?: number; is_day?: number }
+    hourly?: { precipitation_probability?: number[] }
+  }>(
+    `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code,is_day&hourly=precipitation_probability&forecast_days=1&timezone=auto`
+  )
+
+  const tempC = Number(meteo.current?.temperature_2m ?? 24)
+  const code = Number(meteo.current?.weather_code ?? 1)
+  const isDay = Number(meteo.current?.is_day ?? 1) === 1
+  const hourNow = new Date().getHours()
+  const precipProbPct = Number(meteo.hourly?.precipitation_probability?.[hourNow] ?? 0)
+  const info = interpretWmoCode(code, isDay, tempC)
+
+  return {
+    city: city || '台北',
+    temperatureC: Math.round(tempC * 10) / 10,
+    condition: info.condition,
+    conditionLabel: info.label,
+    emoji: info.emoji,
+    isDay,
+    precipProbPct,
+    updatedAt: Date.now(),
+  }
+}

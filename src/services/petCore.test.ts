@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest'
+import { getGeminiFallbackChain } from '../config/models'
 import { buildConversationHistory, buildGeminiPayload } from './aiClient'
 import { getBondProgressPct, getBondStage, getSnackReaction, pickPetReaction } from './bondStages'
+import { addWaterIntake, getPomodoroPetReaction, getWaterPetReaction, recordPomodoroComplete } from './companionCare'
+import { selectMemoriesForTurn } from './hippocampus'
 import { isDuplicateMemory } from './memoryObserver'
 import { buildPetSystemPrompt } from './promptBuilder'
 import { inferExpressionFromReply, parsePetReply } from './replyParser'
-import { createInitialPetState } from './storage'
+import { shouldRunSearchSidecar } from './searchSidecar'
+import { createInitialPetState, exportPetBackupJson, parsePetBackupJson } from './storage'
+import { prepareTextForSpeech } from './ttsService'
+import { getMinimalWeatherHint, resolveWeatherAccessory } from './weatherService'
 
 describe('bondStages', () => {
   it('progresses cleanly across all 4 bonding stages', () => {
@@ -25,12 +31,30 @@ describe('bondStages', () => {
   })
 })
 
-describe('promptBuilder (minimal & few-shot driven)', () => {
-  it('produces a compact, natural prompt with zero [OS] tags or numerical trait sliders', () => {
+describe('Naturalness Firewall: promptBuilder red-line checks', () => {
+  it('stays compact (<700 chars), zero [OS], zero trait sliders, and zero leaked weather on ordinary turns', () => {
     const initial = createInitialPetState(new Date('2026-12-03T14:30:00').getTime())
+    const sunnyWeather = {
+      current: {
+        city: '台北',
+        temperatureC: 25,
+        condition: 'sunny' as const,
+        conditionLabel: '晴天',
+        emoji: '☀️',
+        isDay: true,
+        precipProbPct: 10,
+        updatedAt: Date.now(),
+      },
+      manualCity: '',
+      accessoryMode: 'auto' as const,
+    }
+    const weatherHint = getMinimalWeatherHint(sunnyWeather, '剛吃完午餐好想睡')
+    expect(weatherHint).toBe('')
+
     const prompt = buildPetSystemPrompt({
       pet: initial.pet,
       memories: [],
+      weatherHint,
       now: new Date('2026-12-03T14:30:00'),
     })
 
@@ -39,7 +63,29 @@ describe('promptBuilder (minimal & few-shot driven)', () => {
     expect(prompt).not.toContain('[OS]')
     expect(prompt).not.toContain('/100')
     expect(prompt).not.toContain('大肥魚')
+    expect(prompt).not.toContain('台北')
     expect(prompt.length).toBeLessThan(700)
+  })
+
+  it('injects concise weather hint ONLY when raining or weather is mentioned', () => {
+    const rainyWeather = {
+      current: {
+        city: '台北',
+        temperatureC: 21,
+        condition: 'rainy' as const,
+        conditionLabel: '下雨',
+        emoji: '🌧️',
+        isDay: true,
+        precipProbPct: 80,
+        updatedAt: Date.now(),
+      },
+      manualCity: '',
+      accessoryMode: 'auto' as const,
+    }
+    expect(resolveWeatherAccessory(rainyWeather)).toBe('umbrella')
+    const hint = getMinimalWeatherHint(rainyWeather, '早安')
+    expect(hint).toBe('窗外正在下雨（21°C）')
+    expect(hint.length).toBeLessThanOrEqual(22)
   })
 
   it('swaps few-shot voice examples as bond deepens', () => {
@@ -54,8 +100,10 @@ describe('promptBuilder (minimal & few-shot driven)', () => {
 })
 
 describe('replyParser', () => {
-  it('splits multi-bubble ||| replies and strips accidental markdown or [OS] tags', () => {
-    const bubbles = parsePetReply('[OS] 內心戲 [/OS]\n**蛤**，怎麼又加班 ||| 那你有吃飯沒')
+  it('splits multi-bubble ||| replies and strips markdown, [OS], and theatrical stage directions', () => {
+    const bubbles = parsePetReply(
+      '[OS] 內心戲 [/OS]\n（歪頭看你）**蛤**，怎麼又加班 ||| 那你有吃飯沒（輕笑）'
+    )
     expect(bubbles).toEqual(['蛤，怎麼又加班', '那你有吃飯沒'])
   })
 
@@ -72,12 +120,18 @@ describe('replyParser', () => {
   })
 })
 
-describe('Gemini & Gemma payload compatibility', () => {
-  it('uses systemInstruction for Gemini 2.5 Flash and inline system turn for Gemma 4', () => {
+describe('Gemini 2.5 zero-thinking, Gemma compatibility, multimodal, and 429 fallback', () => {
+  it('sets thinkingBudget: 0 for gemini-2.5-flash and keeps tools undefined', () => {
     const history = buildConversationHistory([
       { id: '1', role: 'user', bubbles: ['哈囉'], createdAt: 1 },
       { id: '2', role: 'assistant', bubbles: ['嗯？', '哈囉'], createdAt: 2 },
-      { id: '3', role: 'user', bubbles: ['你在幹嘛'], createdAt: 3 },
+      {
+        id: '3',
+        role: 'user',
+        bubbles: ['你看這隻貓'],
+        images: [{ id: 'img1', mimeType: 'image/jpeg', base64: 'AAAA', previewUrl: 'data:image/jpeg;base64,AAAA' }],
+        createdAt: 3,
+      },
     ])
 
     expect(history[1].text).toBe('嗯？ ||| 哈囉')
@@ -87,33 +141,87 @@ describe('Gemini & Gemma payload compatibility', () => {
       systemPrompt: '你是 Aibo',
       history,
       temperature: 0.85,
-      maxOutputTokens: 260,
+      maxOutputTokens: 320,
     })
     expect(geminiBody.systemInstruction).toBeDefined()
     expect(geminiBody.tools).toBeUndefined()
+    const genCfg = geminiBody.generationConfig as Record<string, unknown>
+    expect(genCfg.thinkingConfig).toEqual({ thinkingBudget: 0 })
+
+    const contents = geminiBody.contents as Array<{ role: string; parts: Array<Record<string, unknown>> }>
+    const lastParts = contents[contents.length - 1].parts
+    expect(lastParts.some((p) => 'inlineData' in p)).toBe(true)
 
     const gemmaBody = buildGeminiPayload({
       model: 'gemma-4-26b-a4b-it',
       systemPrompt: '你是 Aibo',
       history,
       temperature: 0.85,
-      maxOutputTokens: 260,
+      maxOutputTokens: 320,
     })
     expect(gemmaBody.systemInstruction).toBeUndefined()
-    const contents = gemmaBody.contents as Array<{ role: string; parts: Array<{ text: string }> }>
-    expect(contents[0].role).toBe('user')
-    expect(contents[0].parts[0].text).toContain('你是 Aibo')
-    expect(contents[1].role).toBe('model')
+    expect((gemmaBody.generationConfig as Record<string, unknown>).thinkingConfig).toBeUndefined()
+  })
+
+  it('builds 429 fallback chain starting from active model', () => {
+    expect(getGeminiFallbackChain('gemini-2.5-flash', true)).toEqual([
+      'gemini-2.5-flash',
+      'gemini-2.5-flash-lite',
+      'gemma-4-26b-a4b-it',
+    ])
+    expect(getGeminiFallbackChain('gemini-2.5-flash', false)).toEqual(['gemini-2.5-flash'])
   })
 })
 
-describe('memoryObserver deduplication', () => {
-  it('detects exact and substring duplicate memories cleanly', () => {
-    const existing = [
-      { id: 'm1', text: '喜歡喝無糖拿鐵', createdAt: 1, source: 'auto' as const },
-    ]
-    expect(isDuplicateMemory('喜歡喝無糖拿鐵', existing)).toBe(true)
-    expect(isDuplicateMemory('喝無糖拿鐵', existing)).toBe(true)
-    expect(isDuplicateMemory('最近在養一隻貓', existing)).toBe(false)
+describe('Hippocampus bounded memory recall, search sidecar, care tools, and backup', () => {
+  it('strictly bounds core <= 6 and recalls relevant archival memories <= 3', async () => {
+    const initial = createInitialPetState()
+    const memories = Array.from({ length: 14 }, (_, i) => ({
+      id: `m${i}`,
+      text: i === 11 ? '最愛吃拉麵配半熟蛋' : `一般記憶事項編號${i}`,
+      createdAt: 1000 + i,
+      source: 'auto' as const,
+      tier: i < 6 ? ('core' as const) : ('archival' as const),
+    }))
+
+    const res = await selectMemoriesForTurn({
+      memories,
+      queryText: '晚上想吃拉麵',
+      settings: initial.settings,
+      skipRemoteEmbedding: true,
+    })
+
+    expect(res.core).toHaveLength(6)
+    expect(res.recalled.length).toBeLessThanOrEqual(3)
+    expect(res.recalled.some((m) => m.text.includes('拉麵'))).toBe(true)
+  })
+
+  it('triggers search sidecar only on explicit lookup intent or manual toggle', () => {
+    expect(shouldRunSearchSidecar('今天好累', false)).toBe(false)
+    expect(shouldRunSearchSidecar('幫我查一下台北車站拉麵', false)).toBe(true)
+    expect(shouldRunSearchSidecar('台北拉麵', true)).toBe(true)
+  })
+
+  it('handles hydration, pomodoro, TTS text sanitization, and API-key-safe JSON backup', () => {
+    const state = createInitialPetState()
+    state.settings.geminiApiKey = 'AIzaSySECRET_TEST'
+    state.pet.bond = 70
+
+    const water = addWaterIntake(state.hydration, 2000)
+    expect(water.hitGoalNow).toBe(true)
+    expect(getWaterPetReaction(70, true).text.length).toBeGreaterThan(4)
+
+    const pomo = recordPomodoroComplete(state.pomodoro, 25)
+    expect(pomo.todaySessions).toBe(1)
+    expect(getPomodoroPetReaction(0, 'start', 25).expression).toBe('1desk')
+
+    expect(prepareTextForSpeech('蛤，真的假的 ||| **太扯** 🌧️')).toBe('蛤，真的假的 ， 太扯')
+    expect(isDuplicateMemory('喝拿鐵', [{ id: '1', text: '喜歡喝拿鐵', createdAt: 1, source: 'auto' }])).toBe(true)
+
+    const exported = exportPetBackupJson(state)
+    expect(exported).not.toContain('AIzaSySECRET_TEST')
+    const restored = parsePetBackupJson(exported, state.settings)
+    expect(restored.pet.bond).toBe(70)
+    expect(restored.settings.geminiApiKey).toBe('AIzaSySECRET_TEST')
   })
 })

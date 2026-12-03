@@ -6,18 +6,21 @@ export const GEMINI_MODELS: ModelOption[] = [
   {
     id: 'gemini-2.5-flash',
     label: 'Gemini 2.5 Flash',
-    note: '推薦・免費額度內中文語感最自然，不易出現制式翻譯腔',
+    note: '推薦・免費 250 次/日，中文語感最自然且支援看圖',
+    freeRpd: 250,
     recommended: true,
   },
   {
     id: 'gemini-2.5-flash-lite',
     label: 'Gemini 2.5 Flash-Lite',
-    note: '省額度高配額（500 次/日）・回應極快',
+    note: '省額度高配額（500 次/日）・回應極快且支援看圖',
+    freeRpd: 500,
   },
   {
     id: 'gemma-4-26b-a4b-it',
     label: 'Gemma 4 26B (MoE)',
-    note: '超高免費配額・自動切換相容格式',
+    note: '超高免費配額（14,400 次/日）・自動相容格式',
+    freeRpd: 14400,
   },
 ]
 
@@ -32,6 +35,11 @@ export const DEFAULT_SETTINGS: PetSettings = {
   temperature: 0.85,
   backgroundMemory: true,
   live2dEnabled: true,
+  ttsEnabled: true,
+  ttsAutoSpeak: false,
+  ttsRate: 1.04,
+  ttsPitch: 1.1,
+  autoFallbackOn429: true,
   theme: 'system',
 }
 
@@ -40,6 +48,12 @@ export function getActiveModelId(settings: PetSettings): string {
     return settings.geminiCustomModel.trim() || settings.geminiModel
   }
   return settings.compatModel.trim() || 'deepseek-chat'
+}
+
+export function getGeminiFallbackChain(primaryModel: string, allowFallback: boolean): string[] {
+  if (!allowFallback) return [primaryModel]
+  const order = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemma-4-26b-a4b-it']
+  return Array.from(new Set([primaryModel, ...order]))
 }
 
 export function hasConfiguredKey(settings: PetSettings): boolean {

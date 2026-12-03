@@ -28,32 +28,50 @@ function describeTimeContext(now: Date, lastInteractionAt: number): string {
 }
 
 /**
- * Ultra-clean, few-shot-driven System Prompt designed specifically for Gemini Flash / Flash-Lite / Gemma.
- *
- * Key design choices that eliminate "AI-ness":
- * 1. Zero numerical trait sliders, zero regex motivation scripts, zero forced [OS] tags, zero tool schemas.
- * 2. Show, don't tell: 5 stage-specific Taiwanese casual chat examples lock in cadence & warmth naturally.
- * 3. Uses `|||` to allow natural 1-2 short LINE-style bubbles instead of stiff single-bubble essays.
+ * Naturalness-Firewall System Prompt for Gemini Flash / Flash-Lite / Gemma:
+ * - Zero numerical trait sliders, zero forced [OS], zero tool schemas.
+ * - Normal casual turns strictly stay compact (< 700 chars) with <= 6 core + <= 3 recalled memories.
+ * - Optional `weatherHint` (<= 22 chars) and `searchFact` (turn-only) are injected ONLY when relevant.
  */
 export function buildPetSystemPrompt(params: {
   pet: PetProfile
   memories: MemoryNote[]
+  coreMemories?: MemoryNote[]
+  recalledMemories?: MemoryNote[]
+  weatherHint?: string
+  searchFact?: string
   now?: Date
 }): string {
-  const { pet, memories, now = new Date() } = params
+  const {
+    pet,
+    memories,
+    coreMemories,
+    recalledMemories,
+    weatherHint = '',
+    searchFact = '',
+    now = new Date(),
+  } = params
+
   const stage = getBondStage(pet.bond)
   const timeNote = describeTimeContext(now, pet.lastInteractionAt)
   const ownerLine = pet.ownerName.trim()
     ? `對方叫「${pet.ownerName.trim()}」（平常直接叫「你」或偶爾叫名字都很自然）。`
     : '你還不知道對方叫什麼，先自然叫「你」就好。'
 
-  const recentMemories = memories.slice(0, 12)
+  const effectiveCore = coreMemories ? coreMemories.slice(0, 6) : memories.slice(0, 6)
+  const effectiveRecalled = recalledMemories ? recalledMemories.slice(0, 3) : []
+  const combinedMemories = [...effectiveCore, ...effectiveRecalled]
+
   const memorySection =
-    recentMemories.length > 0
-      ? `\n你記得關於對方的事：\n${recentMemories.map((m) => `- ${m.text}`).join('\n')}`
+    combinedMemories.length > 0
+      ? `\n你記得關於對方的事：\n${combinedMemories.map((m) => `- ${m.text}`).join('\n')}`
       : '\n你才剛認識對方，還不了解他。'
 
+  const weatherLine = weatherHint.trim() ? `，${weatherHint.trim()}` : ''
   const touchLine = pet.pendingTouchHint ? `\n剛剛發生的小互動：${pet.pendingTouchHint}` : ''
+  const searchBlock = searchFact.trim()
+    ? `\n\n【剛幫忙查到的參考資訊（用你平常的口氣自然聊出來就好，不要照唸）】\n${searchFact.trim()}`
+    : ''
 
   const exampleLines = stage.examples
     .map((ex) => `對方：${ex.user}\n你：${ex.aibo}`)
@@ -71,7 +89,7 @@ ${stage.voicePrompt}
 - ${ownerLine}
 
 【現在時間與脈絡】
-現在是${timeNote}。${touchLine}${memorySection}
+現在是${timeNote}${weatherLine}。${touchLine}${memorySection}${searchBlock}
 
 【你這個階段說話的手感參考（只是語氣範例，不是剛剛發生的對話）】
 ${exampleLines}`.trim()

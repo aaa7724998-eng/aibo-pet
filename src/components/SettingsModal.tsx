@@ -1,8 +1,15 @@
-import { ChevronDown, ChevronUp, X } from 'lucide-react'
-import { useState } from 'react'
-import { GEMINI_MODELS } from '../config/models'
+import { ChevronDown, ChevronUp, Download, Upload, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { GEMINI_MODELS, getActiveModelId } from '../config/models'
 import { testApiConnection } from '../services/aiClient'
 import { buildPetSystemPrompt } from '../services/promptBuilder'
+import { isTtsSupported } from '../services/ttsService'
+import {
+  getTimeUntilPacificReset,
+  loadDailyUsage,
+  resetDailyUsage,
+  subscribeDailyUsage,
+} from '../services/usageTracker'
 import type { MemoryNote, PetProfile, PetSettings } from '../types/pet'
 
 interface SettingsModalProps {
@@ -12,6 +19,8 @@ interface SettingsModalProps {
   memories: MemoryNote[]
   onClose: () => void
   onUpdateSettings: (patch: Partial<PetSettings>) => void
+  onExportBackup: () => void
+  onImportBackup: (jsonText: string) => void
   onClearChat: () => void
   onResetAll: () => void
 }
@@ -23,14 +32,29 @@ export function SettingsModal({
   memories,
   onClose,
   onUpdateSettings,
+  onExportBackup,
+  onImportBackup,
   onClearChat,
   onResetAll,
 }: SettingsModalProps) {
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState('')
   const [showPrompt, setShowPrompt] = useState(false)
+  const [usage, setUsage] = useState(() => loadDailyUsage())
+  const importRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    return subscribeDailyUsage(() => setUsage(loadDailyUsage()))
+  }, [])
 
   if (!open) return null
+
+  const activeModel = getActiveModelId(settings)
+  const activeKey = `${settings.provider}:${activeModel}`
+  const activeUsage = usage.models[activeKey]
+  const activeMeta = GEMINI_MODELS.find((m) => m.id === activeModel)
+  const rpdLimit = activeMeta?.freeRpd
+  const rpdPct = rpdLimit && activeUsage ? Math.min(100, Math.round((activeUsage.requests / rpdLimit) * 100)) : 0
 
   const handleTest = async () => {
     setTesting(true)
@@ -42,6 +66,16 @@ export function SettingsModal({
       setTestResult(err instanceof Error ? err.message : '連線測試失敗')
     } finally {
       setTesting(false)
+    }
+  }
+
+  const handleImportFile = async (file: File | null) => {
+    if (!file) return
+    try {
+      const text = await file.text()
+      onImportBackup(text)
+    } finally {
+      if (importRef.current) importRef.current.value = ''
     }
   }
 
@@ -100,7 +134,7 @@ export function SettingsModal({
                   >
                     Google AI Studio
                   </a>{' '}
-                  免費申請，金鑰只會保存在你的瀏覽器本機。
+                  免費申請，金鑰只保存在本機瀏覽器。
                 </span>
               </div>
 
@@ -137,6 +171,18 @@ export function SettingsModal({
                   value={settings.geminiCustomModel}
                   onChange={(e) => onUpdateSettings({ geminiCustomModel: e.target.value })}
                   placeholder="留空即使用上方選擇的模型"
+                />
+              </div>
+
+              <div className="toggle-row">
+                <div>
+                  <div className="field-label">額度滿時自動切換備援模型</div>
+                  <div className="field-hint">遇到 429 限流時自動改用 Flash-Lite / Gemma 繼續聊</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.autoFallbackOn429}
+                  onChange={(e) => onUpdateSettings({ autoFallbackOn429: e.target.checked })}
                 />
               </div>
             </>
@@ -194,6 +240,33 @@ export function SettingsModal({
             {testResult && <span className="field-hint">{testResult}</span>}
           </div>
 
+          <div className="quota-card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span className="field-label">今日免費額度紀錄（{usage.pacificDate}）</span>
+              <button
+                type="button"
+                className="memory-del-btn"
+                style={{ fontSize: 11.5 }}
+                onClick={() => setUsage(resetDailyUsage())}
+              >
+                歸零
+              </button>
+            </div>
+            <div className="field-hint" style={{ marginTop: 4 }}>
+              目前模型 {activeModel}：已呼叫 {activeUsage?.requests ?? 0} 次
+              {rpdLimit ? ` / 參考上限 ${rpdLimit} 次` : ''}
+              {activeUsage?.totalTokens ? ` · ${activeUsage.totalTokens.toLocaleString()} tok` : ''}
+            </div>
+            {rpdLimit && (
+              <div className="bond-track" style={{ marginTop: 6 }}>
+                <div className="bond-fill" style={{ width: `${rpdPct}%` }} />
+              </div>
+            )}
+            <div className="field-hint" style={{ marginTop: 5 }}>
+              距離太平洋午夜重置約 {getTimeUntilPacificReset()}
+            </div>
+          </div>
+
           <div className="field-group">
             <label className="field-label" htmlFor="temp-slider">
               語氣活潑度（Temperature：{settings.temperature.toFixed(2)}）
@@ -211,8 +284,8 @@ export function SettingsModal({
 
           <div className="toggle-row">
             <div>
-              <div className="field-label">背景靜默記住小事</div>
-              <div className="field-hint">聊完後在背景悄悄更新小本本，不干擾主對話語氣</div>
+              <div className="field-label">背景靜默記住小事（含語義向量）</div>
+              <div className="field-hint">聊完後才在背景更新小本本，不干擾主對話語氣</div>
             </div>
             <input
               type="checkbox"
@@ -220,6 +293,36 @@ export function SettingsModal({
               onChange={(e) => onUpdateSettings({ backgroundMemory: e.target.checked })}
             />
           </div>
+
+          {isTtsSupported() && (
+            <>
+              <div className="toggle-row">
+                <div>
+                  <div className="field-label">語音朗讀與 Live2D 對嘴</div>
+                  <div className="field-hint">在回覆時間旁顯示小喇叭，點一下就能聽她唸出來</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={settings.ttsEnabled}
+                  onChange={(e) => onUpdateSettings({ ttsEnabled: e.target.checked })}
+                />
+              </div>
+
+              {settings.ttsEnabled && (
+                <div className="toggle-row">
+                  <div>
+                    <div className="field-label">收到回覆時自動開口唸出</div>
+                    <div className="field-hint">關閉時只會在你點擊小喇叭時發聲</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.ttsAutoSpeak}
+                    onChange={(e) => onUpdateSettings({ ttsAutoSpeak: e.target.checked })}
+                  />
+                </div>
+              )}
+            </>
+          )}
 
           <div className="toggle-row">
             <div>
@@ -249,6 +352,36 @@ export function SettingsModal({
               <option value="light">暖日米白</option>
               <option value="dark">深夜檯燈</option>
             </select>
+          </div>
+
+          <div className="field-group">
+            <span className="field-label">備份與還原（IndexedDB 本機儲存）</span>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={onExportBackup}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              >
+                <Download size={14} /> 匯出備份 JSON
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => importRef.current?.click()}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              >
+                <Upload size={14} /> 匯入備份
+              </button>
+              <input
+                ref={importRef}
+                type="file"
+                accept="application/json,.json"
+                hidden
+                onChange={(e) => void handleImportFile(e.target.files?.[0] ?? null)}
+              />
+            </div>
+            <span className="field-hint">匯出時會自動移除 API Key，安全換機不外洩。</span>
           </div>
 
           <div className="field-group">

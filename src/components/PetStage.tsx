@@ -1,18 +1,25 @@
-import { ChevronDown, ChevronUp, Heart } from 'lucide-react'
+import { ChevronDown, ChevronUp, Heart, Sparkles } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { SNACKS } from '../config/models'
 import { getBondProgressPct, getBondStage } from '../services/bondStages'
-import type { ExpressionId, PetProfile, SnackId } from '../types/pet'
+import { formatMMSS } from '../services/companionCare'
+import { subscribeLipSync } from '../services/ttsService'
+import { resolveWeatherAccessory } from '../services/weatherService'
+import type { ExpressionId, PetProfile, SnackId, WeatherState } from '../types/pet'
 import { daysTogether } from '../utils/id'
 
 interface PetStageProps {
   pet: PetProfile
   live2dEnabled: boolean
+  weather: WeatherState
+  pomoRunning: boolean
+  pomoSecondsLeft: number
   whisper: string
   compactMobile: boolean
   onToggleCompactMobile: () => void
   onPetTap: () => void
   onGiveSnack: (snackId: SnackId) => void
+  onOpenCompanion: () => void
 }
 
 interface FloatingParticle {
@@ -64,16 +71,21 @@ type Live2DInstance = Awaited<
 export function PetStage({
   pet,
   live2dEnabled,
+  weather,
+  pomoRunning,
+  pomoSecondsLeft,
   whisper,
   compactMobile,
   onToggleCompactMobile,
   onPetTap,
   onGiveSnack,
+  onOpenCompanion,
 }: PetStageProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const modelRef = useRef<Live2DInstance | null>(null)
   const gazeTargetRef = useRef({ x: 0, y: 0 })
   const gazeCurrentRef = useRef({ x: 0, y: 0 })
+  const mouthOpenRef = useRef(0)
   const particleIdRef = useRef(0)
 
   const [modelState, setModelState] = useState<'loading' | 'ready' | 'fallback'>('loading')
@@ -83,6 +95,14 @@ export function PetStage({
   const stage = getBondStage(pet.bond)
   const progressPct = getBondProgressPct(pet.bond)
   const days = daysTogether(pet.firstMetAt)
+  const accessory = resolveWeatherAccessory(weather)
+
+  // Subscribe to TTS lip-sync mouth openness
+  useEffect(() => {
+    return subscribeLipSync((mouthOpen) => {
+      mouthOpenRef.current = mouthOpen
+    })
+  }, [])
 
   // Load Live2D model cleanly
   useEffect(() => {
@@ -175,6 +195,9 @@ export function PetStage({
             core.setParameterValueById('ParamAngleY', -cur.y * 16)
             core.setParameterValueById('ParamEyeBallX', cur.x * 0.75)
             core.setParameterValueById('ParamEyeBallY', -cur.y * 0.65)
+            if (mouthOpenRef.current > 0.01) {
+              core.setParameterValueById('ParamMouthOpenY', mouthOpenRef.current)
+            }
           }
           rafId = window.requestAnimationFrame(tick)
         }
@@ -261,14 +284,39 @@ export function PetStage({
     onGiveSnack(snackId)
   }
 
+  const isRainyVisual = accessory === 'umbrella'
+
   return (
-    <section className={`pet-stage-card ${compactMobile ? 'compact' : ''}`} aria-label="寵物互動區">
+    <section
+      className={`pet-stage-card ${compactMobile ? 'compact' : ''} ${isRainyVisual ? 'rainy-vibe' : ''}`}
+      aria-label="寵物互動區"
+    >
       <div className="pet-stage-header">
         <span className="stage-tag">
           Lv.{stage.level} {stage.title}
         </span>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span className="stage-days">相伴第 {days} 天</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {pomoRunning && (
+            <button
+              type="button"
+              className="ambient-pill"
+              onClick={onOpenCompanion}
+              title="正在一起專注"
+            >
+              🍅 {formatMMSS(pomoSecondsLeft)}
+            </button>
+          )}
+          {!pomoRunning && weather.current && (
+            <button
+              type="button"
+              className="ambient-pill"
+              onClick={onOpenCompanion}
+              title="查看天氣與配件"
+            >
+              {weather.current.emoji} {Math.round(weather.current.temperatureC)}°
+            </button>
+          )}
+          <span className="stage-days">第 {days} 天</span>
           <button
             type="button"
             className="mobile-stage-toggle"
@@ -297,6 +345,12 @@ export function PetStage({
         title="輕輕點一下摸摸她的頭"
       >
         {whisper && <div className="whisper-bubble">{whisper}</div>}
+
+        {accessory !== 'none' && (
+          <div className="stage-accessory-badge" aria-hidden="true">
+            {accessory === 'umbrella' ? '☂️ 撐透明小傘' : '🕶️ 戴小墨鏡'}
+          </div>
+        )}
 
         {particles.map((p) => (
           <span
@@ -331,7 +385,13 @@ export function PetStage({
               {stage.nextBond ? `熟度 ${Math.round(pet.bond)} / ${stage.nextBond}` : '已滿級羈絆'}
             </span>
           </div>
-          <div className="bond-track" role="progressbar" aria-valuenow={progressPct} aria-valuemin={0} aria-valuemax={100}>
+          <div
+            className="bond-track"
+            role="progressbar"
+            aria-valuenow={progressPct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+          >
             <div className="bond-fill" style={{ width: `${progressPct}%` }} />
           </div>
         </div>
@@ -358,6 +418,14 @@ export function PetStage({
               <span>{snack.emoji}</span> {snack.label}
             </button>
           ))}
+          <button
+            type="button"
+            className="care-btn care-btn-accent"
+            onClick={onOpenCompanion}
+            title="番茄鐘、喝水、天氣與白噪音"
+          >
+            <Sparkles size={14} /> 小窩陪伴
+          </button>
         </div>
       </div>
     </section>

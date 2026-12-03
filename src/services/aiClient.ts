@@ -1,15 +1,31 @@
-import { GEMINI_BASE_URL, getActiveModelId, hasConfiguredKey } from '../config/models'
-import type { ChatTurn, MemoryNote, PetProfile, PetSettings } from '../types/pet'
+import {
+  GEMINI_BASE_URL,
+  getActiveModelId,
+  getGeminiFallbackChain,
+  hasConfiguredKey,
+} from '../config/models'
+import type { ChatImage, ChatTurn, MemoryNote, PetProfile, PetSettings } from '../types/pet'
 import { getBondStage } from './bondStages'
 import { buildPetSystemPrompt } from './promptBuilder'
 import { parsePetReply } from './replyParser'
+import { recordApiUsage, type TokenUsage } from './usageTracker'
 
 export interface GeneratePetReplyOptions {
   settings: PetSettings
   pet: PetProfile
   memories: MemoryNote[]
+  coreMemories?: MemoryNote[]
+  recalledMemories?: MemoryNote[]
+  weatherHint?: string
+  searchFact?: string
   turns: ChatTurn[]
   signal?: AbortSignal
+}
+
+export interface GeneratePetReplyResult {
+  bubbles: string[]
+  modelUsed: string
+  fellBackFrom?: string
 }
 
 export interface SimpleTextCallOptions {
@@ -18,39 +34,62 @@ export interface SimpleTextCallOptions {
   userPrompt: string
   temperature?: number
   maxOutputTokens?: number
+  isBackground?: boolean
   signal?: AbortSignal
 }
 
-interface TurnMessage {
+export interface TurnMessage {
   role: 'user' | 'assistant'
   text: string
+  images?: ChatImage[]
+}
+
+class HttpStatusError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
 }
 
 /**
  * Formats recent chat turns into clean alternating user/assistant messages.
  * Preserves `|||` across multi-bubble assistant turns so history matches few-shot cadence 100%.
+ * Only attaches images on the latest user turn to conserve tokens and free-tier quota.
  */
 export function buildConversationHistory(turns: ChatTurn[], maxTurns = 16): TurnMessage[] {
   const clean = turns
-    .filter((t) => !t.isError && !t.isPending && t.bubbles.some((b) => b.trim().length > 0))
+    .filter(
+      (t) =>
+        !t.isError &&
+        !t.isPending &&
+        (t.bubbles.some((b) => b.trim().length > 0) || (t.images && t.images.length > 0))
+    )
     .slice(-maxTurns)
 
+  const latestUserIdx = clean.reduce(
+    (acc, t, idx) => (t.role === 'user' ? idx : acc),
+    -1
+  )
+
   const merged: TurnMessage[] = []
-  for (const turn of clean) {
+  for (let i = 0; i < clean.length; i++) {
+    const turn = clean[i]
     const text = turn.bubbles
       .map((b) => b.trim())
       .filter(Boolean)
       .join(' ||| ')
-    if (!text) continue
+    const attachImages = i === latestUserIdx && turn.images?.length ? turn.images : undefined
+
+    if (!text && !attachImages) continue
     const prev = merged[merged.length - 1]
-    if (prev && prev.role === turn.role) {
-      prev.text = `${prev.text}\n${text}`
+    if (prev && prev.role === turn.role && !attachImages) {
+      prev.text = prev.text ? `${prev.text}\n${text}` : text
     } else {
-      merged.push({ role: turn.role, text })
+      merged.push({ role: turn.role, text: text || '（傳了一張照片給你看）', images: attachImages })
     }
   }
 
-  // Gemini requires contents to start with a user turn
   while (merged.length > 0 && merged[0].role !== 'user') {
     merged.shift()
   }
@@ -60,8 +99,10 @@ export function buildConversationHistory(turns: ChatTurn[], maxTurns = 16): Turn
 
 /**
  * Builds the Gemini API payload.
- * For Gemma models (which may reject `systemInstruction`), merges the system prompt cleanly
- * into the opening user/model turn pair so Gemma 4 works reliably out of the box.
+ * - Disables Gemini 2.5 default Thinking (`thinkingBudget: 0`) for casual chat so replies are instant,
+ *   natural, and never truncated by thinking tokens eating `maxOutputTokens`.
+ * - For Gemma models, merges system prompt cleanly into the opening turn pair.
+ * - NEVER attaches `tools` to main chat turns.
  */
 export function buildGeminiPayload(params: {
   model: string
@@ -70,11 +111,23 @@ export function buildGeminiPayload(params: {
   temperature: number
   maxOutputTokens: number
   forceInlineSystem?: boolean
+  disableThinkingConfig?: boolean
 }): Record<string, unknown> {
-  const { model, systemPrompt, history, temperature, maxOutputTokens, forceInlineSystem } = params
-  const useInlineSystem = forceInlineSystem || model.toLowerCase().includes('gemma')
+  const {
+    model,
+    systemPrompt,
+    history,
+    temperature,
+    maxOutputTokens,
+    forceInlineSystem,
+    disableThinkingConfig,
+  } = params
+  const lowerModel = model.toLowerCase()
+  const isGemma = lowerModel.includes('gemma')
+  const useInlineSystem = Boolean(forceInlineSystem || isGemma)
+  const useZeroThinking = !disableThinkingConfig && !isGemma && lowerModel.includes('gemini-2.5')
 
-  const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = []
+  const contents: Array<{ role: 'user' | 'model'; parts: Array<Record<string, unknown>> }> = []
 
   if (useInlineSystem && systemPrompt.trim()) {
     contents.push({
@@ -88,18 +141,30 @@ export function buildGeminiPayload(params: {
   }
 
   for (const msg of history) {
+    const parts: Array<Record<string, unknown>> = []
+    if (msg.text) parts.push({ text: msg.text })
+    if (msg.images?.length && !isGemma) {
+      for (const img of msg.images) {
+        parts.push({ inlineData: { mimeType: img.mimeType, data: img.base64 } })
+      }
+    }
     contents.push({
       role: msg.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: msg.text }],
+      parts,
     })
+  }
+
+  const generationConfig: Record<string, unknown> = {
+    temperature,
+    maxOutputTokens,
+  }
+  if (useZeroThinking) {
+    generationConfig.thinkingConfig = { thinkingBudget: 0 }
   }
 
   const body: Record<string, unknown> = {
     contents,
-    generationConfig: {
-      temperature,
-      maxOutputTokens,
-    },
+    generationConfig,
   }
 
   if (!useInlineSystem && systemPrompt.trim()) {
@@ -120,7 +185,7 @@ async function parseHttpError(res: Response): Promise<string> {
       (typeof json?.error === 'string' ? json.error : '')
     if (msg) return `連線失敗 (${status})：${msg}`
   } catch {
-    // ignore json parse failure
+    // ignore
   }
   if (status === 401 || status === 403) {
     return 'API Key 無效或權限不足，請在設定裡重新確認。'
@@ -131,20 +196,21 @@ async function parseHttpError(res: Response): Promise<string> {
   return `連線失敗 (HTTP ${status})`
 }
 
-async function callGemini(params: {
+async function callGeminiSingle(params: {
   apiKey: string
   model: string
   systemPrompt: string
   history: TurnMessage[]
   temperature: number
   maxOutputTokens: number
+  isBackground?: boolean
   signal?: AbortSignal
 }): Promise<string> {
   const endpoint = `${GEMINI_BASE_URL}/v1beta/models/${encodeURIComponent(
     params.model
   )}:generateContent?key=${encodeURIComponent(params.apiKey.trim())}`
 
-  const doPost = (forceInlineSystem: boolean) =>
+  const doPost = (forceInlineSystem: boolean, disableThinkingConfig: boolean) =>
     fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -156,32 +222,55 @@ async function callGemini(params: {
           temperature: params.temperature,
           maxOutputTokens: params.maxOutputTokens,
           forceInlineSystem,
+          disableThinkingConfig,
         })
       ),
       signal: params.signal,
     })
 
-  let res = await doPost(false)
+  let res = await doPost(false, false)
 
-  // Automatic graceful fallback if a model rejects systemInstruction
+  // Graceful retry if a custom/older model rejects thinkingConfig or systemInstruction
+  if (!res.ok && res.status === 400) {
+    res = await doPost(false, true)
+  }
   if (!res.ok && res.status === 400 && !params.model.toLowerCase().includes('gemma')) {
-    res = await doPost(true)
+    res = await doPost(true, true)
   }
 
   if (!res.ok) {
-    throw new Error(await parseHttpError(res))
+    throw new HttpStatusError(res.status, await parseHttpError(res))
   }
 
   const json = await res.json()
+  const um = json?.usageMetadata
+  const usage: TokenUsage | null =
+    um && typeof um === 'object'
+      ? {
+          promptTokens: Number(um.promptTokenCount ?? 0),
+          outputTokens:
+            Number(um.candidatesTokenCount ?? 0) + Number(um.thoughtsTokenCount ?? 0),
+          totalTokens:
+            Number(um.totalTokenCount ?? 0) ||
+            Number(um.promptTokenCount ?? 0) + Number(um.candidatesTokenCount ?? 0),
+        }
+      : null
+
+  recordApiUsage({
+    provider: 'gemini',
+    model: params.model,
+    usage,
+    isBackground: params.isBackground,
+  })
+
   const parts = json?.candidates?.[0]?.content?.parts
   if (!Array.isArray(parts)) return ''
 
-  const text = parts
+  return parts
     .filter((p: Record<string, unknown>) => typeof p?.text === 'string' && p.thought !== true)
     .map((p: Record<string, unknown>) => String(p.text))
     .join('')
-
-  return text.trim()
+    .trim()
 }
 
 async function callOpenAiCompatible(params: {
@@ -192,17 +281,30 @@ async function callOpenAiCompatible(params: {
   history: TurnMessage[]
   temperature: number
   maxOutputTokens: number
+  isBackground?: boolean
   signal?: AbortSignal
 }): Promise<string> {
   const cleanBase = params.baseUrl.trim().replace(/\/+$/, '') || 'https://api.deepseek.com/v1'
   const endpoint = `${cleanBase}/chat/completions`
 
-  const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = []
+  const messages: Array<Record<string, unknown>> = []
   if (params.systemPrompt.trim()) {
     messages.push({ role: 'system', content: params.systemPrompt })
   }
   for (const m of params.history) {
-    messages.push({ role: m.role, content: m.text })
+    if (m.images?.length) {
+      const content: Array<Record<string, unknown>> = []
+      if (m.text) content.push({ type: 'text', text: m.text })
+      for (const img of m.images) {
+        content.push({
+          type: 'image_url',
+          image_url: { url: `data:${img.mimeType};base64,${img.base64}` },
+        })
+      }
+      messages.push({ role: m.role, content })
+    } else {
+      messages.push({ role: m.role, content: m.text })
+    }
   }
 
   const res = await fetch(endpoint, {
@@ -221,17 +323,39 @@ async function callOpenAiCompatible(params: {
   })
 
   if (!res.ok) {
-    throw new Error(await parseHttpError(res))
+    throw new HttpStatusError(res.status, await parseHttpError(res))
   }
 
   const json = await res.json()
+  const u = json?.usage
+  recordApiUsage({
+    provider: 'openai_compat',
+    model: params.model,
+    isBackground: params.isBackground,
+    usage:
+      u && typeof u === 'object'
+        ? {
+            promptTokens: Number(u.prompt_tokens ?? 0),
+            outputTokens: Number(u.completion_tokens ?? 0),
+            totalTokens: Number(u.total_tokens ?? 0),
+          }
+        : null,
+  })
+
   return String(json?.choices?.[0]?.message?.content ?? '').trim()
 }
 
 function generateDemoPetReply(pet: PetProfile, turns: ChatTurn[]): string[] {
   const stage = getBondStage(pet.bond)
-  const lastUser = [...turns].reverse().find((t) => t.role === 'user')?.bubbles.join(' ') ?? ''
-  const clean = lastUser.trim()
+  const lastTurn = [...turns].reverse().find((t) => t.role === 'user')
+  const clean = (lastTurn?.bubbles.join(' ') ?? '').trim()
+
+  if (lastTurn?.images?.length) {
+    if (stage.id === 'shy') return ['欸，這是你拍的嗎？', '看起來蠻不錯的耶']
+    if (stage.id === 'warming') return ['哇，這張不錯喔', '你剛剛去哪裡拍的啊']
+    if (stage.id === 'cozy') return ['喔不錯嘛，還記得拍給我看', '下一次也要順便分享喔']
+    return ['好可愛喔，謝謝你拍給我看', '感覺你今天心情不錯？']
+  }
 
   if (/累|煩|難過|壓力|不想動|加班|想睡/.test(clean)) {
     if (stage.id === 'shy') return ['辛苦了……', '你要先休息一下嗎，我在旁邊不會吵你']
@@ -261,18 +385,11 @@ function generateDemoPetReply(pet: PetProfile, turns: ChatTurn[]): string[] {
     return ['……笨蛋，幹嘛突然講這個', '我也是啦']
   }
 
-  if (/吃|餓|午餐|晚餐|早餐|宵夜/.test(clean)) {
-    if (stage.id === 'shy') return ['你還沒吃嗎？', '記得吃點熱的喔']
-    if (stage.id === 'warming') return ['想吃什麼？', '感覺喝個熱湯或吃點簡單的就不錯']
-    if (stage.id === 'cozy') return ['快去吃啦，不要又拖到很晚', '吃什麼記得跟我說']
-    return ['不准餓肚子喔', '去買點好吃的，我也想看你吃什麼']
-  }
-
   if (stage.id === 'shy') {
     return ['嗯……我有在聽喔。', '（體驗模式中，貼上免費 Gemini API Key 就會真的聊起來）']
   }
   if (stage.id === 'warming') {
-    return ['喔原來是這樣喔', '然後呢？（設定裡貼上免費 Gemini Key 即可解鎖真實對話）']
+    return ['喔原來是這樣喔', '（設定裡貼上免費 Gemini Key 即可解鎖真實對話）']
   }
   if (stage.id === 'cozy') {
     return ['哈哈真的假的', '貼上免費 Gemini Key 我就能真的陪你聊這個了']
@@ -280,61 +397,113 @@ function generateDemoPetReply(pet: PetProfile, turns: ChatTurn[]): string[] {
   return ['嗯，我在聽呢', '貼上免費 Gemini Key 之後我們就能一直聊下去了']
 }
 
-export async function generatePetReply(options: GeneratePetReplyOptions): Promise<string[]> {
-  const { settings, pet, memories, turns, signal } = options
+export async function generatePetReply(
+  options: GeneratePetReplyOptions
+): Promise<GeneratePetReplyResult> {
+  const {
+    settings,
+    pet,
+    memories,
+    coreMemories,
+    recalledMemories,
+    weatherHint,
+    searchFact,
+    turns,
+    signal,
+  } = options
 
   if (!hasConfiguredKey(settings)) {
     await new Promise((r) => setTimeout(r, 420))
-    return generateDemoPetReply(pet, turns)
+    return { bubbles: generateDemoPetReply(pet, turns), modelUsed: 'demo' }
   }
 
-  const systemPrompt = buildPetSystemPrompt({ pet, memories })
+  const systemPrompt = buildPetSystemPrompt({
+    pet,
+    memories,
+    coreMemories,
+    recalledMemories,
+    weatherHint,
+    searchFact,
+  })
   const history = buildConversationHistory(turns, 16)
-  if (history.length === 0) return []
+  if (history.length === 0) return { bubbles: [], modelUsed: getActiveModelId(settings) }
 
-  const model = getActiveModelId(settings)
-  const raw =
-    settings.provider === 'gemini'
-      ? await callGemini({
+  const primaryModel = getActiveModelId(settings)
+
+  if (settings.provider === 'gemini') {
+    const chain = getGeminiFallbackChain(primaryModel, settings.autoFallbackOn429)
+    let lastError: unknown = null
+
+    for (let i = 0; i < chain.length; i++) {
+      const candidateModel = chain[i]
+      try {
+        const raw = await callGeminiSingle({
           apiKey: settings.geminiApiKey,
-          model,
+          model: candidateModel,
           systemPrompt,
           history,
           temperature: settings.temperature,
-          maxOutputTokens: 260,
+          maxOutputTokens: 320,
           signal,
         })
-      : await callOpenAiCompatible({
-          baseUrl: settings.compatBaseUrl,
-          apiKey: settings.compatApiKey,
-          model,
-          systemPrompt,
-          history,
-          temperature: settings.temperature,
-          maxOutputTokens: 260,
-          signal,
-        })
+        const bubbles = parsePetReply(raw)
+        return {
+          bubbles: bubbles.length > 0 ? bubbles : ['……嗯？'],
+          modelUsed: candidateModel,
+          fellBackFrom: i > 0 ? primaryModel : undefined,
+        }
+      } catch (err) {
+        lastError = err
+        const is429 = err instanceof HttpStatusError && err.status === 429
+        if (!is429 || i === chain.length - 1) {
+          throw err
+        }
+      }
+    }
+    throw lastError ?? new Error('無法取得回覆')
+  }
 
+  const raw = await callOpenAiCompatible({
+    baseUrl: settings.compatBaseUrl,
+    apiKey: settings.compatApiKey,
+    model: primaryModel,
+    systemPrompt,
+    history,
+    temperature: settings.temperature,
+    maxOutputTokens: 320,
+    signal,
+  })
   const bubbles = parsePetReply(raw)
-  return bubbles.length > 0 ? bubbles : ['……嗯？']
+  return {
+    bubbles: bubbles.length > 0 ? bubbles : ['……嗯？'],
+    modelUsed: primaryModel,
+  }
 }
 
 export async function callLightweightText(options: SimpleTextCallOptions): Promise<string> {
-  const { settings, systemPrompt, userPrompt, temperature = 0.2, maxOutputTokens = 240, signal } =
-    options
+  const {
+    settings,
+    systemPrompt,
+    userPrompt,
+    temperature = 0.2,
+    maxOutputTokens = 220,
+    isBackground = true,
+    signal,
+  } = options
   if (!hasConfiguredKey(settings)) return ''
 
   const model = getActiveModelId(settings)
   const history: TurnMessage[] = [{ role: 'user', text: userPrompt }]
 
   if (settings.provider === 'gemini') {
-    return callGemini({
+    return callGeminiSingle({
       apiKey: settings.geminiApiKey,
       model,
       systemPrompt,
       history,
       temperature,
       maxOutputTokens,
+      isBackground,
       signal,
     })
   }
@@ -346,6 +515,7 @@ export async function callLightweightText(options: SimpleTextCallOptions): Promi
     history,
     temperature,
     maxOutputTokens,
+    isBackground,
     signal,
   })
 }
@@ -362,7 +532,8 @@ export async function testApiConnection(settings: PetSettings): Promise<string> 
       systemPrompt: '你是 Aibo，一隻害羞可愛的小寵物。只回短短一句中文打招呼。',
       userPrompt: '哈囉，聽得到嗎？',
       temperature: 0.5,
-      maxOutputTokens: 40,
+      maxOutputTokens: 50,
+      isBackground: true,
       signal: controller.signal,
     })
     const model = getActiveModelId(settings)
