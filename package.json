@@ -11,11 +11,11 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@capacitor/android": "^9.0.0",
-    "@capacitor/core": "^9.0.0",
-    "@capacitor/haptics": "^9.0.0",
-    "@capacitor/local-notifications": "^9.0.0",
-    "@capacitor/status-bar": "^9.0.2",
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/core": "^8.6.3",
+    "@capacitor/haptics": "^8.0.2",
+    "@capacitor/local-notifications": "^8.3.1",
+    "@capacitor/status-bar": "^8.0.4",
     "lucide-react": "^1.87.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
