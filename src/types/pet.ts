@@ -62,6 +62,8 @@ export interface ChatTurn {
   createdAt: number
   isError?: boolean
   isPending?: boolean
+  /** Starred by user as a favorite natural voice cadence for organic voice learning */
+  liked?: boolean
   /** Optional subtle action note (e.g. fed a snack, petted, or looked up info) */
   actionNote?: string
 }
@@ -110,6 +112,30 @@ export interface PomodoroState {
   focusPresetMin: number
 }
 
+export interface SleepSession {
+  id: string
+  startTimeMs: number
+  endTimeMs: number
+  durationMin: number
+  score: number
+  source: 'companion' | 'manual'
+}
+
+export interface SleepState {
+  isSleeping: boolean
+  sleepStartedAt: number | null
+  sessions: SleepSession[]
+}
+
+export interface DiaryEntry {
+  id: string
+  content: string
+  moodEmoji: string
+  stageTitle: string
+  createdAt: number
+  userReply?: string
+}
+
 export interface PetProfile {
   name: string
   ownerName: string
@@ -134,4 +160,6 @@ export interface PetAppState {
   weather: WeatherState
   hydration: HydrationState
   pomodoro: PomodoroState
+  sleep: SleepState
+  diary: DiaryEntry[]
 }

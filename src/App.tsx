@@ -1,10 +1,11 @@
 import { BookHeart, Settings, Sparkles } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChatRoom } from './components/ChatRoom'
 import { CompanionDrawer } from './components/CompanionDrawer'
 import { NotebookDrawer } from './components/NotebookDrawer'
 import { PetStage } from './components/PetStage'
 import { SettingsModal } from './components/SettingsModal'
+import { SleepSanctuary } from './components/SleepSanctuary'
 import { hasConfiguredKey, SNACKS } from './config/models'
 import { generatePetReply } from './services/aiClient'
 import { getBondStage, getSnackReaction, pickPetReaction } from './services/bondStages'
@@ -15,11 +16,20 @@ import {
   playSoftBellChime,
   recordPomodoroComplete,
 } from './services/companionCare'
+import { generatePetDiaryEntry } from './services/diaryService'
 import { selectMemoriesForTurn } from './services/hippocampus'
 import { isDuplicateMemory, observeTurnInBackground } from './services/memoryObserver'
+import { extractLikedVoicePairs } from './services/promptBuilder'
 import { inferExpressionFromReply } from './services/replyParser'
 import { runSearchSidecar, shouldRunSearchSidecar } from './services/searchSidecar'
 import { petSleepAudio } from './services/sleepAudio'
+import {
+  createSleepSession,
+  formatSleepDuration,
+  getMinimalSleepHint,
+  getWakeupPetReaction,
+  MIN_MEANINGFUL_SLEEP_MIN,
+} from './services/sleepService'
 import {
   clearPetStorageAsync,
   createInitialPetState,
@@ -34,6 +44,7 @@ import { fetchLiveWeather, getMinimalWeatherHint } from './services/weatherServi
 import type {
   ChatImage,
   ChatTurn,
+  ExpressionId,
   MemoryNote,
   PetAppState,
   PetSettings,
@@ -53,6 +64,7 @@ export default function App() {
   const [isReplying, setIsReplying] = useState(false)
   const [isSearching, setIsSearching] = useState(false)
   const [isRefreshingWeather, setIsRefreshingWeather] = useState(false)
+  const [isWritingDiary, setIsWritingDiary] = useState(false)
   const [whisper, setWhisper] = useState('')
   const [toast, setToast] = useState('')
   const [notebookOpen, setNotebookOpen] = useState(false)
@@ -75,7 +87,6 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null)
   const petSeedRef = useRef(0)
 
-  // Hydrate full state from IndexedDB on boot
   useEffect(() => {
     let cancelled = false
     void loadPetStateAsync().then((loaded) => {
@@ -89,7 +100,6 @@ export default function App() {
     }
   }, [])
 
-  // Persist to IndexedDB cleanly whenever state changes (after initial hydration)
   useEffect(() => {
     stateRef.current = state
     if (!hydratedFromIdb) return
@@ -109,7 +119,6 @@ export default function App() {
     })
   }, [])
 
-  // Stop sleep audio on unmount
   useEffect(() => {
     return () => {
       petSleepAudio.stop()
@@ -117,7 +126,6 @@ export default function App() {
     }
   }, [])
 
-  // Quietly refresh weather if stale (> 45 min) once hydrated
   useEffect(() => {
     if (!hydratedFromIdb) return
     const cur = stateRef.current.weather.current
@@ -185,7 +193,6 @@ export default function App() {
         setPomoSecondsLeft(remaining)
         return
       }
-      // Pomodoro completed!
       setPomoRunning(false)
       playSoftBellChime()
       const snap = stateRef.current
@@ -292,6 +299,186 @@ export default function App() {
     setPomoSecondsLeft(min * 60)
   }, [])
 
+  // Sleep Sanctuary handlers
+  const handleStartSleep = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      sleep: {
+        ...prev.sleep,
+        isSleeping: true,
+        sleepStartedAt: Date.now(),
+      },
+      pet: {
+        ...prev.pet,
+        activeExpression: '1desk',
+      },
+    }))
+  }, [])
+
+  const handleWakeUp = useCallback(() => {
+    petSleepAudio.stop()
+    setActiveSound('off')
+
+    const snap = stateRef.current
+    const startedAt = snap.sleep.sleepStartedAt
+    const now = Date.now()
+
+    if (!startedAt) {
+      setState((prev) => ({
+        ...prev,
+        sleep: { ...prev.sleep, isSleeping: false, sleepStartedAt: null },
+      }))
+      return
+    }
+
+    const durationMin = Math.round((now - startedAt) / 60_000)
+    if (durationMin < MIN_MEANINGFUL_SLEEP_MIN) {
+      setState((prev) => ({
+        ...prev,
+        sleep: { ...prev.sleep, isSleeping: false, sleepStartedAt: null },
+        pet: { ...prev.pet, activeExpression: 'default' },
+      }))
+      showWhisper('這麼快就起來啦？有需要隨時再叫我陪你睡。')
+      showToast('未滿 15 分鐘，未計入長期睡眠紀錄')
+      return
+    }
+
+    const session = createSleepSession({
+      startTimeMs: startedAt,
+      endTimeMs: now,
+      source: 'companion',
+    })
+    const reaction = getWakeupPetReaction(snap.pet.bond, session)
+    showWhisper(reaction.text)
+    showToast(`☀️ 早安！本次睡眠 ${formatSleepDuration(session.durationMin)}（${session.score} 分）`)
+
+    setState((prev) => ({
+      ...prev,
+      sleep: {
+        isSleeping: false,
+        sleepStartedAt: null,
+        sessions: [session, ...prev.sleep.sessions].slice(0, 30),
+      },
+      pet: {
+        ...prev.pet,
+        bond: prev.pet.bond + 2,
+        activeExpression: reaction.expression,
+        pendingTouchHint: `對方剛睡了 ${formatSleepDuration(session.durationMin)} 醒來`,
+        lastInteractionAt: now,
+      },
+    }))
+  }, [showToast, showWhisper])
+
+  const handleAddManualSleep = useCallback(
+    (hours: number, bedHour: number) => {
+      const now = new Date()
+      const start = new Date(now)
+      if (bedHour >= 18) {
+        start.setDate(start.getDate() - 1)
+      }
+      start.setHours(bedHour, 0, 0, 0)
+      const startMs = start.getTime()
+      const endMs = startMs + Math.round(hours * 60) * 60_000
+      const session = createSleepSession({
+        startTimeMs: startMs,
+        endTimeMs: endMs,
+        source: 'manual',
+      })
+      const reaction = getWakeupPetReaction(stateRef.current.pet.bond, session)
+      showWhisper(reaction.text)
+      showToast(`🌙 已記下昨晚睡眠 ${formatSleepDuration(session.durationMin)}（${session.score} 分）`)
+      setState((prev) => ({
+        ...prev,
+        sleep: {
+          ...prev.sleep,
+          sessions: [session, ...prev.sleep.sessions].slice(0, 30),
+        },
+        pet: {
+          ...prev.pet,
+          activeExpression: reaction.expression,
+        },
+      }))
+    },
+    [showToast, showWhisper]
+  )
+
+  const handleDeleteSleepSession = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      sleep: {
+        ...prev.sleep,
+        sessions: prev.sleep.sessions.filter((s) => s.id !== id),
+      },
+    }))
+  }, [])
+
+  // Gomoku handlers
+  const handleGomokuReact = useCallback(
+    (banter: string, expression: ExpressionId) => {
+      showWhisper(banter)
+      setState((prev) => ({
+        ...prev,
+        pet: { ...prev.pet, activeExpression: expression },
+      }))
+    },
+    [showWhisper]
+  )
+
+  const handleGomokuComplete = useCallback(
+    (winner: 'user' | 'aibo' | 'draw') => {
+      const note =
+        winner === 'user'
+          ? '剛跟你下完一局五子棋，你贏了'
+          : winner === 'aibo'
+            ? '剛跟你下完一局五子棋，你贏不過我'
+            : '剛跟你下完一局五子棋，兩個人平手'
+      applyBondGain(2, { pendingTouchHint: note })
+      showToast('♟️ 五子棋完局，熟度 +2')
+    },
+    [applyBondGain, showToast]
+  )
+
+  // Pet Diary handlers
+  const handleWriteDiary = useCallback(async () => {
+    if (isWritingDiary) return
+    setIsWritingDiary(true)
+    try {
+      const entry = await generatePetDiaryEntry(stateRef.current)
+      setState((prev) => ({
+        ...prev,
+        diary: [entry, ...prev.diary].slice(0, 30),
+      }))
+      showToast(`📓 ${stateRef.current.pet.name} 寫完今天這一頁了`)
+    } finally {
+      setIsWritingDiary(false)
+    }
+  }, [isWritingDiary, showToast])
+
+  const handleDeleteDiary = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      diary: prev.diary.filter((d) => d.id !== id),
+    }))
+  }, [])
+
+  const handleToggleLikeTurn = useCallback(
+    (turnId: string) => {
+      setState((prev) => {
+        const target = prev.turns.find((t) => t.id === turnId)
+        if (!target) return prev
+        const nextLiked = !target.liked
+        if (nextLiked) {
+          showToast('★ 已記住這句自然語氣')
+        }
+        return {
+          ...prev,
+          turns: prev.turns.map((t) => (t.id === turnId ? { ...t, liked: nextLiked } : t)),
+        }
+      })
+    },
+    [showToast]
+  )
+
   const handleRefreshWeatherGps = useCallback(async () => {
     if (isRefreshingWeather) return
     setIsRefreshingWeather(true)
@@ -390,7 +577,6 @@ export default function App() {
       setIsReplying(true)
 
       try {
-        // 1. Two-tier Hippocampus memory recall (strictly Core <= 6 + Recalled <= 3)
         const recall = await selectMemoriesForTurn({
           memories: snap.memories,
           queryText: text,
@@ -399,10 +585,10 @@ export default function App() {
           recalledLimit: 3,
         })
 
-        // 2. Strictly gated weather hint (0 chars unless raining or user mentions weather)
         const weatherHint = getMinimalWeatherHint(snap.weather, text)
+        const sleepHint = getMinimalSleepHint(snap.sleep, text, now)
+        const likedVoicePairs = extractLikedVoicePairs(snap.turns, 2)
 
-        // 3. Isolated on-demand Search Sidecar (NEVER pollutes main chat with tool schemas)
         let searchFact = ''
         if (text && shouldRunSearchSidecar(text, forceSearch)) {
           setIsSearching(true)
@@ -414,14 +600,15 @@ export default function App() {
           }
         }
 
-        // 4. Pure zero-tool pet chat generation
         const replyRes = await generatePetReply({
           settings: snap.settings,
           pet: snap.pet,
           memories: snap.memories,
           coreMemories: recall.core,
           recalledMemories: recall.recalled,
+          likedVoicePairs,
           weatherHint,
+          sleepHint,
           searchFact,
           turns: turnsForModel,
         })
@@ -434,7 +621,6 @@ export default function App() {
         const fullReply = bubbles.join(' ')
         const expr = inferExpressionFromReply(fullReply, text)
 
-        // 5. Deliver bubbles sequentially like a real LINE chat
         for (let i = 0; i < bubbles.length; i++) {
           if (i > 0) {
             const delay = Math.min(950, Math.max(460, bubbles[i].length * 28))
@@ -463,7 +649,6 @@ export default function App() {
           }))
         }
 
-        // Optional auto-TTS speech with Live2D lip-sync
         const latestSettings = stateRef.current.settings
         if (latestSettings.ttsEnabled && latestSettings.ttsAutoSpeak && fullReply.trim()) {
           speakPetText(fullReply, {
@@ -473,7 +658,6 @@ export default function App() {
           })
         }
 
-        // 6. Silent background memory + vector embedding + bond observer
         if (text) {
           void observeTurnInBackground({
             settings: snap.settings,
@@ -626,6 +810,10 @@ export default function App() {
 
   const stage = getBondStage(state.pet.bond)
   const hasKey = hasConfiguredKey(state.settings)
+  const likedTurns = useMemo(
+    () => state.turns.filter((t) => t.role === 'assistant' && t.liked && !t.isError),
+    [state.turns]
+  )
 
   return (
     <div className="pet-shell">
@@ -655,7 +843,7 @@ export default function App() {
             type="button"
             className="icon-pill-btn"
             onClick={() => setNotebookOpen(true)}
-            aria-label="開啟小本本與熟悉度"
+            aria-label="開啟小本本與小手帳"
           >
             <BookHeart size={15} />
             <span className="btn-label">小本本</span>
@@ -702,13 +890,29 @@ export default function App() {
           onSend={(text, imgs, search) => void handleSend(text, imgs, search)}
           onSpeakTurn={handleSpeakTurn}
           onStopSpeech={stopPetSpeech}
+          onToggleLikeTurn={handleToggleLikeTurn}
           onOpenSettings={() => setSettingsOpen(true)}
         />
       </main>
 
+      {state.sleep.isSleeping && state.sleep.sleepStartedAt && (
+        <SleepSanctuary
+          petName={state.pet.name}
+          bond={state.pet.bond}
+          sleepStartedAt={state.sleep.sleepStartedAt}
+          activeSound={activeSound}
+          soundVolume={soundVolume}
+          onChangeSound={handleChangeSound}
+          onChangeSoundVolume={handleChangeSoundVolume}
+          onWakeUp={handleWakeUp}
+        />
+      )}
+
       <CompanionDrawer
         open={companionOpen}
         onClose={() => setCompanionOpen(false)}
+        petName={state.pet.name}
+        bond={state.pet.bond}
         weather={state.weather}
         isRefreshingWeather={isRefreshingWeather}
         onRefreshWeatherGps={() => void handleRefreshWeatherGps()}
@@ -722,16 +926,25 @@ export default function App() {
         onStartPausePomo={handleStartPausePomo}
         onResetPomo={handleResetPomo}
         onSelectPomoMinutes={handleSelectPomoMinutes}
+        sleep={state.sleep}
+        onStartSleep={handleStartSleep}
+        onAddManualSleep={handleAddManualSleep}
+        onDeleteSleepSession={handleDeleteSleepSession}
         activeSound={activeSound}
         soundVolume={soundVolume}
         onChangeSound={handleChangeSound}
         onChangeSoundVolume={handleChangeSoundVolume}
+        onGomokuReact={handleGomokuReact}
+        onGomokuComplete={handleGomokuComplete}
       />
 
       <NotebookDrawer
         open={notebookOpen}
         pet={state.pet}
         memories={state.memories}
+        diary={state.diary}
+        likedTurns={likedTurns}
+        isWritingDiary={isWritingDiary}
         onClose={() => setNotebookOpen(false)}
         onUpdateOwnerName={(ownerName) =>
           setState((prev) => ({ ...prev, pet: { ...prev.pet, ownerName } }))
@@ -746,6 +959,9 @@ export default function App() {
         }}
         onAddMemory={handleAddMemory}
         onDeleteMemory={handleDeleteMemory}
+        onToggleLikeTurn={handleToggleLikeTurn}
+        onWriteDiary={() => void handleWriteDiary()}
+        onDeleteDiary={handleDeleteDiary}
       />
 
       <SettingsModal

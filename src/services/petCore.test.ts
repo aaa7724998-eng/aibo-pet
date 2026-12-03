@@ -225,3 +225,84 @@ describe('Hippocampus bounded memory recall, search sidecar, care tools, and bac
     expect(restored.settings.geminiApiKey).toBe('AIzaSySECRET_TEST')
   })
 })
+
+import { generatePetDiaryEntry } from './diaryService'
+import { checkWinner, chooseGomokuMove, createEmptyBoard } from './gomokuEngine'
+import { extractLikedVoicePairs } from './promptBuilder'
+import {
+  computeSleepScore,
+  createSleepSession,
+  getMinimalSleepHint,
+  getWakeupPetReaction,
+} from './sleepService'
+
+describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, Gomoku, and diary', () => {
+  it('scores sleep cleanly and gates sleepHint strictly under Naturalness Firewall', () => {
+    const startMs = new Date('2026-12-02T23:00:00').getTime()
+    const endMs = startMs + 8 * 3_600_000
+    const session = createSleepSession({ startTimeMs: startMs, endTimeMs: endMs, source: 'companion' })
+    expect(session.score).toBeGreaterThanOrEqual(90)
+    expect(computeSleepScore(240, new Date('2026-12-03T03:00:00').getTime())).toBeLessThan(65)
+
+    const sleepState = { isSleeping: false, sleepStartedAt: null, sessions: [session] }
+
+    // 10 hours after waking on unrelated casual topic -> 0 chars leaked!
+    expect(getMinimalSleepHint(sleepState, '今天午餐吃什麼', endMs + 10 * 3_600_000)).toBe('')
+
+    // Within 6 hours of waking -> crisp <= 26 char hint
+    const freshHint = getMinimalSleepHint(sleepState, '哈囉', endMs + 2 * 3_600_000)
+    expect(freshHint).toBe('對方剛睡了8 小時醒來')
+    expect(freshHint.length).toBeLessThanOrEqual(26)
+
+    // Stage-tuned wakeup lines
+    expect(getWakeupPetReaction(0, session).text).toContain('早安')
+    expect(getWakeupPetReaction(80, session).text).toContain('及格')
+  })
+
+  it('replaces trailing examples with starred voice pairs without bloating system prompt', () => {
+    const state = createInitialPetState()
+    const turns = [
+      { id: 'u1', role: 'user' as const, bubbles: ['今天好冷'], createdAt: 1 },
+      { id: 'a1', role: 'assistant' as const, bubbles: ['那多穿一點啊', '手會冰冰的'], createdAt: 2, liked: true },
+      { id: 'u2', role: 'user' as const, bubbles: ['摸摸頭'], createdAt: 3 },
+      { id: 'a2', role: 'assistant' as const, bubbles: ['嗯……再一下下就好'], createdAt: 4, liked: true },
+    ]
+
+    const pairs = extractLikedVoicePairs(turns, 2)
+    expect(pairs).toHaveLength(2)
+
+    const prompt = buildPetSystemPrompt({
+      pet: state.pet,
+      memories: [],
+      likedVoicePairs: pairs,
+    })
+    expect(prompt).toContain('那多穿一點啊 ||| 手會冰冰的')
+    expect(prompt).toContain('嗯……再一下下就好')
+    expect(prompt.length).toBeLessThan(700)
+  })
+
+  it('plays tactical 15x15 Gomoku (blocks immediate 4-in-a-row) and writes isolated pet diary', async () => {
+    const board = createEmptyBoard()
+    // User places 4 black stones in a row at row 7, cols 4..7
+    board[7][4] = 1
+    board[7][5] = 1
+    board[7][6] = 1
+    board[7][7] = 1
+
+    const move = chooseGomokuMove(board, 2, 'standard', 70)
+    expect(move).not.toBeNull()
+    expect(move!.row).toBe(7)
+    expect([3, 8]).toContain(move!.col)
+
+    // Verify 5-in-a-row detection
+    board[7][8] = 1
+    const win = checkWinner(board, 7, 8)
+    expect(win?.winner).toBe(1)
+
+    // Verify diary generation in demo mode
+    const state = createInitialPetState()
+    const entry = await generatePetDiaryEntry(state)
+    expect(entry.content.length).toBeGreaterThan(15)
+    expect(entry.stageTitle).toBe('剛來到你身邊')
+  })
+})

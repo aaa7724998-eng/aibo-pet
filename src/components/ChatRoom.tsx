@@ -1,4 +1,4 @@
-import { ImagePlus, Search, SendHorizontal, Volume2, VolumeX, X } from 'lucide-react'
+import { ImagePlus, Search, SendHorizontal, Star, Volume2, VolumeX, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { getBondStage } from '../services/bondStages'
 import type { ChatImage, ChatTurn, PetProfile } from '../types/pet'
@@ -16,6 +16,7 @@ interface ChatRoomProps {
   onSend: (text: string, images: ChatImage[], forceSearch: boolean) => void
   onSpeakTurn: (turnId: string, text: string) => void
   onStopSpeech: () => void
+  onToggleLikeTurn: (turnId: string) => void
   onOpenSettings: () => void
 }
 
@@ -30,6 +31,7 @@ export function ChatRoom({
   onSend,
   onSpeakTurn,
   onStopSpeech,
+  onToggleLikeTurn,
   onOpenSettings,
 }: ChatRoomProps) {
   const [input, setInput] = useState('')
@@ -157,6 +159,17 @@ export function ChatRoom({
                         title={isThisSpeaking ? '停止唸出' : '聽她唸這句'}
                       >
                         {isThisSpeaking ? <VolumeX size={12} /> : <Volume2 size={12} />}
+                      </button>
+                    )}
+                    {turn.role === 'assistant' && !turn.isError && spokenFull.trim() && (
+                      <button
+                        type="button"
+                        className={`quiet-tts-btn ${turn.liked ? 'speaking' : ''}`}
+                        onClick={() => onToggleLikeTurn(turn.id)}
+                        aria-label={turn.liked ? '取消收藏語氣' : '收藏這句自然語氣'}
+                        title={turn.liked ? '已收藏這句自然語氣' : '喜歡這句的語氣（她會悄悄學起來）'}
+                      >
+                        <Star size={12} fill={turn.liked ? 'currentColor' : 'none'} />
                       </button>
                     )}
                   </div>

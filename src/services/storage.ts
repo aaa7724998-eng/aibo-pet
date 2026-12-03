@@ -5,7 +5,7 @@ const DB_NAME = 'aibo_pet_db'
 const STORE_NAME = 'state'
 const STATE_KEY = 'main_v2'
 const LEGACY_LS_KEY = 'aibo_pet_state_v1'
-const CURRENT_VERSION = 2
+const CURRENT_VERSION = 3
 
 export function getLocalDateKey(now = new Date()): string {
   const y = now.getFullYear()
@@ -51,6 +51,12 @@ export function createInitialPetState(now = Date.now()): PetAppState {
       todayMinutes: 0,
       focusPresetMin: 25,
     },
+    sleep: {
+      isSleeping: false,
+      sleepStartedAt: null,
+      sessions: [],
+    },
+    diary: [],
   }
 }
 
@@ -75,6 +81,16 @@ export function mergeWithDefaults(raw: Partial<PetAppState> | null | undefined):
           dateKey: todayKey,
         }
 
+  const rawSleep = raw.sleep
+  const sleep =
+    rawSleep && typeof rawSleep === 'object'
+      ? {
+          isSleeping: Boolean(rawSleep.isSleeping && typeof rawSleep.sleepStartedAt === 'number'),
+          sleepStartedAt: typeof rawSleep.sleepStartedAt === 'number' ? rawSleep.sleepStartedAt : null,
+          sessions: Array.isArray(rawSleep.sessions) ? rawSleep.sessions.slice(0, 30) : [],
+        }
+      : base.sleep
+
   return {
     version: CURRENT_VERSION,
     settings: {
@@ -96,6 +112,8 @@ export function mergeWithDefaults(raw: Partial<PetAppState> | null | undefined):
     },
     hydration,
     pomodoro,
+    sleep,
+    diary: Array.isArray(raw.diary) ? raw.diary.slice(0, 30) : [],
   }
 }
 
@@ -153,6 +171,11 @@ export async function savePetStateAsync(state: PetAppState): Promise<void> {
   const cleanState: PetAppState = {
     ...state,
     turns: state.turns.filter((t) => !t.isPending).slice(-120),
+    sleep: {
+      ...state.sleep,
+      sessions: state.sleep.sessions.slice(0, 30),
+    },
+    diary: state.diary.slice(0, 30),
   }
 
   const db = await openDb()
@@ -166,7 +189,7 @@ export async function savePetStateAsync(state: PetAppState): Promise<void> {
       })
       return
     } catch {
-      // fallback to localStorage without images if IDB fails
+      // fallback to localStorage
     }
   }
 
@@ -207,7 +230,6 @@ export async function clearPetStorageAsync(): Promise<void> {
 }
 
 export function exportPetBackupJson(state: PetAppState): string {
-  // Strip API keys from exported backup for user safety
   const safeCopy: PetAppState = {
     ...state,
     settings: {
@@ -226,7 +248,6 @@ export function parsePetBackupJson(rawText: string, currentSettings: PetAppState
     throw new Error('備份檔格式不正確，找不到 Aibo 的資料。')
   }
   const merged = mergeWithDefaults(parsed)
-  // Preserve current API keys if backup stripped them
   merged.settings = {
     ...merged.settings,
     geminiApiKey: merged.settings.geminiApiKey || currentSettings.geminiApiKey,

@@ -1,5 +1,45 @@
-import type { MemoryNote, PetProfile } from '../types/pet'
-import { getBondStage } from './bondStages'
+import type { ChatTurn, MemoryNote, PetProfile } from '../types/pet'
+import { type FewShotPair, getBondStage } from './bondStages'
+
+/**
+ * Extracts up to `maxCount` user-starred assistant replies together with their preceding user message
+ * so Aibo organically absorbs her owner's favorite natural cadence without adding extra prompt bloat.
+ */
+export function extractLikedVoicePairs(turns: ChatTurn[], maxCount = 2): FewShotPair[] {
+  const pairs: FewShotPair[] = []
+  const seen = new Set<string>()
+
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const turn = turns[i]
+    if (turn.role !== 'assistant' || !turn.liked || turn.isError || turn.isPending) continue
+    const aiboText = turn.bubbles
+      .map((b) => b.trim())
+      .filter(Boolean)
+      .join(' ||| ')
+      .slice(0, 80)
+    if (!aiboText || seen.has(aiboText)) continue
+
+    // Find the immediately preceding user turn
+    let userText = ''
+    for (let j = i - 1; j >= 0; j--) {
+      if (turns[j].role === 'user') {
+        userText = turns[j].bubbles
+          .map((b) => b.trim())
+          .filter(Boolean)
+          .join(' ')
+          .slice(0, 48)
+        break
+      }
+    }
+    if (!userText) continue
+
+    seen.add(aiboText)
+    pairs.push({ user: userText, aibo: aiboText })
+    if (pairs.length >= maxCount) break
+  }
+
+  return pairs.reverse()
+}
 
 function describeTimeContext(now: Date, lastInteractionAt: number): string {
   const hour = now.getHours()
@@ -31,14 +71,18 @@ function describeTimeContext(now: Date, lastInteractionAt: number): string {
  * Naturalness-Firewall System Prompt for Gemini Flash / Flash-Lite / Gemma:
  * - Zero numerical trait sliders, zero forced [OS], zero tool schemas.
  * - Normal casual turns strictly stay compact (< 700 chars) with <= 6 core + <= 3 recalled memories.
- * - Optional `weatherHint` (<= 22 chars) and `searchFact` (turn-only) are injected ONLY when relevant.
+ * - Optional `weatherHint` (<= 22 chars), `sleepHint` (<= 26 chars), and `searchFact` (turn-only)
+ *   are injected ONLY when relevant.
+ * - `likedVoicePairs` (up to 2) REPLACE trailing default examples so prompt size never bloats!
  */
 export function buildPetSystemPrompt(params: {
   pet: PetProfile
   memories: MemoryNote[]
   coreMemories?: MemoryNote[]
   recalledMemories?: MemoryNote[]
+  likedVoicePairs?: FewShotPair[]
   weatherHint?: string
+  sleepHint?: string
   searchFact?: string
   now?: Date
 }): string {
@@ -47,7 +91,9 @@ export function buildPetSystemPrompt(params: {
     memories,
     coreMemories,
     recalledMemories,
+    likedVoicePairs = [],
     weatherHint = '',
+    sleepHint = '',
     searchFact = '',
     now = new Date(),
   } = params
@@ -67,13 +113,21 @@ export function buildPetSystemPrompt(params: {
       ? `\n你記得關於對方的事：\n${combinedMemories.map((m) => `- ${m.text}`).join('\n')}`
       : '\n你才剛認識對方，還不了解他。'
 
-  const weatherLine = weatherHint.trim() ? `，${weatherHint.trim()}` : ''
+  const ambientBits = [weatherHint.trim(), sleepHint.trim()].filter(Boolean)
+  const ambientSuffix = ambientBits.length > 0 ? `，${ambientBits.join('，')}` : ''
   const touchLine = pet.pendingTouchHint ? `\n剛剛發生的小互動：${pet.pendingTouchHint}` : ''
   const searchBlock = searchFact.trim()
     ? `\n\n【剛幫忙查到的參考資訊（用你平常的口氣自然聊出來就好，不要照唸）】\n${searchFact.trim()}`
     : ''
 
-  const exampleLines = stage.examples
+  // Keep total few-shot count fixed at 5 by replacing trailing defaults with owner-starred pairs
+  const cappedLiked = likedVoicePairs.slice(0, 2)
+  const effectiveExamples = [
+    ...stage.examples.slice(0, Math.max(3, stage.examples.length - cappedLiked.length)),
+    ...cappedLiked,
+  ]
+
+  const exampleLines = effectiveExamples
     .map((ex) => `對方：${ex.user}\n你：${ex.aibo}`)
     .join('\n\n')
 
@@ -89,7 +143,7 @@ ${stage.voicePrompt}
 - ${ownerLine}
 
 【現在時間與脈絡】
-現在是${timeNote}${weatherLine}。${touchLine}${memorySection}${searchBlock}
+現在是${timeNote}${ambientSuffix}。${touchLine}${memorySection}${searchBlock}
 
 【你這個階段說話的手感參考（只是語氣範例，不是剛剛發生的對話）】
 ${exampleLines}`.trim()

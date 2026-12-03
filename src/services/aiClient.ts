@@ -16,7 +16,9 @@ export interface GeneratePetReplyOptions {
   memories: MemoryNote[]
   coreMemories?: MemoryNote[]
   recalledMemories?: MemoryNote[]
+  likedVoicePairs?: Array<{ user: string; aibo: string }>
   weatherHint?: string
+  sleepHint?: string
   searchFact?: string
   turns: ChatTurn[]
   signal?: AbortSignal
@@ -406,7 +408,9 @@ export async function generatePetReply(
     memories,
     coreMemories,
     recalledMemories,
+    likedVoicePairs,
     weatherHint,
+    sleepHint,
     searchFact,
     turns,
     signal,
@@ -422,7 +426,9 @@ export async function generatePetReply(
     memories,
     coreMemories,
     recalledMemories,
+    likedVoicePairs,
     weatherHint,
+    sleepHint,
     searchFact,
   })
   const history = buildConversationHistory(turns, 16)
