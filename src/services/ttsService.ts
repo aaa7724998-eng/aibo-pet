@@ -1,3 +1,6 @@
+import { Capacitor } from '@capacitor/core'
+import { speakNativeTts, stopNativeTts, subscribeNativeTtsState } from './backgroundBridge'
+
 export interface SpeakOptions {
   rate?: number
   pitch?: number
@@ -10,8 +13,10 @@ const listeners = new Set<LipSyncListener>()
 let activeSpeaking = false
 let activeTurnId: string | null = null
 let lipTimer: number | null = null
+let nativeFallbackTimer: number | null = null
 let phase = 0
 let syllableBoost = 0
+let nativeSubscribed = false
 
 export function prepareTextForSpeech(raw: string): string {
   if (!raw) return ''
@@ -57,8 +62,28 @@ function stopLipSync(emitZero = true) {
     window.clearInterval(lipTimer)
     lipTimer = null
   }
+  if (nativeFallbackTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(nativeFallbackTimer)
+    nativeFallbackTimer = null
+  }
   syllableBoost = 0
   if (emitZero) notify(0)
+}
+
+function finishSpeaking() {
+  activeSpeaking = false
+  activeTurnId = null
+  stopLipSync(true)
+}
+
+function ensureNativeListener() {
+  if (nativeSubscribed || !Capacitor.isNativePlatform()) return
+  nativeSubscribed = true
+  void subscribeNativeTtsState((speaking) => {
+    if (!speaking && activeSpeaking) {
+      finishSpeaking()
+    }
+  })
 }
 
 function pickBestZhVoice(): SpeechSynthesisVoice | null {
@@ -77,6 +102,7 @@ function pickBestZhVoice(): SpeechSynthesisVoice | null {
 }
 
 export function isTtsSupported(): boolean {
+  if (Capacitor.isNativePlatform()) return true
   return typeof window !== 'undefined' && 'speechSynthesis' in window
 }
 
@@ -89,6 +115,9 @@ export function subscribeLipSync(listener: LipSyncListener): () => void {
 }
 
 export function stopPetSpeech(): void {
+  if (Capacitor.isNativePlatform()) {
+    void stopNativeTts()
+  }
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     try {
       window.speechSynthesis.cancel()
@@ -96,9 +125,7 @@ export function stopPetSpeech(): void {
       // ignore
     }
   }
-  activeSpeaking = false
-  activeTurnId = null
-  stopLipSync(true)
+  finishSpeaking()
 }
 
 export function speakPetText(rawText: string, options: SpeakOptions = {}): boolean {
@@ -106,6 +133,24 @@ export function speakPetText(rawText: string, options: SpeakOptions = {}): boole
   if (!text || !isTtsSupported()) return false
 
   stopPetSpeech()
+
+  if (Capacitor.isNativePlatform()) {
+    ensureNativeListener()
+    activeSpeaking = true
+    activeTurnId = options.turnId ?? null
+    startLipSync()
+    const rate = Math.max(0.75, Math.min(1.5, options.rate ?? 1.04))
+    const pitch = Math.max(0.75, Math.min(1.4, options.pitch ?? 1.1))
+    // Safety fallback timer in case Android TTS engine skips onDone
+    const estMs = Math.max(2000, Math.min(28000, Math.round((text.length * 240) / rate) + 1200))
+    nativeFallbackTimer = window.setTimeout(() => {
+      if (activeSpeaking) finishSpeaking()
+    }, estMs)
+    void speakNativeTts(text, rate, pitch).then((ok) => {
+      if (!ok) finishSpeaking()
+    })
+    return true
+  }
 
   try {
     const utter = new SpeechSynthesisUtterance(text)
@@ -122,23 +167,13 @@ export function speakPetText(rawText: string, options: SpeakOptions = {}): boole
     utter.onboundary = () => {
       syllableBoost = 0.22
     }
-    utter.onend = () => {
-      activeSpeaking = false
-      activeTurnId = null
-      stopLipSync(true)
-    }
-    utter.onerror = () => {
-      activeSpeaking = false
-      activeTurnId = null
-      stopLipSync(true)
-    }
+    utter.onend = () => finishSpeaking()
+    utter.onerror = () => finishSpeaking()
 
     window.speechSynthesis.speak(utter)
     return true
   } catch {
-    activeSpeaking = false
-    activeTurnId = null
-    stopLipSync(true)
+    finishSpeaking()
     return false
   }
 }

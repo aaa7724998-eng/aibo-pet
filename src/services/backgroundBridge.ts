@@ -1,0 +1,220 @@
+import { Capacitor, registerPlugin } from '@capacitor/core'
+
+export type OverlayMode = 'live2d' | 'orb'
+export type OverlaySize = 'small' | 'medium' | 'large'
+
+export interface NativeBackgroundStatus {
+  isNative: boolean
+  canDrawOverlay: boolean
+  overlayRunning: boolean
+  bgAiEnabled: boolean
+  lastAiPushText: string
+  overlayMode: OverlayMode
+  overlaySize: OverlaySize
+  overlayAlpha: number
+}
+
+interface PetBackgroundPluginInterface {
+  getStatus: () => Promise<Omit<NativeBackgroundStatus, 'isNative'>>
+  updateOverlayPrefs: (opts: {
+    overlayMode?: OverlayMode
+    overlaySize?: OverlaySize
+    overlayAlpha?: number
+  }) => Promise<{ overlayMode: OverlayMode; overlaySize: OverlaySize; overlayAlpha: number }>
+  syncConfig: (opts: {
+    petName: string
+    ownerName: string
+    bondStage: string
+    bondLevel: number
+    provider: string
+    apiKey: string
+    model: string
+    baseUrl: string
+    weatherHint: string
+    sleepHint: string
+  }) => Promise<{ synced: boolean }>
+  consumePendingOverlayActions: () => Promise<{ snackCount: number; petCount: number }>
+  requestOverlayPermission: () => Promise<{ granted: boolean; openedSettings?: boolean }>
+  startOverlay: () => Promise<{ running: boolean }>
+  stopOverlay: () => Promise<{ running: boolean }>
+  scheduleBackgroundAi: (opts: {
+    enabled: boolean
+    morningHour?: number
+    nightHour?: number
+  }) => Promise<{ enabled: boolean }>
+  triggerTestBackgroundAi: () => Promise<{ queued: boolean }>
+  exportTextFile: (opts: {
+    filename: string
+    content: string
+    mimeType?: string
+    share?: boolean
+  }) => Promise<{ savedPath: string; shared: boolean }>
+  speakTts: (opts: { text: string; rate?: number; pitch?: number }) => Promise<{ ok: boolean }>
+  stopTts: () => Promise<{ stopped: boolean }>
+  addListener: (
+    eventName: 'ttsState',
+    cb: (ev: { speaking: boolean }) => void
+  ) => Promise<{ remove: () => Promise<void> }>
+}
+
+const PetBackground = registerPlugin<PetBackgroundPluginInterface>('PetBackground')
+
+export async function getNativeBackgroundStatus(): Promise<NativeBackgroundStatus> {
+  if (!Capacitor.isNativePlatform()) {
+    return {
+      isNative: false,
+      canDrawOverlay: false,
+      overlayRunning: false,
+      bgAiEnabled: false,
+      lastAiPushText: '',
+      overlayMode: 'live2d',
+      overlaySize: 'medium',
+      overlayAlpha: 100,
+    }
+  }
+  try {
+    const res = await PetBackground.getStatus()
+    return { isNative: true, ...res }
+  } catch {
+    return {
+      isNative: true,
+      canDrawOverlay: false,
+      overlayRunning: false,
+      bgAiEnabled: false,
+      lastAiPushText: '',
+      overlayMode: 'live2d',
+      overlaySize: 'medium',
+      overlayAlpha: 100,
+    }
+  }
+}
+
+export async function syncNativePetConfig(opts: {
+  petName: string
+  ownerName: string
+  bondStage: string
+  bondLevel: number
+  provider: string
+  apiKey: string
+  model: string
+  baseUrl: string
+  weatherHint: string
+  sleepHint: string
+}): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return
+  try {
+    await PetBackground.syncConfig(opts)
+  } catch {
+    // ignore
+  }
+}
+
+export async function consumePendingOverlayInteractions(): Promise<{
+  snackCount: number
+  petCount: number
+}> {
+  if (!Capacitor.isNativePlatform()) return { snackCount: 0, petCount: 0 }
+  try {
+    const res = await PetBackground.consumePendingOverlayActions()
+    return {
+      snackCount: Number(res?.snackCount ?? 0),
+      petCount: Number(res?.petCount ?? 0),
+    }
+  } catch {
+    return { snackCount: 0, petCount: 0 }
+  }
+}
+
+export async function requestOverlayAccess(): Promise<{ granted: boolean; openedSettings?: boolean }> {
+  if (!Capacitor.isNativePlatform()) {
+    throw new Error('桌面懸浮小寵物需在 Android App 中使用。')
+  }
+  return PetBackground.requestOverlayPermission()
+}
+
+export async function startPetOverlay(): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return false
+  const res = await PetBackground.startOverlay()
+  return Boolean(res?.running)
+}
+
+export async function stopPetOverlay(): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return false
+  const res = await PetBackground.stopOverlay()
+  return !res?.running
+}
+
+export async function updatePetOverlayPrefs(opts: {
+  overlayMode?: OverlayMode
+  overlaySize?: OverlaySize
+  overlayAlpha?: number
+}) {
+  if (!Capacitor.isNativePlatform()) return null
+  return PetBackground.updateOverlayPrefs(opts)
+}
+
+export async function setNativeBackgroundAi(enabled: boolean): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return false
+  const res = await PetBackground.scheduleBackgroundAi({ enabled, morningHour: 8, nightHour: 22 })
+  return Boolean(res?.enabled)
+}
+
+export async function triggerTestBackgroundAiPush(): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return false
+  const res = await PetBackground.triggerTestBackgroundAi()
+  return Boolean(res?.queued)
+}
+
+export async function speakNativeTts(text: string, rate = 1.04, pitch = 1.1): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return false
+  try {
+    const res = await PetBackground.speakTts({ text, rate, pitch })
+    return Boolean(res?.ok)
+  } catch {
+    return false
+  }
+}
+
+export async function stopNativeTts(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return
+  try {
+    await PetBackground.stopTts()
+  } catch {
+    // ignore
+  }
+}
+
+export async function subscribeNativeTtsState(
+  cb: (speaking: boolean) => void
+): Promise<() => void> {
+  if (!Capacitor.isNativePlatform()) return () => {}
+  try {
+    const handle = await PetBackground.addListener('ttsState', (ev) => cb(Boolean(ev?.speaking)))
+    return () => {
+      void handle.remove()
+    }
+  } catch {
+    return () => {}
+  }
+}
+
+export async function exportBackupNativeOrWeb(filename: string, content: string): Promise<string> {
+  if (Capacitor.isNativePlatform()) {
+    const res = await PetBackground.exportTextFile({
+      filename,
+      content,
+      mimeType: 'application/json',
+      share: true,
+    })
+    return `已匯出至 ${res.savedPath}`
+  }
+
+  const blob = new Blob([content], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  URL.revokeObjectURL(url)
+  return '已下載備份檔（不含 API Key）'
+}

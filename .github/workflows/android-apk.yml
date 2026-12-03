@@ -1,0 +1,103 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install dependencies, test & sync Android bundle
+        run: |
+          npm ci
+          npm test
+          npm run build
+          npx cap sync android
+
+      - name: Build Android APK (Release if keystore configured, else Debug)
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          RUNNER_TEMP_DIR: ${{ runner.temp }}
+        run: |
+          chmod +x gradlew
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "SIGN_MODE=release" >> "$GITHUB_ENV"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP_DIR/release.jks"
+            export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP_DIR/release.jks"
+            ./gradlew assembleRelease
+          else
+            echo "SIGN_MODE=debug" >> "$GITHUB_ENV"
+            ./gradlew assembleDebug
+          fi
+
+      - name: Prepare APK & version metadata
+        run: |
+          mkdir -p release-out
+          if [ "$SIGN_MODE" = "release" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk release-out/aibo-pet.apk
+          else
+            cp android/app/build/outputs/apk/debug/app-debug.apk release-out/aibo-pet.apk
+          fi
+          COMMIT_MSG=$(git log -1 --pretty=%s)
+          VERSION_CODE=$((10 + GITHUB_RUN_NUMBER))
+          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          APK_SHA256=$(sha256sum release-out/aibo-pet.apk | awk '{print $1}')
+          jq -n \
+            --argjson versionCode "$VERSION_CODE" \
+            --arg versionName "$VERSION_NAME" \
+            --arg apkUrl "https://github.com/aaa7724998-eng/aibo-pet/releases/download/latest-apk/aibo-pet.apk" \
+            --arg sha256 "$APK_SHA256" \
+            --arg signMode "$SIGN_MODE" \
+            --arg notes "$COMMIT_MSG" \
+            --arg publishedAt "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" \
+            '{versionCode: $versionCode, versionName: $versionName, apkUrl: $apkUrl, sha256: $sha256, signMode: $signMode, notes: $notes, publishedAt: $publishedAt}' \
+            > release-out/latest-version.json
+          cat release-out/latest-version.json
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aibo-pet-apk
+          path: release-out/aibo-pet.apk
+
+      - name: Publish latest APK & version manifest to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-apk
+          name: Aibo Pet Android App (v1.0.${{ github.run_number }})
+          body: |
+            🐾 **Aibo Pet** 最新自動編譯 Android 安裝檔（v1.0.${{ github.run_number }}，簽章模式：`${{ env.SIGN_MODE }}`）
+
+            - 直式手機專屬 3 段滑動對話抽屜、動態觸覺回饋與桌面懸浮小寵物
+            - 內建 4 階段熟度通知系統、Android Health Connect 睡眠同步與原生語音朗讀
+            - 支援 App 內「檢查 App 更新」一鍵下載安裝最新版 APK
+          files: |
+            release-out/aibo-pet.apk
+            release-out/latest-version.json
+          prerelease: false
+          make_latest: true

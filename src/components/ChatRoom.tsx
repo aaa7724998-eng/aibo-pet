@@ -1,9 +1,12 @@
 import { ImagePlus, Search, SendHorizontal, Star, Volume2, VolumeX, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { getBondStage } from '../services/bondStages'
+import { hapticLight } from '../services/nativeBridge'
 import type { ChatImage, ChatTurn, PetProfile } from '../types/pet'
 import { formatShortTime } from '../utils/id'
 import { compressImageFile } from '../utils/image'
+
+export type SheetSnap = 'peek' | 'half' | 'full'
 
 interface ChatRoomProps {
   pet: PetProfile
@@ -13,6 +16,8 @@ interface ChatRoomProps {
   hasApiKey: boolean
   ttsEnabled: boolean
   speakingTurnId: string | null
+  sheetSnap: SheetSnap
+  onChangeSheetSnap: (snap: SheetSnap) => void
   onSend: (text: string, images: ChatImage[], forceSearch: boolean) => void
   onSpeakTurn: (turnId: string, text: string) => void
   onStopSpeech: () => void
@@ -28,6 +33,8 @@ export function ChatRoom({
   hasApiKey,
   ttsEnabled,
   speakingTurnId,
+  sheetSnap,
+  onChangeSheetSnap,
   onSend,
   onSpeakTurn,
   onStopSpeech,
@@ -37,6 +44,8 @@ export function ChatRoom({
   const [input, setInput] = useState('')
   const [pendingImages, setPendingImages] = useState<ChatImage[]>([])
   const [searchMode, setSearchMode] = useState(false)
+  const [dragDeltaY, setDragDeltaY] = useState(0)
+  const dragStartRef = useRef<{ y: number; active: boolean }>({ y: 0, active: false })
   const scrollRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -47,7 +56,7 @@ export function ChatRoom({
     const el = scrollRef.current
     if (!el) return
     el.scrollTop = el.scrollHeight
-  }, [turns, isReplying])
+  }, [turns, isReplying, sheetSnap])
 
   const handlePickFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return
@@ -63,17 +72,88 @@ export function ChatRoom({
   const submit = () => {
     const clean = input.trim()
     if ((!clean && pendingImages.length === 0) || isReplying) return
+    void hapticLight()
     onSend(clean, pendingImages, searchMode)
     setInput('')
     setPendingImages([])
     setSearchMode(false)
+    if (sheetSnap === 'peek') onChangeSheetSnap('half')
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto'
     }
   }
 
+  const handleDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    dragStartRef.current = { y: e.clientY, active: true }
+    e.currentTarget.setPointerCapture(e.pointerId)
+  }
+
+  const handleDragMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragStartRef.current.active) return
+    const dy = e.clientY - dragStartRef.current.y
+    setDragDeltaY(Math.max(-140, Math.min(140, dy)))
+  }
+
+  const handleDragEnd = () => {
+    if (!dragStartRef.current.active) return
+    dragStartRef.current.active = false
+    const dy = dragDeltaY
+    setDragDeltaY(0)
+
+    if (Math.abs(dy) < 22) {
+      // Quick tap cycles half -> full -> peek -> half
+      const next: SheetSnap =
+        sheetSnap === 'half' ? 'full' : sheetSnap === 'full' ? 'peek' : 'half'
+      void hapticLight()
+      onChangeSheetSnap(next)
+      return
+    }
+
+    if (dy < -32) {
+      // Swiped up
+      void hapticLight()
+      onChangeSheetSnap(sheetSnap === 'peek' ? 'half' : 'full')
+    } else if (dy > 32) {
+      // Swiped down
+      void hapticLight()
+      onChangeSheetSnap(sheetSnap === 'full' ? 'half' : 'peek')
+    }
+  }
+
+  const lastAssistantText = [...turns]
+    .reverse()
+    .find((t) => t.role === 'assistant' && t.bubbles.length > 0)
+    ?.bubbles.slice(-1)[0]
+
   return (
-    <section className="chat-card" aria-label="聊天室">
+    <section
+      className={`chat-card sheet-${sheetSnap} ${dragDeltaY !== 0 ? 'dragging' : ''}`}
+      style={dragDeltaY !== 0 ? { transform: `translateY(${dragDeltaY * 0.45}px)` } : undefined}
+      aria-label="聊天室"
+    >
+      {/* Mobile Draggable Bottom Sheet Handle */}
+      <div
+        className="sheet-drag-handle"
+        onPointerDown={handleDragStart}
+        onPointerMove={handleDragMove}
+        onPointerUp={handleDragEnd}
+        onPointerCancel={handleDragEnd}
+        role="button"
+        tabIndex={0}
+        aria-label="上下滑動切換聊天抽屜高度"
+      >
+        <span className="sheet-handle-pill" />
+        <span className="sheet-handle-label">
+          {sheetSnap === 'peek'
+            ? lastAssistantText
+              ? `「${lastAssistantText.slice(0, 22)}${lastAssistantText.length > 22 ? '…' : ''}」· 上滑展開`
+              : '上滑展開聊天'
+            : sheetSnap === 'full'
+              ? '下滑看小房間'
+              : '上下滑動調整畫面'}
+        </span>
+      </div>
+
       {!hasApiKey && (
         <div className="demo-banner">
           <span>目前是本地體驗模式，貼上免費 Gemini API Key 就能跟她自然聊起來</span>
@@ -165,7 +245,10 @@ export function ChatRoom({
                       <button
                         type="button"
                         className={`quiet-tts-btn ${turn.liked ? 'speaking' : ''}`}
-                        onClick={() => onToggleLikeTurn(turn.id)}
+                        onClick={() => {
+                          void hapticLight()
+                          onToggleLikeTurn(turn.id)
+                        }}
                         aria-label={turn.liked ? '取消收藏語氣' : '收藏這句自然語氣'}
                         title={turn.liked ? '已收藏這句自然語氣' : '喜歡這句的語氣（她會悄悄學起來）'}
                       >
@@ -222,7 +305,10 @@ export function ChatRoom({
         <button
           type="button"
           className={`composer-tool-btn ${searchMode ? 'active' : ''}`}
-          onClick={() => setSearchMode((v) => !v)}
+          onClick={() => {
+            void hapticLight()
+            setSearchMode((v) => !v)
+          }}
           disabled={isReplying}
           title={searchMode ? '已開啟：這輪會先上網查證再聊' : '這輪請她幫忙上網查資料'}
           aria-label="切換上網查資料"
@@ -238,6 +324,9 @@ export function ChatRoom({
           placeholder={
             searchMode ? `想請 ${pet.name} 順手查什麼？` : `跟 ${pet.name} 說句話…`
           }
+          onFocus={() => {
+            if (sheetSnap === 'peek') onChangeSheetSnap('half')
+          }}
           onChange={(e) => {
             setInput(e.target.value)
             e.target.style.height = 'auto'

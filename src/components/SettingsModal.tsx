@@ -1,9 +1,32 @@
-import { ChevronDown, ChevronUp, Download, Upload, X } from 'lucide-react'
+import { Bell, ChevronDown, ChevronUp, Download, RefreshCw, Smartphone, Upload, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { GEMINI_MODELS, getActiveModelId } from '../config/models'
 import { testApiConnection } from '../services/aiClient'
+import {
+  getNativeBackgroundStatus,
+  type NativeBackgroundStatus,
+  type OverlayMode,
+  type OverlaySize,
+  requestOverlayAccess,
+  setNativeBackgroundAi,
+  startPetOverlay,
+  stopPetOverlay,
+  triggerTestBackgroundAiPush,
+  updatePetOverlayPrefs,
+} from '../services/backgroundBridge'
+import {
+  cancelDailyPetNotifications,
+  isNativeAndroid,
+  scheduleDailyPetNotifications,
+  sendTestPetNotification,
+} from '../services/nativeBridge'
 import { buildPetSystemPrompt } from '../services/promptBuilder'
 import { isTtsSupported } from '../services/ttsService'
+import {
+  type AppUpdateInfo,
+  checkNativeAppUpdate,
+  downloadNativeAppUpdate,
+} from '../services/updaterBridge'
 import {
   getTimeUntilPacificReset,
   loadDailyUsage,
@@ -23,6 +46,7 @@ interface SettingsModalProps {
   onImportBackup: (jsonText: string) => void
   onClearChat: () => void
   onResetAll: () => void
+  onToast: (msg: string) => void
 }
 
 export function SettingsModal({
@@ -36,16 +60,27 @@ export function SettingsModal({
   onImportBackup,
   onClearChat,
   onResetAll,
+  onToast,
 }: SettingsModalProps) {
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState('')
   const [showPrompt, setShowPrompt] = useState(false)
   const [usage, setUsage] = useState(() => loadDailyUsage())
+  const [nativeStatus, setNativeStatus] = useState<NativeBackgroundStatus | null>(null)
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null)
+  const [checkingUpdate, setCheckingUpdate] = useState(false)
+  const [downloadPct, setDownloadPct] = useState<number | null>(null)
   const importRef = useRef<HTMLInputElement>(null)
+  const isNative = isNativeAndroid()
 
   useEffect(() => {
     return subscribeDailyUsage(() => setUsage(loadDailyUsage()))
   }, [])
+
+  useEffect(() => {
+    if (!open || !isNative) return
+    void getNativeBackgroundStatus().then(setNativeStatus)
+  }, [open, isNative])
 
   if (!open) return null
 
@@ -54,7 +89,8 @@ export function SettingsModal({
   const activeUsage = usage.models[activeKey]
   const activeMeta = GEMINI_MODELS.find((m) => m.id === activeModel)
   const rpdLimit = activeMeta?.freeRpd
-  const rpdPct = rpdLimit && activeUsage ? Math.min(100, Math.round((activeUsage.requests / rpdLimit) * 100)) : 0
+  const rpdPct =
+    rpdLimit && activeUsage ? Math.min(100, Math.round((activeUsage.requests / rpdLimit) * 100)) : 0
 
   const handleTest = async () => {
     setTesting(true)
@@ -69,6 +105,96 @@ export function SettingsModal({
     }
   }
 
+  const handleToggleDailyNotif = async (enabled: boolean) => {
+    onUpdateSettings({ notificationsEnabled: enabled })
+    if (!isNative) return
+    if (enabled) {
+      const res = await scheduleDailyPetNotifications(pet.name, pet.bond)
+      onToast(res.message)
+    } else {
+      await cancelDailyPetNotifications()
+      onToast('已暫停每日定時通知')
+    }
+  }
+
+  const handleTestNotif = async () => {
+    const res = await sendTestPetNotification(pet.name, pet.bond)
+    onToast(res.message)
+  }
+
+  const handleToggleOverlay = async () => {
+    try {
+      if (nativeStatus?.overlayRunning) {
+        await stopPetOverlay()
+        onToast('已收起桌面懸浮小寵物')
+      } else {
+        if (!nativeStatus?.canDrawOverlay) {
+          const perm = await requestOverlayAccess()
+          if (!perm.granted) {
+            onToast('請在系統設定開啟「顯示在其他應用程式上層」後再點一次')
+            return
+          }
+        }
+        await startPetOverlay()
+        onToast(`✨ ${pet.name} 已爬到你的手機桌面上了`)
+      }
+      setNativeStatus(await getNativeBackgroundStatus())
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '操作懸浮寵物失敗')
+    }
+  }
+
+  const handleOverlayPref = async (patch: {
+    overlayMode?: OverlayMode
+    overlaySize?: OverlaySize
+    overlayAlpha?: number
+  }) => {
+    await updatePetOverlayPrefs(patch)
+    setNativeStatus(await getNativeBackgroundStatus())
+  }
+
+  const handleToggleBgAi = async (enabled: boolean) => {
+    await setNativeBackgroundAi(enabled)
+    setNativeStatus(await getNativeBackgroundStatus())
+    onToast(enabled ? '已開啟背景 AI 溫柔探班通知' : '已關閉背景 AI 探班')
+  }
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true)
+    try {
+      const info = await checkNativeAppUpdate()
+      setUpdateInfo(info)
+      if (info) {
+        onToast(
+          info.hasUpdate
+            ? `發現新版本 v${info.latestVersionName}！`
+            : `目前已經是最新版 (v${info.currentVersionName})`
+        )
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '檢查更新失敗')
+    } finally {
+      setCheckingUpdate(false)
+    }
+  }
+
+  const handleDownloadUpdate = async () => {
+    if (!updateInfo) return
+    setDownloadPct(0)
+    try {
+      const res = await downloadNativeAppUpdate(updateInfo.apkUrl, updateInfo.sha256, (pct) => {
+        setDownloadPct(pct)
+      })
+      if (res.needsInstallPermission) {
+        onToast('請允許安裝未知來源應用程式後再點一次更新')
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '下載更新失敗')
+    } finally {
+      setDownloadPct(null)
+    }
+  }
+
   const handleImportFile = async (file: File | null) => {
     if (!file) return
     try {
@@ -80,8 +206,9 @@ export function SettingsModal({
   }
 
   return (
-    <div className="overlay-backdrop" onClick={onClose}>
-      <div className="modal-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="設定">
+    <div className="overlay-backdrop sheet-backdrop" onClick={onClose}>
+      <div className="modal-panel bottom-sheet-panel" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="設定">
+        <div className="modal-sheet-grip" aria-hidden="true" />
         <div className="panel-header">
           <h2 className="panel-title">連線與偏好設定</h2>
           <button type="button" className="close-btn" onClick={onClose} aria-label="關閉">
@@ -90,6 +217,143 @@ export function SettingsModal({
         </div>
 
         <div className="panel-body">
+          {/* Android Native Companion Controls */}
+          <div className="quota-card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Smartphone size={15} style={{ color: 'var(--accent)' }} />
+              <span className="field-label">
+                Android 原生陪伴（懸浮寵物・通知・更新）
+              </span>
+            </div>
+
+            {isNative ? (
+              <>
+                <div className="toggle-row" style={{ background: 'var(--bg-card)' }}>
+                  <div>
+                    <div className="field-label">桌面懸浮小寵物</div>
+                    <div className="field-hint">
+                      {nativeStatus?.overlayRunning ? '正在桌面上陪著你' : '讓她爬到手機桌面邊緣陪你滑手機'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className={nativeStatus?.overlayRunning ? 'btn-secondary' : 'btn-primary'}
+                    style={{ padding: '6px 12px', fontSize: 12.5 }}
+                    onClick={() => void handleToggleOverlay()}
+                  >
+                    {nativeStatus?.overlayRunning ? '收起來' : '開啟'}
+                  </button>
+                </div>
+
+                {nativeStatus?.overlayRunning && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div className="chip-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+                      <button
+                        type="button"
+                        className={`chip-opt ${nativeStatus.overlayMode === 'live2d' ? 'selected' : ''}`}
+                        onClick={() => void handleOverlayPref({ overlayMode: 'live2d' })}
+                      >
+                        Live2D 動態
+                      </button>
+                      <button
+                        type="button"
+                        className={`chip-opt ${nativeStatus.overlayMode === 'orb' ? 'selected' : ''}`}
+                        onClick={() => void handleOverlayPref({ overlayMode: 'orb' })}
+                      >
+                        省電圓球
+                      </button>
+                    </div>
+                    <div className="chip-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+                      {(['small', 'medium', 'large'] as const).map((sz) => (
+                        <button
+                          key={sz}
+                          type="button"
+                          className={`chip-opt ${nativeStatus.overlaySize === sz ? 'selected' : ''}`}
+                          onClick={() => void handleOverlayPref({ overlaySize: sz })}
+                        >
+                          {sz === 'small' ? '小隻' : sz === 'medium' ? '適中' : '大隻'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="toggle-row" style={{ background: 'var(--bg-card)' }}>
+                  <div>
+                    <div className="field-label">每日溫柔定時通知</div>
+                    <div className="field-hint">12:15 / 21:00 / 23:30 依目前熟度傳短訊</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.notificationsEnabled}
+                    onChange={(e) => void handleToggleDailyNotif(e.target.checked)}
+                  />
+                </div>
+
+                <div className="toggle-row" style={{ background: 'var(--bg-card)' }}>
+                  <div>
+                    <div className="field-label">背景 AI 主動探班通知</div>
+                    <div className="field-hint">結合睡眠與天氣由 AI 寫一句短關心（同步彈懸浮泡泡）</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(nativeStatus?.bgAiEnabled)}
+                    onChange={(e) => void handleToggleBgAi(e.target.checked)}
+                  />
+                </div>
+
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12.5 }}
+                    onClick={() => void handleTestNotif()}
+                  >
+                    <Bell size={13} /> 5 秒測試通知
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ fontSize: 12.5 }}
+                    onClick={() =>
+                      void triggerTestBackgroundAiPush().then(() =>
+                        onToast('已預約 3 秒後發送 AI 探班通知')
+                      )
+                    }
+                  >
+                    測試 AI 探班
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12.5 }}
+                    onClick={() => void handleCheckUpdate()}
+                    disabled={checkingUpdate}
+                  >
+                    <RefreshCw size={13} /> {checkingUpdate ? '檢查中…' : '檢查新版 APK'}
+                  </button>
+                </div>
+
+                {updateInfo?.hasUpdate && (
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={() => void handleDownloadUpdate()}
+                    disabled={downloadPct !== null}
+                  >
+                    {downloadPct !== null
+                      ? `下載更新中 ${downloadPct >= 0 ? `${downloadPct}%` : '…'}`
+                      : `立即更新至 v${updateInfo.latestVersionName}`}
+                  </button>
+                )}
+              </>
+            ) : (
+              <span className="field-hint">
+                目前為網頁版；安裝從 GitHub Releases 下載的 Android APK 後，即可啟用桌面懸浮小寵物、系統定時通知、背景 AI 探班、原生中文語音與 Health Connect 睡眠同步。
+              </span>
+            )}
+          </div>
+
           <div className="field-group">
             <span className="field-label">大腦來源</span>
             <div className="seg-tabs">
@@ -134,7 +398,7 @@ export function SettingsModal({
                   >
                     Google AI Studio
                   </a>{' '}
-                  免費申請，金鑰只保存在本機瀏覽器。
+                  免費申請，金鑰只保存在本機。
                 </span>
               </div>
 

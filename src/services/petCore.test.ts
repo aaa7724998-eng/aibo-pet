@@ -305,4 +305,16 @@ describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, Gomok
     expect(entry.content.length).toBeGreaterThan(15)
     expect(entry.stageTitle).toBe('剛來到你身邊')
   })
+
+  it('generates 4-stage Android daily notification copy without any fish or rice clichés', async () => {
+    const { buildStageDailyNotificationCopy } = await import('./nativeBridge')
+    for (const bond of [5, 25, 60, 90]) {
+      const items = buildStageDailyNotificationCopy('Aibo', bond)
+      expect(items).toHaveLength(3)
+      for (const item of items) {
+        expect(item.body.length).toBeGreaterThan(4)
+        expect(`${item.title} ${item.body}`).not.toMatch(/大肥魚|魚片|白飯|體重|本鯨/)
+      }
+    }
+  })
 })

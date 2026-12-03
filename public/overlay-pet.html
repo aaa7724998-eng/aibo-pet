@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Aibo Overlay</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: transparent !important;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+
+      #stage {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        transform-origin: center bottom;
+        animation: gentleFloat 3.6s ease-in-out infinite;
+        -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 84%, rgba(0, 0, 0, 0.45) 94%, transparent 100%);
+        mask-image: linear-gradient(to bottom, #000 0%, #000 84%, rgba(0, 0, 0, 0.45) 94%, transparent 100%);
+      }
+
+      #stage canvas {
+        display: block;
+        width: 100% !important;
+        height: 100% !important;
+        background: transparent !important;
+        filter: drop-shadow(0 5px 10px rgba(45, 32, 24, 0.28));
+      }
+
+      #fallback {
+        display: none;
+        width: 76%;
+        height: 76%;
+        border-radius: 50%;
+        object-fit: cover;
+        border: 3px solid #d97862;
+        box-shadow: 0 6px 16px rgba(45, 32, 24, 0.25);
+      }
+
+      .jelly {
+        animation: jellyBounce 0.42s cubic-bezier(0.34, 1.56, 0.64, 1) !important;
+      }
+
+      .fx-emoji {
+        position: absolute;
+        left: 50%;
+        top: 28%;
+        font-size: 20px;
+        pointer-events: none;
+        filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.2));
+        animation: popUp 0.92s ease-out forwards;
+      }
+
+      @keyframes jellyBounce {
+        0% { transform: scale(1, 1); }
+        28% { transform: scale(1.09, 0.91); }
+        56% { transform: scale(0.95, 1.05); }
+        100% { transform: scale(1, 1); }
+      }
+
+      @keyframes gentleFloat {
+        0%, 100% { transform: translateY(0px); }
+        50% { transform: translateY(-3.5px); }
+      }
+
+      @keyframes popUp {
+        0% { opacity: 0; transform: translate(-50%, 6px) scale(0.55); }
+        25% { opacity: 1; transform: translate(-50%, -16px) scale(1.12); }
+        100% { opacity: 0; transform: translate(-50%, -50px) scale(0.82); }
+      }
+    </style>
+    <script src="./vendor/pixi.min.js"></script>
+    <script src="./vendor/live2dcubismcore.min.js"></script>
+    <script src="./vendor/cubism4.min.js"></script>
+  </head>
+  <body>
+    <div id="stage">
+      <img id="fallback" src="./models/ug/icon.png" alt="Aibo" />
+    </div>
+
+    <script>
+      ;(async function () {
+        const stage = document.getElementById('stage')
+        const fallback = document.getElementById('fallback')
+        let pixiApp = null
+        let model = null
+        let gazeTarget = { x: -0.18, y: 0.04 }
+        let gazeCurrent = { x: 0, y: 0 }
+        let dockedSide = 'right'
+        let paused = false
+        let resetExprTimer = null
+
+        function spawnEmoji(emoji) {
+          const el = document.createElement('span')
+          el.className = 'fx-emoji'
+          el.textContent = emoji
+          el.style.left = 34 + Math.random() * 32 + '%'
+          stage.appendChild(el)
+          setTimeout(() => el.remove(), 940)
+        }
+
+        function triggerJelly() {
+          stage.classList.remove('jelly')
+          void stage.offsetWidth
+          stage.classList.add('jelly')
+        }
+
+        function setExpr(name) {
+          if (!model) return
+          try {
+            model.expression(name)
+          } catch (_) {}
+        }
+
+        function baseGazeForSide() {
+          return dockedSide === 'left' ? 0.26 : -0.26
+        }
+
+        window.setPetSide = function (side) {
+          dockedSide = side === 'left' ? 'left' : 'right'
+          gazeTarget = { x: baseGazeForSide(), y: 0.05 }
+        }
+
+        window.triggerPetReaction = function (kind) {
+          triggerJelly()
+          clearTimeout(resetExprTimer)
+          if (kind === 'snack') {
+            setExpr('4OAO')
+            spawnEmoji('🍪')
+            setTimeout(() => spawnEmoji('✨'), 160)
+            gazeTarget = { x: 0, y: 0.22 }
+          } else if (kind === 'pet') {
+            setExpr('5QAQ')
+            spawnEmoji('🧡')
+            setTimeout(() => spawnEmoji('✨'), 180)
+            gazeTarget = { x: 0, y: 0.32 }
+          } else {
+            const exprs = ['3clever', '4OAO', '5QAQ', 'default']
+            setExpr(exprs[Math.floor(Math.random() * exprs.length)])
+            spawnEmoji('✨')
+            gazeTarget = { x: baseGazeForSide() * 1.35, y: 0.14 }
+          }
+          resetExprTimer = setTimeout(() => {
+            gazeTarget = { x: baseGazeForSide(), y: 0.02 }
+          }, 4000)
+        }
+
+        window.setPetPaused = function (nextPaused) {
+          paused = Boolean(nextPaused)
+          stage.style.animationPlayState = paused ? 'paused' : 'running'
+          if (!pixiApp) return
+          if (paused) {
+            pixiApp.ticker.stop()
+          } else {
+            pixiApp.ticker.start()
+          }
+        }
+
+        function showFallback() {
+          fallback.style.display = 'block'
+        }
+
+        try {
+          if (!window.PIXI || !window.PIXI.live2d || !window.PIXI.live2d.Live2DModel) {
+            showFallback()
+            return
+          }
+
+          const width = Math.max(88, window.innerWidth)
+          const height = Math.max(100, window.innerHeight)
+
+          pixiApp = new window.PIXI.Application({
+            autoStart: true,
+            backgroundAlpha: 0,
+            antialias: true,
+            resolution: Math.min(window.devicePixelRatio || 1, 2),
+            autoDensity: true,
+            width,
+            height,
+          })
+          pixiApp.ticker.maxFPS = 30
+          stage.appendChild(pixiApp.view)
+
+          model = await window.PIXI.live2d.Live2DModel.from('./models/ug/ugofficial.model3.json', {
+            autoInteract: false,
+          })
+          model.anchor.set(0.5, 0.5)
+          pixiApp.stage.addChild(model)
+
+          const baseW = (model.internalModel && model.internalModel.originalWidth) || model.width || 2048
+          const baseH = (model.internalModel && model.internalModel.originalHeight) || model.height || 2048
+
+          function fit() {
+            if (!pixiApp || !model) return
+            const w = Math.max(84, window.innerWidth)
+            const h = Math.max(96, window.innerHeight)
+            pixiApp.renderer.resize(w, h)
+            const scale = Math.max(0.05, Math.min((w * 1.48) / baseW, (h * 1.54) / baseH))
+            model.scale.set(scale)
+            model.x = w * 0.5
+            model.y = h * 0.66
+          }
+
+          fit()
+          window.addEventListener('resize', fit)
+          if (typeof ResizeObserver !== 'undefined') {
+            new ResizeObserver(fit).observe(stage)
+          }
+
+          pixiApp.ticker.add(() => {
+            if (paused || !model || !model.internalModel || !model.internalModel.coreModel) return
+            const core = model.internalModel.coreModel
+            gazeCurrent.x += (gazeTarget.x - gazeCurrent.x) * 0.085
+            gazeCurrent.y += (gazeTarget.y - gazeCurrent.y) * 0.085
+            core.setParameterValueById('ParamEyeBallX', gazeCurrent.x)
+            core.setParameterValueById('ParamEyeBallY', gazeCurrent.y)
+            core.setParameterValueById('ParamAngleX', gazeCurrent.x * 20)
+            core.setParameterValueById('ParamAngleY', gazeCurrent.y * 15)
+          })
+
+          setInterval(() => {
+            if (paused) return
+            const bias = baseGazeForSide()
+            gazeTarget = {
+              x: bias + (Math.random() - 0.5) * 0.55,
+              y: (Math.random() - 0.5) * 0.3,
+            }
+          }, 3600)
+        } catch (err) {
+          showFallback()
+        }
+      })()
+    </script>
+  </body>
+</html>

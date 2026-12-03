@@ -1,8 +1,9 @@
-import { ChevronDown, ChevronUp, Heart, Sparkles } from 'lucide-react'
+import { Heart, Sparkles } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { SNACKS } from '../config/models'
 import { getBondProgressPct, getBondStage } from '../services/bondStages'
 import { formatMMSS } from '../services/companionCare'
+import { hapticLight, hapticMedium } from '../services/nativeBridge'
 import { subscribeLipSync } from '../services/ttsService'
 import { resolveWeatherAccessory } from '../services/weatherService'
 import type { ExpressionId, PetProfile, SnackId, WeatherState } from '../types/pet'
@@ -15,11 +16,12 @@ interface PetStageProps {
   pomoRunning: boolean
   pomoSecondsLeft: number
   whisper: string
-  compactMobile: boolean
-  onToggleCompactMobile: () => void
+  sheetSnap: 'peek' | 'half' | 'full'
+  levelUpPulse: boolean
   onPetTap: () => void
   onGiveSnack: (snackId: SnackId) => void
   onOpenCompanion: () => void
+  onExpandStage: () => void
 }
 
 interface FloatingParticle {
@@ -27,6 +29,7 @@ interface FloatingParticle {
   x: number
   y: number
   symbol: string
+  kind: 'heart' | 'snack' | 'ripple'
 }
 
 interface PixiWindow {
@@ -68,6 +71,16 @@ type Live2DInstance = Awaited<
   ReturnType<NonNullable<NonNullable<PixiWindow['PIXI']>['live2d']>['Live2DModel']['from']>
 >
 
+function getRoomAtmosphereClass(weather: WeatherState): string {
+  const acc = resolveWeatherAccessory(weather)
+  if (acc === 'umbrella') return 'atmos-rain'
+  const hour = new Date().getHours()
+  if (hour >= 5 && hour < 10) return 'atmos-morning'
+  if (hour >= 10 && hour < 17) return 'atmos-day'
+  if (hour >= 17 && hour < 21) return 'atmos-dusk'
+  return 'atmos-night'
+}
+
 export function PetStage({
   pet,
   live2dEnabled,
@@ -75,11 +88,12 @@ export function PetStage({
   pomoRunning,
   pomoSecondsLeft,
   whisper,
-  compactMobile,
-  onToggleCompactMobile,
+  sheetSnap,
+  levelUpPulse,
   onPetTap,
   onGiveSnack,
   onOpenCompanion,
+  onExpandStage,
 }: PetStageProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const modelRef = useRef<Live2DInstance | null>(null)
@@ -90,25 +104,23 @@ export function PetStage({
 
   const [modelState, setModelState] = useState<'loading' | 'ready' | 'fallback'>('loading')
   const [isPettingAnim, setIsPettingAnim] = useState(false)
+  const [isPressed, setIsPressed] = useState(false)
   const [particles, setParticles] = useState<FloatingParticle[]>([])
 
   const stage = getBondStage(pet.bond)
   const progressPct = getBondProgressPct(pet.bond)
   const days = daysTogether(pet.firstMetAt)
   const accessory = resolveWeatherAccessory(weather)
+  const atmosClass = getRoomAtmosphereClass(weather)
 
-  // Subscribe to TTS lip-sync mouth openness
   useEffect(() => {
     return subscribeLipSync((mouthOpen) => {
       mouthOpenRef.current = mouthOpen
     })
   }, [])
 
-  // Load Live2D model cleanly
   useEffect(() => {
-    if (!live2dEnabled) {
-      return
-    }
+    if (!live2dEnabled) return
 
     let cancelled = false
     let pixiApp: InstanceType<NonNullable<PixiWindow['PIXI']>['Application']> | null = null
@@ -173,7 +185,7 @@ export function PetStage({
           const r = hostRef.current.getBoundingClientRect()
           if (r.width < 20 || r.height < 20) return
           pixiApp.renderer.resize(r.width, r.height)
-          const scale = Math.min(r.width / baseW, r.height / baseH) * 1.12
+          const scale = Math.min(r.width / baseW, r.height / baseH) * 1.15
           modelRef.current.scale.set(scale)
           modelRef.current.x = r.width / 2
           modelRef.current.y = r.height * 0.54
@@ -230,67 +242,85 @@ export function PetStage({
       try {
         pixiApp?.destroy(true, true)
       } catch {
-        // ignore cleanup errors
+        // ignore
       }
     }
   }, [live2dEnabled])
 
-  // Sync Live2D expression smoothly
   useEffect(() => {
     const model = modelRef.current
     if (!model) return
     try {
       const expr: ExpressionId = pet.activeExpression
-      if (expr === 'default') {
-        model.expression('')
-      } else {
-        model.expression(expr)
-      }
+      if (expr === 'default') model.expression('')
+      else model.expression(expr)
     } catch {
-      // ignore invalid expression
+      // ignore
     }
   }, [pet.activeExpression, modelState])
 
-  const spawnParticle = (symbol: string, clientX?: number, clientY?: number) => {
+  const spawnParticle = (
+    symbol: string,
+    kind: FloatingParticle['kind'],
+    clientX?: number,
+    clientY?: number
+  ) => {
     const area = hostRef.current?.parentElement
     let x = 50
-    let y = 44
+    let y = kind === 'snack' ? 76 : 44
     if (area && clientX !== undefined && clientY !== undefined) {
       const rect = area.getBoundingClientRect()
       x = Math.max(16, Math.min(84, ((clientX - rect.left) / Math.max(1, rect.width)) * 100))
       y = Math.max(18, Math.min(76, ((clientY - rect.top) / Math.max(1, rect.height)) * 100))
     }
     const id = ++particleIdRef.current
-    setParticles((prev) => [...prev.slice(-4), { id, x, y, symbol }])
+    setParticles((prev) => [...prev.slice(-6), { id, x, y, symbol, kind }])
     window.setTimeout(() => {
       setParticles((prev) => prev.filter((p) => p.id !== id))
-    }, 950)
+    }, 960)
   }
 
   const triggerBounce = () => {
     setIsPettingAnim(true)
-    window.setTimeout(() => setIsPettingAnim(false), 260)
+    window.setTimeout(() => setIsPettingAnim(false), 320)
   }
 
   const handleTap = (e: React.MouseEvent<HTMLDivElement>) => {
+    void hapticLight()
     triggerBounce()
-    spawnParticle(stage.level >= 3 ? '🧡' : '✨', e.clientX, e.clientY)
+    spawnParticle('', 'ripple', e.clientX, e.clientY)
+    spawnParticle(stage.level >= 3 ? '🧡' : '✨', 'heart', e.clientX, e.clientY)
     onPetTap()
   }
 
   const handleSnack = (snackId: SnackId, emoji: string) => {
+    void hapticMedium()
     triggerBounce()
-    spawnParticle(emoji)
+    spawnParticle(emoji, 'snack')
     onGiveSnack(snackId)
   }
 
-  const isRainyVisual = accessory === 'umbrella'
-
   return (
     <section
-      className={`pet-stage-card ${compactMobile ? 'compact' : ''} ${isRainyVisual ? 'rainy-vibe' : ''}`}
+      className={`pet-stage-card ${atmosClass} snap-${sheetSnap}`}
       aria-label="寵物互動區"
     >
+      {/* Dynamic Island compact pill shown on mobile when chat sheet is expanded to Full */}
+      {sheetSnap === 'full' && (
+        <button
+          type="button"
+          className="dynamic-pet-pill"
+          onClick={onExpandStage}
+          aria-label="展開寵物小房間"
+        >
+          <img src="./models/ug/icon.png" alt={pet.name} className="dynamic-pill-avatar" />
+          <span className="dynamic-pill-text">
+            {pomoRunning ? `🍅 專注中 ${formatMMSS(pomoSecondsLeft)}` : whisper || `${pet.name} · ${stage.title}`}
+          </span>
+          <span className="dynamic-pill-hint">點我看看她</span>
+        </button>
+      )}
+
       <div className="pet-stage-header">
         <span className="stage-tag">
           Lv.{stage.level} {stage.title}
@@ -317,33 +347,30 @@ export function PetStage({
             </button>
           )}
           <span className="stage-days">第 {days} 天</span>
-          <button
-            type="button"
-            className="mobile-stage-toggle"
-            onClick={onToggleCompactMobile}
-            aria-label={compactMobile ? '展開寵物畫面' : '收起寵物畫面'}
-          >
-            {compactMobile ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
-            {compactMobile ? '看看她' : '收起'}
-          </button>
         </div>
       </div>
 
       <div
         className="pet-canvas-area"
         onClick={handleTap}
+        onPointerDown={() => setIsPressed(true)}
+        onPointerUp={() => setIsPressed(false)}
+        onPointerLeave={() => setIsPressed(false)}
         role="button"
         tabIndex={0}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault()
+            void hapticLight()
             triggerBounce()
-            spawnParticle('✨')
+            spawnParticle('✨', 'heart')
             onPetTap()
           }
         }}
         title="輕輕點一下摸摸她的頭"
       >
+        {levelUpPulse && <div className="levelup-halo" aria-hidden="true" />}
+
         {whisper && <div className="whisper-bubble">{whisper}</div>}
 
         {accessory !== 'none' && (
@@ -352,25 +379,36 @@ export function PetStage({
           </div>
         )}
 
-        {particles.map((p) => (
-          <span
-            key={p.id}
-            className="float-heart"
-            style={{ left: `${p.x}%`, top: `${p.y}%` }}
-            aria-hidden="true"
-          >
-            {p.symbol}
-          </span>
-        ))}
+        {particles.map((p) =>
+          p.kind === 'ripple' ? (
+            <span
+              key={p.id}
+              className="tap-ripple"
+              style={{ left: `${p.x}%`, top: `${p.y}%` }}
+              aria-hidden="true"
+            />
+          ) : (
+            <span
+              key={p.id}
+              className={p.kind === 'snack' ? 'fly-snack' : 'float-heart'}
+              style={{ left: `${p.x}%`, top: `${p.y}%` }}
+              aria-hidden="true"
+            >
+              {p.symbol}
+            </span>
+          )
+        )}
 
         <div
           ref={hostRef}
-          className={`live2d-mount ${isPettingAnim ? 'petting' : ''}`}
+          className={`live2d-mount ${isPettingAnim ? 'petting' : ''} ${isPressed ? 'pressed' : ''}`}
           style={{ display: !live2dEnabled || modelState === 'fallback' ? 'none' : 'flex' }}
         />
 
         {(!live2dEnabled || modelState === 'fallback') && (
-          <div className={`pet-fallback ${isPettingAnim ? 'petting' : ''}`}>
+          <div
+            className={`pet-fallback ${isPettingAnim ? 'petting' : ''} ${isPressed ? 'pressed' : ''}`}
+          >
             <img src="./models/ug/icon.png" alt={pet.name} className="pet-fallback-img" />
             <span className="pet-tap-hint">輕點摸摸 {pet.name}</span>
           </div>
@@ -401,8 +439,9 @@ export function PetStage({
             type="button"
             className="care-btn"
             onClick={() => {
+              void hapticLight()
               triggerBounce()
-              spawnParticle(stage.level >= 3 ? '🧡' : '✨')
+              spawnParticle(stage.level >= 3 ? '🧡' : '✨', 'heart')
               onPetTap()
             }}
           >
@@ -421,8 +460,11 @@ export function PetStage({
           <button
             type="button"
             className="care-btn care-btn-accent"
-            onClick={onOpenCompanion}
-            title="番茄鐘、喝水、天氣與白噪音"
+            onClick={() => {
+              void hapticLight()
+              onOpenCompanion()
+            }}
+            title="睡眠、番茄鐘、喝水、天氣與五子棋"
           >
             <Sparkles size={14} /> 小窩陪伴
           </button>

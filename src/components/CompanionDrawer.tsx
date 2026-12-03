@@ -48,6 +48,9 @@ interface CompanionDrawerProps {
   onStartSleep: () => void
   onAddManualSleep: (hours: number, bedHour: number) => void
   onDeleteSleepSession: (id: string) => void
+  isNativeAndroid: boolean
+  isSyncingHealth: boolean
+  onSyncHealthSleep: () => void
   activeSound: SoundscapeId
   soundVolume: number
   onChangeSound: (id: SoundscapeId) => void
@@ -85,6 +88,9 @@ export function CompanionDrawer({
   onStartSleep,
   onAddManualSleep,
   onDeleteSleepSession,
+  isNativeAndroid,
+  isSyncingHealth,
+  onSyncHealthSleep,
   activeSound,
   soundVolume,
   onChangeSound,
@@ -110,8 +116,9 @@ export function CompanionDrawer({
       : 0
 
   return (
-    <div className="overlay-backdrop drawer-mode" onClick={onClose}>
-      <aside className="drawer-panel" onClick={(e) => e.stopPropagation()} aria-label="小窩陪伴工具">
+    <div className="overlay-backdrop drawer-mode sheet-backdrop" onClick={onClose}>
+      <aside className="drawer-panel bottom-sheet-panel" onClick={(e) => e.stopPropagation()} aria-label="小窩陪伴工具">
+        <div className="modal-sheet-grip" aria-hidden="true" />
         <div className="panel-header">
           <h2 className="panel-title">小窩陪伴</h2>
           <button type="button" className="close-btn" onClick={onClose} aria-label="關閉">
@@ -187,6 +194,17 @@ export function CompanionDrawer({
                   >
                     <Plus size={14} /> 補記昨晚
                   </button>
+                  {isNativeAndroid && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={onSyncHealthSleep}
+                      disabled={isSyncingHealth}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                    >
+                      <RefreshCw size={13} /> {isSyncingHealth ? '同步中…' : '同步健康睡眠'}
+                    </button>
+                  )}
                 </div>
               </div>
 

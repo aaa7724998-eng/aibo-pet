@@ -1,13 +1,18 @@
 import { BookHeart, Settings, Sparkles } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ChatRoom } from './components/ChatRoom'
+import { ChatRoom, type SheetSnap } from './components/ChatRoom'
 import { CompanionDrawer } from './components/CompanionDrawer'
 import { NotebookDrawer } from './components/NotebookDrawer'
 import { PetStage } from './components/PetStage'
 import { SettingsModal } from './components/SettingsModal'
 import { SleepSanctuary } from './components/SleepSanctuary'
-import { hasConfiguredKey, SNACKS } from './config/models'
+import { GEMINI_BASE_URL, getActiveModelId, hasConfiguredKey, SNACKS } from './config/models'
 import { generatePetReply } from './services/aiClient'
+import {
+  consumePendingOverlayInteractions,
+  exportBackupNativeOrWeb,
+  syncNativePetConfig,
+} from './services/backgroundBridge'
 import { getBondStage, getSnackReaction, pickPetReaction } from './services/bondStages'
 import {
   addWaterIntake,
@@ -17,8 +22,22 @@ import {
   recordPomodoroComplete,
 } from './services/companionCare'
 import { generatePetDiaryEntry } from './services/diaryService'
+import {
+  getHealthConnectStatus,
+  mergeSleepSessions,
+  openHealthConnectApp,
+  requestHealthConnectSleep,
+  syncHealthConnectSleep,
+  writeSleepToHealthConnect,
+} from './services/healthConnectBridge'
 import { selectMemoriesForTurn } from './services/hippocampus'
 import { isDuplicateMemory, observeTurnInBackground } from './services/memoryObserver'
+import {
+  hapticSuccess,
+  isNativeAndroid,
+  scheduleDailyPetNotifications,
+  syncNativeStatusBar,
+} from './services/nativeBridge'
 import { extractLikedVoicePairs } from './services/promptBuilder'
 import { inferExpressionFromReply } from './services/replyParser'
 import { runSearchSidecar, shouldRunSearchSidecar } from './services/searchSidecar'
@@ -64,21 +83,21 @@ export default function App() {
   const [isReplying, setIsReplying] = useState(false)
   const [isSearching, setIsSearching] = useState(false)
   const [isRefreshingWeather, setIsRefreshingWeather] = useState(false)
+  const [isSyncingHealth, setIsSyncingHealth] = useState(false)
   const [isWritingDiary, setIsWritingDiary] = useState(false)
   const [whisper, setWhisper] = useState('')
   const [toast, setToast] = useState('')
   const [notebookOpen, setNotebookOpen] = useState(false)
   const [companionOpen, setCompanionOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [compactMobile, setCompactMobile] = useState(false)
+  const [sheetSnap, setSheetSnap] = useState<SheetSnap>('half')
+  const [levelUpPulse, setLevelUpPulse] = useState(false)
   const [speakingTurnId, setSpeakingTurnId] = useState<string | null>(null)
 
-  // Pomodoro timer state (wall-clock accurate)
   const [pomoRunning, setPomoRunning] = useState(false)
   const [pomoSecondsLeft, setPomoSecondsLeft] = useState(() => state.pomodoro.focusPresetMin * 60)
   const pomoEndAtRef = useRef<number>(0)
 
-  // Sleep white-noise audio state
   const [activeSound, setActiveSound] = useState<SoundscapeId>('off')
   const [soundVolume, setSoundVolume] = useState(0.35)
 
@@ -86,6 +105,29 @@ export default function App() {
   const whisperTimerRef = useRef<number | null>(null)
   const toastTimerRef = useRef<number | null>(null)
   const petSeedRef = useRef(0)
+  const isNative = isNativeAndroid()
+
+  const showWhisper = useCallback((text: string) => {
+    setWhisper(text)
+    if (whisperTimerRef.current) window.clearTimeout(whisperTimerRef.current)
+    whisperTimerRef.current = window.setTimeout(() => setWhisper(''), 4400)
+  }, [])
+
+  const showToast = useCallback((text: string) => {
+    setToast(text)
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = window.setTimeout(() => setToast(''), 3200)
+  }, [])
+
+  const triggerLevelUpCelebration = useCallback(
+    (petName: string, stageTitle: string) => {
+      void hapticSuccess()
+      setLevelUpPulse(true)
+      window.setTimeout(() => setLevelUpPulse(false), 1800)
+      showToast(`✨ ${petName} 跟你更熟了：${stageTitle}`)
+    },
+    [showToast]
+  )
 
   useEffect(() => {
     let cancelled = false
@@ -109,9 +151,92 @@ export default function App() {
     return () => window.clearTimeout(timer)
   }, [state, hydratedFromIdb])
 
+  // Sync document theme & Android native status bar
   useEffect(() => {
     document.documentElement.dataset.theme = state.settings.theme
+    const prefersDark =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches
+    const isDark =
+      state.settings.theme === 'dark' || (state.settings.theme === 'system' && prefersDark)
+    void syncNativeStatusBar(isDark)
   }, [state.settings.theme])
+
+  // Sync pet state & bond stage into Android SharedPreferences for Overlay & Background AI Worker
+  useEffect(() => {
+    if (!hydratedFromIdb || !isNative) return
+    const stage = getBondStage(state.pet.bond)
+    const model = getActiveModelId(state.settings)
+    const apiKey =
+      state.settings.provider === 'gemini'
+        ? state.settings.geminiApiKey
+        : state.settings.compatApiKey
+    const baseUrl =
+      state.settings.provider === 'gemini' ? GEMINI_BASE_URL : state.settings.compatBaseUrl
+    const weatherHint = getMinimalWeatherHint(state.weather, '天氣')
+    const sleepHint = getMinimalSleepHint(state.sleep, '睡覺')
+
+    void syncNativePetConfig({
+      petName: state.pet.name,
+      ownerName: state.pet.ownerName,
+      bondStage: stage.id,
+      bondLevel: stage.level,
+      provider: state.settings.provider,
+      apiKey,
+      model,
+      baseUrl,
+      weatherHint,
+      sleepHint,
+    })
+  }, [
+    hydratedFromIdb,
+    isNative,
+    state.pet.name,
+    state.pet.ownerName,
+    state.pet.bond,
+    state.settings,
+    state.weather,
+    state.sleep,
+  ])
+
+  // Re-schedule 4-stage gentle notifications when bond stage changes on Android
+  const currentStageLevel = getBondStage(state.pet.bond).level
+  useEffect(() => {
+    if (!hydratedFromIdb || !isNative || !state.settings.notificationsEnabled) return
+    void scheduleDailyPetNotifications(state.pet.name, state.pet.bond)
+  }, [hydratedFromIdb, isNative, state.settings.notificationsEnabled, state.pet.name, currentStageLevel, state.pet.bond])
+
+  // Consume any pets/snacks performed on the Android Floating Desktop Pet when returning to the app
+  useEffect(() => {
+    if (!hydratedFromIdb || !isNative) return
+    const syncOverlay = async () => {
+      const pending = await consumePendingOverlayInteractions()
+      if (pending.petCount <= 0 && pending.snackCount <= 0) return
+      const bondGain = pending.petCount + pending.snackCount * 2
+      const hintParts: string[] = []
+      if (pending.petCount > 0) hintParts.push(`在桌面摸了你 ${pending.petCount} 次頭`)
+      if (pending.snackCount > 0) hintParts.push(`在桌面遞了 ${pending.snackCount} 次點心`)
+      setState((prev) => ({
+        ...prev,
+        pet: {
+          ...prev.pet,
+          bond: prev.pet.bond + bondGain,
+          totalPets: prev.pet.totalPets + pending.petCount,
+          totalSnacks: prev.pet.totalSnacks + pending.snackCount,
+          pendingTouchHint: `對方剛剛${hintParts.join('、')}`,
+          lastInteractionAt: Date.now(),
+        },
+      }))
+      showToast(`✨ 已同步剛剛桌面的互動（熟度 +${bondGain}）`)
+    }
+    void syncOverlay()
+    const onVis = () => {
+      if (document.visibilityState === 'visible') void syncOverlay()
+    }
+    document.addEventListener('visibilitychange', onVis)
+    return () => document.removeEventListener('visibilitychange', onVis)
+  }, [hydratedFromIdb, isNative, showToast])
 
   useEffect(() => {
     return subscribeLipSync((_mouth, speaking, turnId) => {
@@ -148,18 +273,6 @@ export default function App() {
     return () => window.clearTimeout(timer)
   }, [hydratedFromIdb])
 
-  const showWhisper = useCallback((text: string) => {
-    setWhisper(text)
-    if (whisperTimerRef.current) window.clearTimeout(whisperTimerRef.current)
-    whisperTimerRef.current = window.setTimeout(() => setWhisper(''), 4400)
-  }, [])
-
-  const showToast = useCallback((text: string) => {
-    setToast(text)
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
-    toastTimerRef.current = window.setTimeout(() => setToast(''), 3200)
-  }, [])
-
   const applyBondGain = useCallback(
     (delta: number, extraPatch?: Partial<PetAppState['pet']>) => {
       if (delta <= 0 && !extraPatch) return
@@ -168,7 +281,7 @@ export default function App() {
         const nextBond = Math.max(0, prev.pet.bond + delta)
         const afterStage = getBondStage(nextBond)
         if (afterStage.level > beforeStage.level) {
-          showToast(`✨ ${prev.pet.name} 跟你更熟了：${afterStage.title}`)
+          triggerLevelUpCelebration(prev.pet.name, afterStage.title)
         }
         return {
           ...prev,
@@ -181,7 +294,7 @@ export default function App() {
         }
       })
     },
-    [showToast]
+    [triggerLevelUpCelebration]
   )
 
   // Pomodoro wall-clock countdown
@@ -195,6 +308,7 @@ export default function App() {
       }
       setPomoRunning(false)
       playSoftBellChime()
+      void hapticSuccess()
       const snap = stateRef.current
       const mins = snap.pomodoro.focusPresetMin
       const reaction = getPomodoroPetReaction(snap.pet.bond, 'finish', mins)
@@ -251,6 +365,7 @@ export default function App() {
       const snap = stateRef.current
       const { next, hitGoalNow } = addWaterIntake(snap.hydration, ml)
       const reaction = getWaterPetReaction(snap.pet.bond, hitGoalNow)
+      if (hitGoalNow) void hapticSuccess()
       showWhisper(reaction.text)
       showToast(hitGoalNow ? `💧 今日喝水達標（${next.todayMl} ml）！` : `💧 已喝水 +${ml} ml`)
       setState((prev) => ({
@@ -299,19 +414,11 @@ export default function App() {
     setPomoSecondsLeft(min * 60)
   }, [])
 
-  // Sleep Sanctuary handlers
   const handleStartSleep = useCallback(() => {
     setState((prev) => ({
       ...prev,
-      sleep: {
-        ...prev.sleep,
-        isSleeping: true,
-        sleepStartedAt: Date.now(),
-      },
-      pet: {
-        ...prev.pet,
-        activeExpression: '1desk',
-      },
+      sleep: { ...prev.sleep, isSleeping: true, sleepStartedAt: Date.now() },
+      pet: { ...prev.pet, activeExpression: '1desk' },
     }))
   }, [])
 
@@ -349,8 +456,13 @@ export default function App() {
       source: 'companion',
     })
     const reaction = getWakeupPetReaction(snap.pet.bond, session)
+    void hapticSuccess()
     showWhisper(reaction.text)
     showToast(`☀️ 早安！本次睡眠 ${formatSleepDuration(session.durationMin)}（${session.score} 分）`)
+
+    if (isNative) {
+      void writeSleepToHealthConnect(startedAt, now, `與 ${snap.pet.name} 一起入睡`)
+    }
 
     setState((prev) => ({
       ...prev,
@@ -367,36 +479,61 @@ export default function App() {
         lastInteractionAt: now,
       },
     }))
-  }, [showToast, showWhisper])
+  }, [isNative, showToast, showWhisper])
+
+  const handleSyncHealthSleep = useCallback(async () => {
+    if (isSyncingHealth) return
+    setIsSyncingHealth(true)
+    try {
+      const status = await getHealthConnectStatus()
+      if (!status.available) {
+        showToast('此裝置尚未安裝或啟用 Android 健康連線')
+        await openHealthConnectApp()
+        return
+      }
+      if (!status.granted) {
+        const perm = await requestHealthConnectSleep()
+        if (!perm.granted) {
+          showToast('尚未勾選睡眠讀取權限')
+          return
+        }
+      }
+      const sessions = await syncHealthConnectSleep(7)
+      if (sessions.length === 0) {
+        showToast('最近 7 天在健康連線裡還沒有睡眠紀錄')
+        return
+      }
+      setState((prev) => ({
+        ...prev,
+        sleep: {
+          ...prev.sleep,
+          sessions: mergeSleepSessions(prev.sleep.sessions, sessions),
+        },
+      }))
+      showToast(`✅ 已同步 ${sessions.length} 筆健康睡眠紀錄`)
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '同步健康睡眠失敗')
+    } finally {
+      setIsSyncingHealth(false)
+    }
+  }, [isSyncingHealth, showToast])
 
   const handleAddManualSleep = useCallback(
     (hours: number, bedHour: number) => {
       const now = new Date()
       const start = new Date(now)
-      if (bedHour >= 18) {
-        start.setDate(start.getDate() - 1)
-      }
+      if (bedHour >= 18) start.setDate(start.getDate() - 1)
       start.setHours(bedHour, 0, 0, 0)
       const startMs = start.getTime()
       const endMs = startMs + Math.round(hours * 60) * 60_000
-      const session = createSleepSession({
-        startTimeMs: startMs,
-        endTimeMs: endMs,
-        source: 'manual',
-      })
+      const session = createSleepSession({ startTimeMs: startMs, endTimeMs: endMs, source: 'manual' })
       const reaction = getWakeupPetReaction(stateRef.current.pet.bond, session)
       showWhisper(reaction.text)
       showToast(`🌙 已記下昨晚睡眠 ${formatSleepDuration(session.durationMin)}（${session.score} 分）`)
       setState((prev) => ({
         ...prev,
-        sleep: {
-          ...prev.sleep,
-          sessions: [session, ...prev.sleep.sessions].slice(0, 30),
-        },
-        pet: {
-          ...prev.pet,
-          activeExpression: reaction.expression,
-        },
+        sleep: { ...prev.sleep, sessions: [session, ...prev.sleep.sessions].slice(0, 30) },
+        pet: { ...prev.pet, activeExpression: reaction.expression },
       }))
     },
     [showToast, showWhisper]
@@ -405,27 +542,21 @@ export default function App() {
   const handleDeleteSleepSession = useCallback((id: string) => {
     setState((prev) => ({
       ...prev,
-      sleep: {
-        ...prev.sleep,
-        sessions: prev.sleep.sessions.filter((s) => s.id !== id),
-      },
+      sleep: { ...prev.sleep, sessions: prev.sleep.sessions.filter((s) => s.id !== id) },
     }))
   }, [])
 
-  // Gomoku handlers
   const handleGomokuReact = useCallback(
     (banter: string, expression: ExpressionId) => {
       showWhisper(banter)
-      setState((prev) => ({
-        ...prev,
-        pet: { ...prev.pet, activeExpression: expression },
-      }))
+      setState((prev) => ({ ...prev, pet: { ...prev.pet, activeExpression: expression } }))
     },
     [showWhisper]
   )
 
   const handleGomokuComplete = useCallback(
     (winner: 'user' | 'aibo' | 'draw') => {
+      void hapticSuccess()
       const note =
         winner === 'user'
           ? '剛跟你下完一局五子棋，你贏了'
@@ -438,16 +569,12 @@ export default function App() {
     [applyBondGain, showToast]
   )
 
-  // Pet Diary handlers
   const handleWriteDiary = useCallback(async () => {
     if (isWritingDiary) return
     setIsWritingDiary(true)
     try {
       const entry = await generatePetDiaryEntry(stateRef.current)
-      setState((prev) => ({
-        ...prev,
-        diary: [entry, ...prev.diary].slice(0, 30),
-      }))
+      setState((prev) => ({ ...prev, diary: [entry, ...prev.diary].slice(0, 30) }))
       showToast(`📓 ${stateRef.current.pet.name} 寫完今天這一頁了`)
     } finally {
       setIsWritingDiary(false)
@@ -455,10 +582,7 @@ export default function App() {
   }, [isWritingDiary, showToast])
 
   const handleDeleteDiary = useCallback((id: string) => {
-    setState((prev) => ({
-      ...prev,
-      diary: prev.diary.filter((d) => d.id !== id),
-    }))
+    setState((prev) => ({ ...prev, diary: prev.diary.filter((d) => d.id !== id) }))
   }, [])
 
   const handleToggleLikeTurn = useCallback(
@@ -467,9 +591,7 @@ export default function App() {
         const target = prev.turns.find((t) => t.id === turnId)
         if (!target) return prev
         const nextLiked = !target.liked
-        if (nextLiked) {
-          showToast('★ 已記住這句自然語氣')
-        }
+        if (nextLiked) showToast('★ 已記住這句自然語氣')
         return {
           ...prev,
           turns: prev.turns.map((t) => (t.id === turnId ? { ...t, liked: nextLiked } : t)),
@@ -517,10 +639,7 @@ export default function App() {
   )
 
   const handleChangeAccessoryMode = useCallback((accessoryMode: WeatherState['accessoryMode']) => {
-    setState((prev) => ({
-      ...prev,
-      weather: { ...prev.weather, accessoryMode },
-    }))
+    setState((prev) => ({ ...prev, weather: { ...prev.weather, accessoryMode } }))
   }, [])
 
   const handleChangeSound = useCallback(
@@ -567,11 +686,7 @@ export default function App() {
 
       setState((prev) => ({
         ...prev,
-        pet: {
-          ...prev.pet,
-          pendingTouchHint: null,
-          lastInteractionAt: now,
-        },
+        pet: { ...prev.pet, pendingTouchHint: null, lastInteractionAt: now },
         turns: [...prev.turns, userTurn, assistantPlaceholder],
       }))
       setIsReplying(true)
@@ -671,7 +786,7 @@ export default function App() {
               const nextBond = prev.pet.bond + obs.bondDelta
               const afterStage = getBondStage(nextBond)
               if (afterStage.level > beforeStage.level) {
-                showToast(`✨ ${prev.pet.name} 跟你更熟了：${afterStage.title}`)
+                triggerLevelUpCelebration(prev.pet.name, afterStage.title)
               }
 
               const addedMemories: MemoryNote[] = []
@@ -710,12 +825,7 @@ export default function App() {
           ...prev,
           turns: prev.turns.map((t) =>
             t.id === assistantId
-              ? {
-                  ...t,
-                  bubbles: [errMsg],
-                  isPending: false,
-                  isError: true,
-                }
+              ? { ...t, bubbles: [errMsg], isPending: false, isError: true }
               : t
           ),
         }))
@@ -724,25 +834,20 @@ export default function App() {
         setIsReplying(false)
       }
     },
-    [applyBondGain, isReplying, showToast]
+    [applyBondGain, isReplying, showToast, triggerLevelUpCelebration]
   )
 
   const handleSpeakTurn = useCallback(
     (turnId: string, text: string) => {
       const s = stateRef.current.settings
       const ok = speakPetText(text, { rate: s.ttsRate, pitch: s.ttsPitch, turnId })
-      if (!ok) {
-        showToast('這個瀏覽器暫時無法朗讀語音')
-      }
+      if (!ok) showToast('這個裝置暫時無法朗讀語音')
     },
     [showToast]
   )
 
   const handleUpdateSettings = useCallback((patch: Partial<PetSettings>) => {
-    setState((prev) => ({
-      ...prev,
-      settings: { ...prev.settings, ...patch },
-    }))
+    setState((prev) => ({ ...prev, settings: { ...prev.settings, ...patch } }))
   }, [])
 
   const handleAddMemory = useCallback((text: string) => {
@@ -759,22 +864,18 @@ export default function App() {
   }, [])
 
   const handleDeleteMemory = useCallback((id: string) => {
-    setState((prev) => ({
-      ...prev,
-      memories: prev.memories.filter((m) => m.id !== id),
-    }))
+    setState((prev) => ({ ...prev, memories: prev.memories.filter((m) => m.id !== id) }))
   }, [])
 
-  const handleExportBackup = useCallback(() => {
-    const json = exportPetBackupJson(stateRef.current)
-    const blob = new Blob([json], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `aibo-pet-backup-${new Date().toISOString().slice(0, 10)}.json`
-    a.click()
-    URL.revokeObjectURL(url)
-    showToast('已下載 Aibo 備份檔（不含 API Key）')
+  const handleExportBackup = useCallback(async () => {
+    try {
+      const json = exportPetBackupJson(stateRef.current)
+      const filename = `aibo-pet-backup-${new Date().toISOString().slice(0, 10)}.json`
+      const msg = await exportBackupNativeOrWeb(filename, json)
+      showToast(msg)
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '匯出備份失敗')
+    }
   }, [showToast])
 
   const handleImportBackup = useCallback(
@@ -810,13 +911,14 @@ export default function App() {
 
   const stage = getBondStage(state.pet.bond)
   const hasKey = hasConfiguredKey(state.settings)
+  const anySheetOpen = notebookOpen || companionOpen || settingsOpen
   const likedTurns = useMemo(
     () => state.turns.filter((t) => t.role === 'assistant' && t.liked && !t.isError),
     [state.turns]
   )
 
   return (
-    <div className="pet-shell">
+    <div className={`pet-shell ${anySheetOpen ? 'sheet-depth-open' : ''}`}>
       <header className="top-bar">
         <div className="brand-group">
           <img src="./models/ug/icon.png" alt={state.pet.name} className="brand-avatar" />
@@ -864,7 +966,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="room-layout">
+      <main className={`room-layout snap-${sheetSnap}`}>
         <PetStage
           pet={state.pet}
           live2dEnabled={state.settings.live2dEnabled}
@@ -872,11 +974,12 @@ export default function App() {
           pomoRunning={pomoRunning}
           pomoSecondsLeft={pomoSecondsLeft}
           whisper={whisper}
-          compactMobile={compactMobile}
-          onToggleCompactMobile={() => setCompactMobile((v) => !v)}
+          sheetSnap={sheetSnap}
+          levelUpPulse={levelUpPulse}
           onPetTap={handlePetTap}
           onGiveSnack={handleGiveSnack}
           onOpenCompanion={() => setCompanionOpen(true)}
+          onExpandStage={() => setSheetSnap('half')}
         />
 
         <ChatRoom
@@ -887,6 +990,8 @@ export default function App() {
           hasApiKey={hasKey}
           ttsEnabled={state.settings.ttsEnabled}
           speakingTurnId={speakingTurnId}
+          sheetSnap={sheetSnap}
+          onChangeSheetSnap={setSheetSnap}
           onSend={(text, imgs, search) => void handleSend(text, imgs, search)}
           onSpeakTurn={handleSpeakTurn}
           onStopSpeech={stopPetSpeech}
@@ -930,6 +1035,9 @@ export default function App() {
         onStartSleep={handleStartSleep}
         onAddManualSleep={handleAddManualSleep}
         onDeleteSleepSession={handleDeleteSleepSession}
+        isNativeAndroid={isNative}
+        isSyncingHealth={isSyncingHealth}
+        onSyncHealthSleep={() => void handleSyncHealthSleep()}
         activeSound={activeSound}
         soundVolume={soundVolume}
         onChangeSound={handleChangeSound}
@@ -971,10 +1079,11 @@ export default function App() {
         memories={state.memories}
         onClose={() => setSettingsOpen(false)}
         onUpdateSettings={handleUpdateSettings}
-        onExportBackup={handleExportBackup}
+        onExportBackup={() => void handleExportBackup()}
         onImportBackup={handleImportBackup}
         onClearChat={handleClearChat}
         onResetAll={handleResetAll}
+        onToast={showToast}
       />
 
       {toast && (

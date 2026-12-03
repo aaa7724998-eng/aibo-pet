@@ -49,6 +49,7 @@ export interface PetSettings {
   ttsRate: number
   ttsPitch: number
   autoFallbackOn429: boolean
+  notificationsEnabled: boolean
   theme: 'system' | 'light' | 'dark'
 }
 

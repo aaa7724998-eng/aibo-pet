@@ -60,12 +60,13 @@ export function NotebookDrawer({
   }
 
   return (
-    <div className="overlay-backdrop drawer-mode" onClick={onClose}>
+    <div className="overlay-backdrop drawer-mode sheet-backdrop" onClick={onClose}>
       <aside
-        className="drawer-panel"
+        className="drawer-panel bottom-sheet-panel"
         onClick={(e) => e.stopPropagation()}
         aria-label="小本本與小手帳"
       >
+        <div className="modal-sheet-grip" aria-hidden="true" />
         <div className="panel-header">
           <h2 className="panel-title">小本本與小手帳</h2>
           <button type="button" className="close-btn" onClick={onClose} aria-label="關閉">
