@@ -1,10 +1,11 @@
 import { hasConfiguredKey } from '../config/models'
-import type { MemoryNote, PetSettings } from '../types/pet'
+import type { MemoryKind, MemoryNote, PetSettings } from '../types/pet'
 import { callLightweightText } from './aiClient'
 import { cosineSimilarity, embedTextForMemory } from './vectorMemory'
 
 export interface ExtractedMemory {
   text: string
+  kind?: MemoryKind
   embedding?: number[]
   embeddingModel?: string
 }
@@ -199,17 +200,18 @@ export async function observeTurnInBackground(params: {
       ? `\nAibo 上一句問：${previousPetPrompt.trim().slice(0, 120)}\n`
       : ''
 
-  const prompt = `你是 Aibo 的長期記憶筆記員。請從下方這輪對話抽出「關於對方的名字/暱稱」以及「值得長期記住的個人資訊」。
+  const prompt = `你是 Aibo 的長期記憶筆記員。請從下方這輪對話抽出「關於對方的名字/暱稱」以及「值得記住的個人資訊」。
 只輸出一個合法 JSON 物件：
 {
   "ownerName": null 或 "對方親口告訴你的名字或暱稱（沒提到就填 null）",
-  "memories": ["簡短白話一句，20字以內"],
+  "memories": [
+    { "text": "簡短白話一句，20字以內", "kind": "profile 或 episode" }
+  ],
   "warmth": 1 到 4 的整數（普通閒聊 1-2，真誠分享生活或關心寵物 3-4）
 }
-值得記住的類別（符合任一就記，不要過度嚴格）：
-1. 喜好與生活習慣（例如：喜歡早起、放假喜歡在家耍廢、愛喝無糖拿鐵、習慣晚睡）
-2. 身分、興趣或與 Aibo 的互動關係（例如：會幫 Aibo 開發和更新功能、常加班、有養貓）
-3. 近期重要狀態或計畫（例如：這幾天連假、最近在準備考試）
+分類說明：
+- "profile"：長期喜好、性格習慣、身分或與 Aibo 的關係（例如：喜歡早起、放假喜歡在家耍廢、會幫 Aibo 開發和更新功能）
+- "episode"：近期狀態或短期事件（例如：這兩天連假、最近在趕專案、週末要去旅行）
 規則：
 - 名字放進 ownerName（不要重複放進 memories）。
 - 純打招呼或完全沒有對方個人資訊時，memories 填 []。
@@ -242,13 +244,24 @@ Aibo 回：${petReply.slice(0, 180)}`
     const rawMems = Array.isArray(parsed.memories) ? parsed.memories : []
     const newMemories: ExtractedMemory[] = []
     for (const item of rawMems) {
-      if (typeof item !== 'string') continue
-      const text = item.trim().slice(0, 40)
+      let rawText = ''
+      let kind: MemoryKind = 'profile'
+      if (typeof item === 'string') {
+        rawText = item
+      } else if (item && typeof item === 'object' && typeof (item as Record<string, unknown>).text === 'string') {
+        const obj = item as Record<string, unknown>
+        rawText = String(obj.text)
+        kind = obj.kind === 'episode' ? 'episode' : 'profile'
+      } else {
+        continue
+      }
+      const text = rawText.trim().slice(0, 40)
       if (!text || isDuplicateMemory(text, existingMemories)) continue
       const emb = await embedTextForMemory(text, settings, 'document')
       if (isDuplicateMemory(text, existingMemories, emb?.vector)) continue
       newMemories.push({
         text,
+        kind,
         embedding: emb?.vector,
         embeddingModel: emb?.model,
       })

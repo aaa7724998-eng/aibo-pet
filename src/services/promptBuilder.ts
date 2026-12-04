@@ -157,12 +157,18 @@ export function buildPetSystemPrompt(params: {
 
   const effectiveCore = coreMemories ? coreMemories.slice(0, 6) : memories.slice(0, 6)
   const effectiveRecalled = recalledMemories ? recalledMemories.slice(0, 3) : []
-  const combinedMemories = [...effectiveCore, ...effectiveRecalled]
 
-  const memorySection =
-    combinedMemories.length > 0
-      ? `\n你記得關於對方的事（放在心裡就好，相關時再自然帶到，不用一直重複提）：\n${combinedMemories.map((m) => `- ${m.text}`).join('\n')}`
-      : '\n你才剛認識對方，還不了解他。'
+  let memorySection = ''
+  if (memories.length === 0 && effectiveCore.length === 0 && effectiveRecalled.length === 0) {
+    memorySection = '\n你才剛認識對方，還不了解他。'
+  } else {
+    if (effectiveCore.length > 0) {
+      memorySection += `\n你平常知道關於對方的事：\n${effectiveCore.map((m) => `- ${m.text}`).join('\n')}`
+    }
+    if (effectiveRecalled.length > 0) {
+      memorySection += `\n聊到這裡，你剛好想到：\n${effectiveRecalled.map((m) => `- ${m.text}`).join('\n')}`
+    }
+  }
 
   const ambientBits = [weatherHint.trim(), sleepHint.trim()].filter(Boolean)
   const ambientSuffix = ambientBits.length > 0 ? `，${ambientBits.join('，')}` : ''

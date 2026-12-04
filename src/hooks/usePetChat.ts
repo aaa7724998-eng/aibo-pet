@@ -10,7 +10,7 @@ import {
 import { generatePetReply } from '../services/aiClient'
 import { getBondStage } from '../services/bondStages'
 import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
-import { selectMemoriesForTurn } from '../services/hippocampus'
+import { detectMentionedMemoryIds, selectMemoriesForTurn } from '../services/hippocampus'
 import {
   extractLocalOwnerName,
   isDuplicateMemory,
@@ -166,8 +166,10 @@ export function usePetChat({
           memories: snap.memories,
           queryText: text,
           settings: snap.settings,
-          coreLimit: 6,
-          recalledLimit: 3,
+          recentTurns: snap.turns,
+          nowMs: now,
+          coreLimit: 2,
+          recalledLimit: 2,
         })
 
         const weatherHint = getMinimalWeatherHint(snap.weather, text, snap.turns, now)
@@ -229,6 +231,9 @@ export function usePetChat({
 
           setState((prev) => {
             const finishedAt = Date.now()
+            const mentionedIds = isLast
+              ? new Set(detectMentionedMemoryIds(fullReply, prev.memories))
+              : null
             return {
               ...prev,
               pet: {
@@ -242,6 +247,19 @@ export function usePetChat({
                     }
                   : {}),
               },
+              ...(mentionedIds && mentionedIds.size > 0
+                ? {
+                    memories: prev.memories.map((m) =>
+                      mentionedIds.has(m.id)
+                        ? {
+                            ...m,
+                            lastMentionedAt: finishedAt,
+                            mentionCount: (m.mentionCount ?? 0) + 1,
+                          }
+                        : m
+                    ),
+                  }
+                : {}),
               turns: prev.turns.map((t) =>
                 t.id === assistantId
                   ? {
@@ -302,6 +320,7 @@ export function usePetChat({
                     source: 'auto',
                     // Auto memories rotate newest-first into core slots while manual/pinned stay pinned in core
                     tier: 'archival',
+                    kind: item.kind ?? 'profile',
                     embedding: item.embedding,
                     embeddingModel: item.embeddingModel,
                   })

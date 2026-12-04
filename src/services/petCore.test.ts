@@ -730,4 +730,169 @@ describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, Gomok
     expect(isDuplicateMemory('習慣清晨早起', existing, [0.81, 0.586, 0])).toBe(true)
     expect(isDuplicateMemory('喜歡喝無糖拿鐵', existing, [0, 0, 1])).toBe(false)
   })
+
+  it('uses supply-side natural memory recall (cooldown, breakthrough, session serendipity, episode decay) with zero negative prompt rules', async () => {
+    const { computeTimeAffinityBonus, detectMentionedMemoryIds } = await import('./hippocampus')
+    const state = createInitialPetState()
+    const nowMs = new Date('2026-12-04T07:30:00').getTime()
+    const morning = new Date(nowMs)
+
+    const earlyBird = {
+      id: 'mem-early',
+      text: '喜歡早起享受安靜時光',
+      createdAt: nowMs - 10 * 86_400_000,
+      source: 'auto' as const,
+      tier: 'archival' as const,
+      kind: 'profile' as const,
+    }
+    const latte = {
+      id: 'mem-latte',
+      text: '喜歡喝無糖拿鐵',
+      createdAt: nowMs - 10 * 86_400_000,
+      source: 'auto' as const,
+      tier: 'archival' as const,
+      kind: 'profile' as const,
+    }
+    const oldEpisode = {
+      id: 'mem-ep',
+      text: '這兩天連假在家耍廢',
+      createdAt: nowMs - 10 * 86_400_000,
+      source: 'auto' as const,
+      tier: 'archival' as const,
+      kind: 'episode' as const,
+    }
+
+    // 1. Prompt has ZERO negative memory rules, stays < 700 chars, and cleanly omits memory block when gated to 0
+    const promptWithMemories = buildPetSystemPrompt({
+      pet: state.pet,
+      memories: [earlyBird, latte],
+      coreMemories: [latte],
+      recalledMemories: [earlyBird],
+      now: morning,
+    })
+    expect(promptWithMemories).not.toContain('不用一直重複')
+    expect(promptWithMemories).not.toContain('不要重複')
+    expect(promptWithMemories).toContain('你平常知道關於對方的事：')
+    expect(promptWithMemories).toContain('聊到這裡，你剛好想到：')
+    expect(promptWithMemories.length).toBeLessThan(700)
+
+    const promptGatedQuiet = buildPetSystemPrompt({
+      pet: state.pet,
+      memories: [earlyBird],
+      coreMemories: [],
+      recalledMemories: [],
+      now: morning,
+    })
+    expect(promptGatedQuiet).not.toContain('喜歡早起')
+    expect(promptGatedQuiet).not.toContain('你才剛認識對方')
+    expect(promptGatedQuiet.length).toBeLessThan(700)
+
+    // 2. Post-reply mention detection catches real mentions without false positives on generic "喜歡"
+    expect(detectMentionedMemoryIds('早起真的很舒服耶，空氣很涼', [earlyBird, latte])).toEqual([
+      'mem-early',
+    ])
+    expect(detectMentionedMemoryIds('我也喜歡這樣慢慢聊天', [earlyBird, latte])).toEqual([])
+
+    // 3. Cooldown suppresses unrelated mid-session repeats, while explicit user topic breaks through
+    const recentSessionTurns = [
+      {
+        id: 'a-recent',
+        role: 'assistant' as const,
+        bubbles: ['對啊你平常早起精神都很好'],
+        createdAt: nowMs - 5 * 60_000,
+      },
+    ]
+    const cooledEarlyBird = { ...earlyBird, lastMentionedAt: nowMs - 5 * 60_000, mentionCount: 1 }
+
+    const unrelatedMidSession = await selectMemoriesForTurn({
+      memories: [cooledEarlyBird],
+      queryText: '今天晚餐吃什麼',
+      settings: state.settings,
+      recentTurns: recentSessionTurns,
+      nowMs,
+      coreLimit: 2,
+      recalledLimit: 2,
+      skipRemoteEmbedding: true,
+    })
+    expect(unrelatedMidSession.core).toEqual([])
+    expect(unrelatedMidSession.recalled).toEqual([])
+
+    const explicitBreakthrough = await selectMemoriesForTurn({
+      memories: [cooledEarlyBird],
+      queryText: '明天鬧鐘設 6 點要早起',
+      settings: state.settings,
+      recentTurns: recentSessionTurns,
+      nowMs,
+      coreLimit: 2,
+      recalledLimit: 2,
+      skipRemoteEmbedding: true,
+    })
+    expect(explicitBreakthrough.recalled.map((m) => m.id)).toContain('mem-early')
+
+    // 4. Session-opening serendipity (>= 4h gap) surfaces 1 uncooled memory with morning time affinity,
+    //    while stale >7d episodes stay out of passive background unless explicitly referenced
+    expect(computeTimeAffinityBonus(earlyBird.text, morning)).toBeGreaterThan(0)
+    const oldSessionTurns = [
+      {
+        id: 'a-old',
+        role: 'assistant' as const,
+        bubbles: ['晚安好好睡'],
+        createdAt: nowMs - 6 * 3_600_000,
+      },
+    ]
+
+    const sessionOpen = await selectMemoriesForTurn({
+      memories: [oldEpisode, latte, earlyBird],
+      queryText: '哈囉早安',
+      settings: state.settings,
+      recentTurns: oldSessionTurns,
+      nowMs,
+      coreLimit: 2,
+      recalledLimit: 2,
+      skipRemoteEmbedding: true,
+    })
+    expect(sessionOpen.core).toHaveLength(1)
+    expect(sessionOpen.core[0].id).toBe('mem-early')
+
+    // Stale episode alone never appears in passive background core
+    const staleOnlySessionOpen = await selectMemoriesForTurn({
+      memories: [oldEpisode],
+      queryText: '哈囉早安',
+      settings: state.settings,
+      recentTurns: oldSessionTurns,
+      nowMs,
+      coreLimit: 2,
+      recalledLimit: 2,
+      skipRemoteEmbedding: true,
+    })
+    expect(staleOnlySessionOpen.core).toEqual([])
+    expect(staleOnlySessionOpen.recalled).toEqual([])
+
+    // But explicit user mention still recalls the stale episode from archival!
+    const staleExplicitRecall = await selectMemoriesForTurn({
+      memories: [oldEpisode],
+      queryText: '上次連假在家耍廢好爽',
+      settings: state.settings,
+      recentTurns: recentSessionTurns,
+      nowMs,
+      coreLimit: 2,
+      recalledLimit: 2,
+      skipRemoteEmbedding: true,
+    })
+    expect(staleExplicitRecall.recalled.map((m) => m.id)).toContain('mem-ep')
+
+    // Mid-session restraint with small memory library (< 4, no manual pinned) -> quiet background
+    const quietMidSession = await selectMemoriesForTurn({
+      memories: [latte, earlyBird],
+      queryText: '等等不知道要看什麼電影',
+      settings: state.settings,
+      recentTurns: recentSessionTurns,
+      nowMs,
+      coreLimit: 2,
+      recalledLimit: 2,
+      skipRemoteEmbedding: true,
+    })
+    expect(quietMidSession.core).toEqual([])
+    expect(quietMidSession.recalled).toEqual([])
+  })
 })

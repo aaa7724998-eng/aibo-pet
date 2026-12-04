@@ -71,6 +71,7 @@ export interface ChatTurn {
 }
 
 export type MemoryTier = 'core' | 'archival'
+export type MemoryKind = 'profile' | 'episode'
 
 export interface MemoryNote {
   id: string
@@ -78,6 +79,9 @@ export interface MemoryNote {
   createdAt: number
   source: 'auto' | 'manual'
   tier?: MemoryTier
+  kind?: MemoryKind
+  lastMentionedAt?: number
+  mentionCount?: number
   embedding?: number[]
   embeddingModel?: string
 }

@@ -1,10 +1,14 @@
-import type { MemoryNote, PetSettings } from '../types/pet'
+import type { ChatTurn, MemoryNote, PetSettings } from '../types/pet'
 import { canEmbedWithGemini, cosineSimilarity, embedTextForMemory } from './vectorMemory'
 
 export interface HippocampusSelection {
   core: MemoryNote[]
   recalled: MemoryNote[]
 }
+
+export const MEMORY_COOLDOWN_MS = 4 * 3_600_000
+export const EPISODE_FRESH_MS = 7 * 86_400_000
+const SESSION_GAP_MS = 4 * 3_600_000
 
 const FILLER_BIGRAMS = new Set([
   '什麼',
@@ -19,27 +23,75 @@ const FILLER_BIGRAMS = new Set([
   '不是',
   '就是',
   '覺得',
+  '感覺',
   '今天',
+  '昨天',
+  '明天',
   '剛剛',
   '已經',
   '東西',
+  '事情',
+  '地方',
+  '時間',
   '我們',
   '你們',
+  '他們',
   '自己',
+  '對方',
   '時候',
+  '時光',
   '這樣',
+  '那樣',
+  '這邊',
+  '那邊',
+  '這裡',
+  '那裡',
   '好像',
   '應該',
+  '可能',
   '其實',
   '然後',
   '因為',
   '所以',
   '但是',
+  '可是',
+  '不過',
+  '而且',
   '還是',
   '如果',
+  '的話',
   '一個',
   '一點',
+  '一些',
+  '一起',
+  '一直',
   '知道',
+  '不會',
+  '不能',
+  '不要',
+  '喜歡',
+  '最愛',
+  '很愛',
+  '討厭',
+  '平常',
+  '習慣',
+  '常常',
+  '經常',
+  '最近',
+  '每天',
+  '偶爾',
+  '比較',
+  '有點',
+  '非常',
+  '特別',
+  '想要',
+  '希望',
+  '準備',
+  '打算',
+  '很多',
+  '不錯',
+  '很好',
+  '還好',
 ])
 
 function extractTokens(text: string): Set<string> {
@@ -69,23 +121,106 @@ export function computeLexicalScore(query: string, memoryText: string): number {
   const m = extractTokens(memoryText)
   if (q.size === 0 || m.size === 0) return 0
   let overlap = 0
+  let substantiveOverlap = 0
   for (const tok of q) {
-    if (m.has(tok)) overlap++
+    if (m.has(tok)) {
+      overlap++
+      if (tok.length >= 2) substantiveOverlap++
+    }
   }
   if (overlap === 0) return 0
   const minSize = Math.min(q.size, m.size)
-  return Math.min(1, (overlap / Math.max(1, minSize)) * 0.72 + ((2 * overlap) / (q.size + m.size)) * 0.28)
+  const ratioScore =
+    (overlap / Math.max(1, minSize)) * 0.72 + ((2 * overlap) / (q.size + m.size)) * 0.28
+  // A single shared non-filler 2-char Chinese word or English token (e.g. "早起", "拉麵")
+  // is a genuine topical match even in longer natural sentences with many overlapping bigrams.
+  const hitFloor = substantiveOverlap >= 2 ? 0.72 : substantiveOverlap === 1 ? 0.56 : 0
+  return Math.min(1, Math.max(ratioScore, hitFloor))
 }
 
 /**
- * Naturalness-safe Hippocampus recall:
- * - Strictly caps core memories at <= 6 and semantically recalled archival memories at <= 3
- *   so the main chat prompt NEVER bloats regardless of how many memories accumulate over months.
+ * Small zero-cost contextual boost when a memory naturally aligns with the current time of day
+ * or day of week (e.g., morning/bedtime routines, weekday work, weekend leisure).
+ */
+export function computeTimeAffinityBonus(memoryText: string, now: Date): number {
+  const hour = now.getHours()
+  const day = now.getDay() // 0 = Sun, 6 = Sat
+  const isWeekend = day === 0 || day === 6
+
+  if ((hour >= 5 && hour < 10) || hour >= 21 || hour < 2) {
+    if (/早起|早上|起床|作息|睡覺|熬夜|晚睡|咖啡|早餐/.test(memoryText)) return 0.1
+  }
+  if (!isWeekend && hour >= 17 && hour <= 22) {
+    if (/上班|加班|下班|工作|晚餐|通勤/.test(memoryText)) return 0.1
+  }
+  if (isWeekend) {
+    if (/放假|假日|連假|耍廢|休假|週末|出門/.test(memoryText)) return 0.1
+  }
+  return 0
+}
+
+/**
+ * Checks whether a memory is currently in short-term cooldown because Aibo already mentioned it
+ * within the last 4 hours or within her last 6 replies.
+ */
+export function isMemoryRecentlyMentioned(
+  memory: MemoryNote,
+  recentTurns: ChatTurn[],
+  nowMs: number
+): boolean {
+  if (typeof memory.lastMentionedAt === 'number' && nowMs - memory.lastMentionedAt < MEMORY_COOLDOWN_MS) {
+    return true
+  }
+  const recentAssistantTexts = recentTurns
+    .filter((t) => t.role === 'assistant' && !t.isError && !t.isPending && t.bubbles.length > 0)
+    .slice(-6)
+    .map((t) => t.bubbles.join(' '))
+
+  return recentAssistantTexts.some((txt) => computeLexicalScore(txt, memory.text) >= 0.36)
+}
+
+/**
+ * Detects which memories Aibo actually brought up in her latest reply so their cooldown timestamp
+ * (`lastMentionedAt`) and `mentionCount` can be updated locally with zero API calls.
+ */
+export function detectMentionedMemoryIds(replyText: string, memories: MemoryNote[]): string[] {
+  const clean = replyText.trim()
+  if (clean.length < 2 || memories.length === 0) return []
+  return memories
+    .filter((m) => computeLexicalScore(clean, m.text) >= 0.36)
+    .map((m) => m.id)
+}
+
+function isStaleEpisode(memory: MemoryNote, nowMs: number): boolean {
+  return memory.kind === 'episode' && nowMs - memory.createdAt > EPISODE_FRESH_MS
+}
+
+function isNewChatSession(recentTurns: ChatTurn[], nowMs: number): boolean {
+  const lastAssistant = [...recentTurns]
+    .reverse()
+    .find((t) => t.role === 'assistant' && !t.isError && !t.isPending)
+  if (!lastAssistant) return true
+  return nowMs - lastAssistant.createdAt >= SESSION_GAP_MS
+}
+
+/**
+ * Naturalness-safe Hippocampus recall (Supply-Side Gating, zero negative prompt commands):
+ * - When `recentTurns` is omitted (stateless / legacy callers), selects up to `coreLimit` core
+ *   memories plus up to `recalledLimit` relevant archival memories.
+ * - When `recentTurns` is provided (live chat), applies human-like activation & cooldown:
+ *   1. Recently mentioned memories (within 4h or last 6 replies) stay quiet unless the user
+ *      explicitly brings up a strongly related topic (breakthrough).
+ *   2. Stale short-term episodes (> 7 days) stop surfacing passively unless explicitly mentioned.
+ *   3. Relevant memories surface via lexical + semantic vector + time-of-day affinity.
+ *   4. On session openings (>= 4h gap), gently surfaces 1–2 least-recently-mentioned background
+ *      memories (serendipity) without parroting mid-session.
  */
 export async function selectMemoriesForTurn(params: {
   memories: MemoryNote[]
   queryText: string
   settings: PetSettings
+  recentTurns?: ChatTurn[]
+  nowMs?: number
   coreLimit?: number
   recalledLimit?: number
   skipRemoteEmbedding?: boolean
@@ -94,6 +229,8 @@ export async function selectMemoriesForTurn(params: {
     memories,
     queryText,
     settings,
+    recentTurns,
+    nowMs = Date.now(),
     coreLimit = 6,
     recalledLimit = 3,
     skipRemoteEmbedding = false,
@@ -103,46 +240,133 @@ export async function selectMemoriesForTurn(params: {
     return { core: [], recalled: [] }
   }
 
-  // Manual memories and most recent core memories take priority (capped at coreLimit)
-  const explicitCore = memories.filter((m) => m.tier === 'core' || m.source === 'manual')
-  const core: MemoryNote[] = []
-  const seen = new Set<string>()
+  // Legacy / stateless mode when recentTurns is not provided
+  if (!recentTurns) {
+    const explicitCore = memories.filter((m) => m.tier === 'core' || m.source === 'manual')
+    const core: MemoryNote[] = []
+    const seen = new Set<string>()
 
-  for (const m of [...explicitCore, ...memories]) {
-    if (seen.has(m.id)) continue
-    seen.add(m.id)
-    core.push(m)
-    if (core.length >= coreLimit) break
+    for (const m of [...explicitCore, ...memories]) {
+      if (seen.has(m.id)) continue
+      seen.add(m.id)
+      core.push(m)
+      if (core.length >= coreLimit) break
+    }
+
+    const archival = memories.filter((m) => !seen.has(m.id))
+    if (archival.length === 0 || queryText.trim().length < 2) {
+      return { core, recalled: [] }
+    }
+
+    const hasEmbeddings = archival.some((m) => Array.isArray(m.embedding) && m.embedding.length > 0)
+    let queryVec: number[] | null = null
+    if (!skipRemoteEmbedding && hasEmbeddings && canEmbedWithGemini(settings)) {
+      const res = await embedTextForMemory(queryText, settings, 'query', 1600)
+      if (res) queryVec = res.vector
+    }
+
+    const scored = archival
+      .map((m) => {
+        const lexical = computeLexicalScore(queryText, m.text)
+        let semantic = 0
+        if (queryVec && m.embedding && m.embedding.length === queryVec.length) {
+          const rawCos = cosineSimilarity(queryVec, m.embedding)
+          semantic = Math.max(0, Math.min(1, (rawCos - 0.62) / 0.24))
+        }
+        const score = Math.max(lexical, semantic)
+        return { m, score, lexical, semantic }
+      })
+      .filter((item) => item.lexical >= 0.34 || item.semantic >= 0.28)
+      .sort((a, b) => b.score - a.score || b.m.createdAt - a.m.createdAt)
+      .slice(0, recalledLimit)
+      .map((item) => item.m)
+
+    return { core, recalled: scored }
   }
 
-  const archival = memories.filter((m) => !seen.has(m.id))
-  if (archival.length === 0 || queryText.trim().length < 2) {
-    return { core, recalled: [] }
-  }
+  // Live conversational mode: supply-side gating with cooldown, time affinity, and episode decay
+  const nowDate = new Date(nowMs)
+  const cleanQuery = queryText.trim()
+  const sessionOpening = isNewChatSession(recentTurns, nowMs)
 
-  const hasEmbeddings = archival.some((m) => Array.isArray(m.embedding) && m.embedding.length > 0)
+  const hasEmbeddings = memories.some((m) => Array.isArray(m.embedding) && m.embedding.length > 0)
   let queryVec: number[] | null = null
-  if (!skipRemoteEmbedding && hasEmbeddings && canEmbedWithGemini(settings)) {
-    const res = await embedTextForMemory(queryText, settings, 'query', 1600)
+  if (!skipRemoteEmbedding && cleanQuery.length >= 2 && hasEmbeddings && canEmbedWithGemini(settings)) {
+    const res = await embedTextForMemory(cleanQuery, settings, 'query', 1600)
     if (res) queryVec = res.vector
   }
 
-  const scored = archival
-    .map((m) => {
-      const lexical = computeLexicalScore(queryText, m.text)
-      let semantic = 0
-      if (queryVec && m.embedding && m.embedding.length === queryVec.length) {
-        const rawCos = cosineSimilarity(queryVec, m.embedding)
-        // Calibrated for gemini-embedding-001 (unrelated pairs hover ~0.50-0.58)
-        semantic = Math.max(0, Math.min(1, (rawCos - 0.62) / 0.24))
+  const evaluated = memories.map((m) => {
+    const cooled = isMemoryRecentlyMentioned(m, recentTurns, nowMs)
+    const staleEpisode = isStaleEpisode(m, nowMs)
+    const lexical = cleanQuery.length >= 2 ? computeLexicalScore(cleanQuery, m.text) : 0
+    let semantic = 0
+    if (queryVec && m.embedding && m.embedding.length === queryVec.length) {
+      const rawCos = cosineSimilarity(queryVec, m.embedding)
+      // Calibrated for gemini-embedding-001 (unrelated pairs hover ~0.50-0.58)
+      semantic = Math.max(0, Math.min(1, (rawCos - 0.62) / 0.24))
+    }
+    const baseScore = Math.max(lexical, semantic)
+    const timeAffinity = computeTimeAffinityBonus(m.text, nowDate)
+    const timeBonus = baseScore > 0 ? timeAffinity : 0
+    const score = Math.min(1, baseScore + timeBonus)
+    return { m, cooled, staleEpisode, lexical, semantic, baseScore, timeAffinity, score }
+  })
+
+  // 1. Active topic/context recall
+  const recalled = evaluated
+    .filter((item) => {
+      if (item.cooled) {
+        // Cooldown breakthrough only when the user explicitly brings up a strongly related topic
+        return item.lexical >= 0.55 || item.semantic >= 0.58
       }
-      const score = Math.max(lexical, semantic)
-      return { m, score, lexical, semantic }
+      if (item.staleEpisode) {
+        // Older short-term episodes only surface when explicitly referenced
+        return item.lexical >= 0.45 || item.semantic >= 0.48
+      }
+      return item.lexical >= 0.34 || item.semantic >= 0.28 || (item.baseScore >= 0.24 && item.score >= 0.34)
     })
-    .filter((item) => item.lexical >= 0.34 || item.semantic >= 0.28)
     .sort((a, b) => b.score - a.score || b.m.createdAt - a.m.createdAt)
     .slice(0, recalledLimit)
     .map((item) => item.m)
 
-  return { core, recalled: scored }
+  const recalledIds = new Set(recalled.map((m) => m.id))
+
+  // 2. Gentle background core (never includes cooled memories or stale episodes)
+  const eligibleBackground = evaluated
+    .filter((item) => !recalledIds.has(item.m.id) && !item.cooled && !item.staleEpisode)
+    .sort((a, b) => {
+      // Pinned/manual memories first, then least-recently-mentioned, then time-of-day affinity
+      const aPinned = a.m.source === 'manual' ? 1 : 0
+      const bPinned = b.m.source === 'manual' ? 1 : 0
+      if (aPinned !== bPinned) return bPinned - aPinned
+      const aLast = a.m.lastMentionedAt ?? 0
+      const bLast = b.m.lastMentionedAt ?? 0
+      if (aLast !== bLast) return aLast - bLast
+      if (a.timeAffinity !== b.timeAffinity) return b.timeAffinity - a.timeAffinity
+      return (a.m.mentionCount ?? 0) - (b.m.mentionCount ?? 0) || b.m.createdAt - a.m.createdAt
+    })
+    .map((item) => item.m)
+
+  const hasUncooledManual = eligibleBackground.some((m) => m.source === 'manual')
+  let backgroundCap = 0
+  if (sessionOpening) {
+    // On a fresh session opening (>= 4h gap), gently surface 1 least-recently-mentioned memory
+    // (or up to 2 when user explicitly pinned manual memories)
+    if (recalled.length === 0) {
+      backgroundCap = Math.min(hasUncooledManual ? 2 : 1, coreLimit)
+    } else if (hasUncooledManual) {
+      backgroundCap = Math.min(1, coreLimit)
+    }
+  } else {
+    // Mid-session: stay quiet if user has only a few memories (prevents parroting a lone fact);
+    // only keep 1 uncooled pinned/manual memory or 1 rotated profile when library is rich (>= 4)
+    if (hasUncooledManual || (memories.length >= 4 && recalled.length === 0)) {
+      backgroundCap = Math.min(1, coreLimit)
+    }
+  }
+
+  const core = eligibleBackground.slice(0, backgroundCap)
+
+  return { core, recalled }
 }
