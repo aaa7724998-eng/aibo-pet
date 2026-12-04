@@ -687,4 +687,47 @@ describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, Gomok
     ])
     expect(getGeminiBackgroundChain('gemini-2.5-flash', false)).toEqual(['gemini-2.5-flash'])
   })
+
+  it('deterministically captures English/Chinese names like 我叫做Cris, uses JSON mode on Gemini, and deduplicates semantic duplicates', async () => {
+    const { extractLocalOwnerName, sanitizeOwnerName } = await import('./memoryObserver')
+
+    expect(extractLocalOwnerName('對了 我叫做Cris')).toBe('Cris')
+    expect(extractLocalOwnerName('你可以叫我阿哲就好')).toBe('阿哲')
+    expect(extractLocalOwnerName('我的名字是 Alex喔')).toBe('Alex')
+    expect(extractLocalOwnerName('今天天氣不錯')).toBeUndefined()
+
+    expect(sanitizeOwnerName('Cris（使用者）')).toBe('Cris')
+    expect(sanitizeOwnerName('null')).toBeUndefined()
+    expect(sanitizeOwnerName('對方')).toBeUndefined()
+
+    // JSON mode enabled on Gemini, omitted on Gemma
+    const geminiJsonBody = buildGeminiPayload({
+      model: 'gemini-2.5-flash-lite',
+      systemPrompt: 'JSON only',
+      history: [{ role: 'user', text: '對了 我叫做Cris' }],
+      temperature: 0.1,
+      maxOutputTokens: 320,
+      responseMimeType: 'application/json',
+    })
+    expect((geminiJsonBody.generationConfig as Record<string, unknown>).responseMimeType).toBe(
+      'application/json'
+    )
+
+    const gemmaJsonBody = buildGeminiPayload({
+      model: 'gemma-4-26b-a4b-it',
+      systemPrompt: 'JSON only',
+      history: [{ role: 'user', text: '對了 我叫做Cris' }],
+      temperature: 0.1,
+      maxOutputTokens: 320,
+      responseMimeType: 'application/json',
+    })
+    expect((gemmaJsonBody.generationConfig as Record<string, unknown>).responseMimeType).toBeUndefined()
+
+    // Semantic vector deduplication catches near-identical memories with different wording
+    const existing = [
+      { id: 'm1', text: '喜歡早起享受安靜時光', createdAt: 1, source: 'auto' as const, embedding: [0.8, 0.6, 0] },
+    ]
+    expect(isDuplicateMemory('習慣清晨早起', existing, [0.81, 0.586, 0])).toBe(true)
+    expect(isDuplicateMemory('喜歡喝無糖拿鐵', existing, [0, 0, 1])).toBe(false)
+  })
 })

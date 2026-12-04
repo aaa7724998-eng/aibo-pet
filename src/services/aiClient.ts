@@ -39,6 +39,7 @@ export interface SimpleTextCallOptions {
   temperature?: number
   maxOutputTokens?: number
   isBackground?: boolean
+  responseMimeType?: 'application/json'
   signal?: AbortSignal
 }
 
@@ -170,6 +171,7 @@ export function buildGeminiPayload(params: {
   history: TurnMessage[]
   temperature: number
   maxOutputTokens: number
+  responseMimeType?: 'application/json'
   forceInlineSystem?: boolean
   disableThinkingConfig?: boolean
 }): Record<string, unknown> {
@@ -179,6 +181,7 @@ export function buildGeminiPayload(params: {
     history,
     temperature,
     maxOutputTokens,
+    responseMimeType,
     forceInlineSystem,
     disableThinkingConfig,
   } = params
@@ -220,6 +223,9 @@ export function buildGeminiPayload(params: {
   }
   if (useZeroThinking) {
     generationConfig.thinkingConfig = { thinkingBudget: 0 }
+  }
+  if (responseMimeType && !isGemma && !disableThinkingConfig) {
+    generationConfig.responseMimeType = responseMimeType
   }
 
   const body: Record<string, unknown> = {
@@ -263,6 +269,7 @@ async function callGeminiSingle(params: {
   history: TurnMessage[]
   temperature: number
   maxOutputTokens: number
+  responseMimeType?: 'application/json'
   isBackground?: boolean
   signal?: AbortSignal
 }): Promise<string> {
@@ -281,6 +288,7 @@ async function callGeminiSingle(params: {
           history: params.history,
           temperature: params.temperature,
           maxOutputTokens: params.maxOutputTokens,
+          responseMimeType: params.responseMimeType,
           forceInlineSystem,
           disableThinkingConfig,
         })
@@ -556,6 +564,7 @@ export async function callLightweightText(
     temperature = 0.2,
     maxOutputTokens = 220,
     isBackground = true,
+    responseMimeType,
     usePrimaryModel = false,
     signal,
   } = options
@@ -579,6 +588,7 @@ export async function callLightweightText(
           history,
           temperature,
           maxOutputTokens,
+          responseMimeType,
           isBackground,
           signal,
         })

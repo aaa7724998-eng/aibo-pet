@@ -1,7 +1,7 @@
 import { hasConfiguredKey } from '../config/models'
 import type { MemoryNote, PetSettings } from '../types/pet'
 import { callLightweightText } from './aiClient'
-import { embedTextForMemory } from './vectorMemory'
+import { cosineSimilarity, embedTextForMemory } from './vectorMemory'
 
 export interface ExtractedMemory {
   text: string
@@ -17,6 +17,57 @@ export interface BackgroundObserveResult {
 
 const TRIVIAL_MSG_RE =
   /^(嗨|哈囉|早安|午安|晚安|安安|在嗎|嗯|喔|好|好的|哈哈|笑死|ok|okay|hi|hello|謝謝)[?？!！。~\s]*$/i
+
+const INVALID_OWNER_NAMES = new Set([
+  'null',
+  'undefined',
+  'none',
+  '無',
+  '沒有',
+  '空白',
+  '你',
+  '我',
+  '他',
+  '她',
+  '對方',
+  '使用者',
+  '主人',
+  'aibo',
+])
+
+const NAME_INTRO_PATTERNS = [
+  /(?:我叫做|我叫|叫我|我的名字(?:是|叫)|你可以叫我|可以叫我|喊我)\s*([A-Za-z0-9_\u4e00-\u9fff·.-]{1,16})/,
+]
+
+export function sanitizeOwnerName(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const stripped = raw
+    .replace(/[（(][^）)]*[）)]/g, '')
+    .replace(/^["'「」『』\s]+|["'「」『』\s]+$/g, '')
+    .replace(/(?:就好|喔|哦|啦|啊|吧|耶|呢)$/g, '')
+    .trim()
+  if (!stripped || stripped.length > 16) return undefined
+  if (INVALID_OWNER_NAMES.has(stripped.toLowerCase())) return undefined
+  return stripped
+}
+
+/**
+ * High-precision deterministic name extractor for explicit self-introductions
+ * (e.g. "對了 我叫做Cris", "叫我阿哲就好", "我的名字是 Alex").
+ * Acts both as an immediate sync extractor and as a safety net if the background LLM misses it.
+ */
+export function extractLocalOwnerName(userText: string): string | undefined {
+  const clean = userText.trim()
+  if (!clean) return undefined
+  for (const re of NAME_INTRO_PATTERNS) {
+    const m = clean.match(re)
+    if (m?.[1]) {
+      const candidate = sanitizeOwnerName(m[1])
+      if (candidate) return candidate
+    }
+  }
+  return undefined
+}
 
 function extractJsonObject(raw: string): Record<string, unknown> | null {
   const cleaned = raw.trim()
@@ -35,12 +86,25 @@ function extractJsonObject(raw: string): Record<string, unknown> | null {
   }
 }
 
-export function isDuplicateMemory(candidate: string, existing: MemoryNote[]): boolean {
+export function isDuplicateMemory(
+  candidate: string,
+  existing: MemoryNote[],
+  candidateEmbedding?: number[]
+): boolean {
   const norm = candidate.replace(/\s+/g, '').toLowerCase()
   if (norm.length < 3) return true
   return existing.some((m) => {
     const old = m.text.replace(/\s+/g, '').toLowerCase()
-    return old === norm || old.includes(norm) || norm.includes(old)
+    if (old === norm || old.includes(norm) || norm.includes(old)) return true
+    if (
+      candidateEmbedding &&
+      m.embedding &&
+      m.embedding.length === candidateEmbedding.length &&
+      cosineSimilarity(candidateEmbedding, m.embedding) >= 0.86
+    ) {
+      return true
+    }
+    return false
   })
 }
 
@@ -51,12 +115,9 @@ function localDemoObserve(
 ): BackgroundObserveResult {
   const clean = userText.trim()
   const newMemories: ExtractedMemory[] = []
-  let detectedOwnerName: string | undefined
-
-  const nameMatch = clean.match(/(?:我叫|叫我|我是)([^\s，。！!？?]{1,6})/)
-  if (nameMatch?.[1] && !currentOwnerName) {
-    detectedOwnerName = nameMatch[1].trim()
-  }
+  const localName = extractLocalOwnerName(clean)
+  const detectedOwnerName =
+    localName && localName !== currentOwnerName ? localName : undefined
 
   const likeMatch = clean.match(/我(?:很|超|最)?喜歡([^，。！!？?]{2,16})/)
   if (likeMatch?.[1]) {
@@ -75,7 +136,7 @@ function localDemoObserve(
 }
 
 const QUESTION_PROMPT_RE = /[?？]|叫你|怎麼叫|名字|喜歡|吃什麼|喝什麼|做什麼|哪裡|工作/
-const EXPLICIT_INTRO_RE = /^(?:我叫|叫我|我是)/
+const EXPLICIT_INTRO_RE = /(?:我叫做|我叫|叫我|我是|我的名字)/
 
 export function shouldObserveTurn(userText: string, previousPetPrompt = ''): boolean {
   const clean = userText.trim()
@@ -89,14 +150,15 @@ export function shouldObserveTurn(userText: string, previousPetPrompt = ''): boo
 
 /**
  * Quiet background observer that runs AFTER the main reply is displayed.
- * Extracts durable personal facts AND computes 256-dim vector embeddings silently
- * so long-term memory recall scales effortlessly without bloating the chat prompt.
+ * Combines deterministic name extraction + Gemini JSON-mode extraction + 256-dim embeddings
+ * (with semantic deduplication) so names and durable habits are never silently lost.
  */
 export async function observeTurnInBackground(params: {
   settings: PetSettings
   userText: string
   petReply: string
   previousPetPrompt?: string
+  recentContext?: string
   existingMemories: MemoryNote[]
   currentOwnerName: string
 }): Promise<BackgroundObserveResult> {
@@ -105,13 +167,18 @@ export async function observeTurnInBackground(params: {
     userText,
     petReply,
     previousPetPrompt = '',
+    recentContext = '',
     existingMemories,
     currentOwnerName,
   } = params
   const clean = userText.trim()
 
+  const localName = extractLocalOwnerName(clean)
+  const localDetectedName =
+    localName && localName !== currentOwnerName ? localName : undefined
+
   if (!shouldObserveTurn(clean, previousPetPrompt)) {
-    return { newMemories: [], bondDelta: 1 }
+    return { newMemories: [], detectedOwnerName: localDetectedName, bondDelta: 1 }
   }
 
   if (!settings.backgroundMemory || !hasConfiguredKey(settings)) {
@@ -126,42 +193,51 @@ export async function observeTurnInBackground(params: {
           .join('\n')
       : '（空白）'
 
-  const prevPromptLine = previousPetPrompt.trim()
-    ? `Aibo 上一句問：${previousPetPrompt.trim().slice(0, 120)}\n`
-    : ''
+  const contextBlock = recentContext.trim()
+    ? `\n【前幾句脈絡（僅供理解代名詞，不要重複記錄已記過的事）】\n${recentContext.trim().slice(0, 260)}\n`
+    : previousPetPrompt.trim()
+      ? `\nAibo 上一句問：${previousPetPrompt.trim().slice(0, 120)}\n`
+      : ''
 
-  const prompt = `從下面這輪對話中，抽出「使用者親口提到、值得長期記住的個人習慣、喜好或生活小事」。
-只輸出一個合法 JSON：
+  const prompt = `你是 Aibo 的長期記憶筆記員。請從下方這輪對話抽出「關於對方的名字/暱稱」以及「值得長期記住的個人資訊」。
+只輸出一個合法 JSON 物件：
 {
-  "ownerName": null 或 "對方親口告訴你的名字/暱稱（若沒提到填 null）",
-  "memories": ["簡短白話一句，例如：喜歡喝無糖拿鐵、放假喜歡在家耍廢放空、最近工作常加班"],
-  "warmth": 1 到 4 的整數（普通閒聊 1-2，真誠分享心情或關心寵物 3-4）
+  "ownerName": null 或 "對方親口告訴你的名字或暱稱（沒提到就填 null）",
+  "memories": ["簡短白話一句，20字以內"],
+  "warmth": 1 到 4 的整數（普通閒聊 1-2，真誠分享生活或關心寵物 3-4）
 }
+值得記住的類別（符合任一就記，不要過度嚴格）：
+1. 喜好與生活習慣（例如：喜歡早起、放假喜歡在家耍廢、愛喝無糖拿鐵、習慣晚睡）
+2. 身分、興趣或與 Aibo 的互動關係（例如：會幫 Aibo 開發和更新功能、常加班、有養貓）
+3. 近期重要狀態或計畫（例如：這幾天連假、最近在準備考試）
 規則：
-- 只要有提到喜好、作息、個性小習慣、工作或日常興趣都值得記；純打招呼或無具體個人資訊時 memories 填 []。
-- 若 Aibo 上一句在問名字或喜好，請結合上一句脈絡解讀對方的簡短回答。
-- 不要重複【已知記憶】裡已有的內容。
-- 最多 2 條，每條 20 字以內，只寫客觀事實。
+- 名字放進 ownerName（不要重複放進 memories）。
+- 純打招呼或完全沒有對方個人資訊時，memories 填 []。
+- 不要重複【已知記憶】裡已經有的意思。
+- 最多 2 條，每條 20 字以內，只寫客觀白話。
 
 【已知記憶】
 ${existingBlock}
-
+${contextBlock}
 【這輪對話】
-${prevPromptLine}對方說：${clean.slice(0, 320)}
+對方說：${clean.slice(0, 320)}
 Aibo 回：${petReply.slice(0, 180)}`
 
   try {
     const raw = await callLightweightText({
       settings,
-      systemPrompt: '你是極簡記憶筆記員，只輸出合法 JSON，不輸出任何解釋。',
+      systemPrompt: '你是精準的 JSON 記憶筆記員，只輸出合法 JSON，不輸出任何多餘文字。',
       userPrompt: prompt,
       temperature: 0.1,
-      maxOutputTokens: 180,
+      maxOutputTokens: 320,
+      responseMimeType: 'application/json',
       isBackground: true,
     })
 
     const parsed = extractJsonObject(raw)
-    if (!parsed) return { newMemories: [], bondDelta: 2 }
+    if (!parsed) {
+      return { newMemories: [], detectedOwnerName: localDetectedName, bondDelta: 2 }
+    }
 
     const rawMems = Array.isArray(parsed.memories) ? parsed.memories : []
     const newMemories: ExtractedMemory[] = []
@@ -170,6 +246,7 @@ Aibo 回：${petReply.slice(0, 180)}`
       const text = item.trim().slice(0, 40)
       if (!text || isDuplicateMemory(text, existingMemories)) continue
       const emb = await embedTextForMemory(text, settings, 'document')
+      if (isDuplicateMemory(text, existingMemories, emb?.vector)) continue
       newMemories.push({
         text,
         embedding: emb?.vector,
@@ -178,15 +255,16 @@ Aibo 回：${petReply.slice(0, 180)}`
       if (newMemories.length >= 2) break
     }
 
-    const rawName = typeof parsed.ownerName === 'string' ? parsed.ownerName.trim() : ''
+    const llmName = sanitizeOwnerName(parsed.ownerName)
+    const pickedName = localName || llmName
     const detectedOwnerName =
-      rawName && rawName.length <= 8 && rawName !== currentOwnerName ? rawName : undefined
+      pickedName && pickedName !== currentOwnerName ? pickedName : undefined
 
     const warmth = typeof parsed.warmth === 'number' ? Math.round(parsed.warmth) : 2
     const bondDelta = Math.max(1, Math.min(4, warmth))
 
     return { newMemories, detectedOwnerName, bondDelta }
   } catch {
-    return { newMemories: [], bondDelta: 2 }
+    return { newMemories: [], detectedOwnerName: localDetectedName, bondDelta: 2 }
   }
 }

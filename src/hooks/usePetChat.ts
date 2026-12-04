@@ -11,7 +11,11 @@ import { generatePetReply } from '../services/aiClient'
 import { getBondStage } from '../services/bondStages'
 import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
 import { selectMemoriesForTurn } from '../services/hippocampus'
-import { isDuplicateMemory, observeTurnInBackground } from '../services/memoryObserver'
+import {
+  extractLocalOwnerName,
+  isDuplicateMemory,
+  observeTurnInBackground,
+} from '../services/memoryObserver'
 import {
   extractLikedVoicePairs,
   formatTouchHintForUser,
@@ -104,6 +108,16 @@ export function usePetChat({
         .reverse()
         .find((t) => t.role === 'assistant' && !t.isError && !t.isPending && t.bubbles.length > 0)
       const previousPetPrompt = previousAssistantTurn?.bubbles.join(' ') ?? ''
+      const recentContext = snap.turns
+        .filter((t) => !t.isError && !t.isPending && t.bubbles.length > 0)
+        .slice(-4)
+        .map((t) => `${t.role === 'user' ? '對方' : snap.pet.name}：${t.bubbles.join(' ')}`)
+        .join('\n')
+
+      // Immediately capture explicit self-introductions (e.g. "對了 我叫做Cris") so name is never lost
+      const immediateName = extractLocalOwnerName(text)
+      const immediateNewName =
+        immediateName && immediateName !== snap.pet.ownerName ? immediateName : undefined
 
       const userTurn: ChatTurn = {
         id: uid('u'),
@@ -128,7 +142,13 @@ export function usePetChat({
       const todayKey = getDateKeyForTimestamp(now)
       setState((prev) => ({
         ...prev,
-        pet: { ...prev.pet, pendingTouchHint: null, lastInteractionAt: now, lastChatAt: now },
+        pet: {
+          ...prev.pet,
+          ...(immediateNewName ? { ownerName: immediateNewName } : {}),
+          pendingTouchHint: null,
+          lastInteractionAt: now,
+          lastChatAt: now,
+        },
         turns: [...prev.turns, userTurn, assistantPlaceholder],
         dailyLogs: updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
           ...cur,
@@ -136,6 +156,9 @@ export function usePetChat({
           photosShared: cur.photosShared + images.length,
         })),
       }))
+      if (immediateNewName) {
+        showToast(`📝 ${snap.pet.name} 記住你的名字「${immediateNewName}」了`)
+      }
       setIsReplying(true)
 
       try {
@@ -163,13 +186,16 @@ export function usePetChat({
           }
         }
 
+        const effectivePet = immediateNewName
+          ? { ...snap.pet, ownerName: immediateNewName }
+          : snap.pet
         const petForTurn =
           snap.outing.activeTrip && !snap.pet.pendingTouchHint
             ? {
-                ...snap.pet,
+                ...effectivePet,
                 pendingTouchHint: `你正背小背包在「${snap.outing.activeTrip.spotName}」散步，邊走邊回對方`,
               }
-            : snap.pet
+            : effectivePet
 
         const replyRes = await generatePetReply({
           settings: snap.settings,
@@ -245,9 +271,12 @@ export function usePetChat({
             userText: text,
             petReply: fullReply,
             previousPetPrompt,
+            recentContext,
             existingMemories: snap.memories,
-            currentOwnerName: snap.pet.ownerName,
+            currentOwnerName: immediateNewName || snap.pet.ownerName,
           }).then((obs) => {
+            let newlySavedName: string | undefined
+            let firstSavedMemory: string | undefined
             setState((prev) => {
               const beforeStage = getBondStage(prev.pet.bond)
               const nextBond = prev.pet.bond + obs.bondDelta
@@ -259,17 +288,31 @@ export function usePetChat({
 
               const addedMemories: MemoryNote[] = []
               for (const item of obs.newMemories) {
-                if (!isDuplicateMemory(item.text, [...prev.memories, ...addedMemories])) {
+                if (
+                  !isDuplicateMemory(
+                    item.text,
+                    [...prev.memories, ...addedMemories],
+                    item.embedding
+                  )
+                ) {
                   addedMemories.push({
                     id: uid('mem'),
                     text: item.text,
                     createdAt: Date.now(),
                     source: 'auto',
-                    tier: prev.memories.length + addedMemories.length < 6 ? 'core' : 'archival',
+                    // Auto memories rotate newest-first into core slots while manual/pinned stay pinned in core
+                    tier: 'archival',
                     embedding: item.embedding,
                     embeddingModel: item.embeddingModel,
                   })
                 }
+              }
+
+              if (addedMemories.length > 0) {
+                firstSavedMemory = addedMemories[0].text
+              }
+              if (obs.detectedOwnerName && obs.detectedOwnerName !== prev.pet.ownerName) {
+                newlySavedName = obs.detectedOwnerName
               }
 
               const logDayKey = getDateKeyForTimestamp(Date.now())
@@ -290,6 +333,12 @@ export function usePetChat({
                   : prev.dailyLogs,
               }
             })
+
+            if (newlySavedName) {
+              showToast(`📝 ${snap.pet.name} 記住你的名字「${newlySavedName}」了`)
+            } else if (firstSavedMemory) {
+              showToast(`📝 ${snap.pet.name} 悄悄記下：${firstSavedMemory}`)
+            }
           })
         } else if (images.length > 0) {
           applyBondGain(2)

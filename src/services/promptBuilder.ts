@@ -161,7 +161,7 @@ export function buildPetSystemPrompt(params: {
 
   const memorySection =
     combinedMemories.length > 0
-      ? `\n你記得關於對方的事：\n${combinedMemories.map((m) => `- ${m.text}`).join('\n')}`
+      ? `\n你記得關於對方的事（放在心裡就好，相關時再自然帶到，不用一直重複提）：\n${combinedMemories.map((m) => `- ${m.text}`).join('\n')}`
       : '\n你才剛認識對方，還不了解他。'
 
   const ambientBits = [weatherHint.trim(), sleepHint.trim()].filter(Boolean)
