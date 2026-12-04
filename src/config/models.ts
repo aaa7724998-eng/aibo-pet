@@ -41,6 +41,7 @@ export const DEFAULT_SETTINGS: PetSettings = {
   ttsPitch: 1.1,
   autoFallbackOn429: true,
   notificationsEnabled: true,
+  autoDiaryEnabled: true,
   theme: 'system',
 }
 

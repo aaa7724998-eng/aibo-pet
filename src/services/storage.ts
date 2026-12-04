@@ -57,7 +57,39 @@ export function createInitialPetState(now = Date.now()): PetAppState {
       sessions: [],
     },
     diary: [],
+    dailyLogs: {},
   }
+}
+
+export function pruneDailyLogs(
+  rawLogs: Record<string, PetAppState['dailyLogs'][string]> | undefined
+): PetAppState['dailyLogs'] {
+  if (!rawLogs || typeof rawLogs !== 'object') return {}
+  const keys = Object.keys(rawLogs)
+    .filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k))
+    .sort()
+    .slice(-7)
+  const out: PetAppState['dailyLogs'] = {}
+  for (const k of keys) {
+    const item = rawLogs[k]
+    if (!item || typeof item !== 'object') continue
+    out[k] = {
+      dateKey: k,
+      chatCount: Number(item.chatCount) || 0,
+      photosShared: Number(item.photosShared) || 0,
+      petsToday: Number(item.petsToday) || 0,
+      overlayPetsToday: Number(item.overlayPetsToday) || 0,
+      snacksToday: Array.isArray(item.snacksToday) ? item.snacksToday.slice(-12) : [],
+      overlaySnacksToday: Number(item.overlaySnacksToday) || 0,
+      gomokuPlayed: Number(item.gomokuPlayed) || 0,
+      gomokuUserWins: Number(item.gomokuUserWins) || 0,
+      gomokuPetWins: Number(item.gomokuPetWins) || 0,
+      stageUpTo: item.stageUpTo,
+      weatherSummary: typeof item.weatherSummary === 'string' ? item.weatherSummary : undefined,
+      openedAt: typeof item.openedAt === 'number' ? item.openedAt : undefined,
+    }
+  }
+  return out
 }
 
 export function mergeWithDefaults(raw: Partial<PetAppState> | null | undefined): PetAppState {
@@ -114,6 +146,7 @@ export function mergeWithDefaults(raw: Partial<PetAppState> | null | undefined):
     pomodoro,
     sleep,
     diary: Array.isArray(raw.diary) ? raw.diary.slice(0, 30) : [],
+    dailyLogs: pruneDailyLogs(raw.dailyLogs),
   }
 }
 
@@ -176,6 +209,7 @@ export async function savePetStateAsync(state: PetAppState): Promise<void> {
       sessions: state.sleep.sessions.slice(0, 30),
     },
     diary: state.diary.slice(0, 30),
+    dailyLogs: pruneDailyLogs(state.dailyLogs),
   }
 
   const db = await openDb()

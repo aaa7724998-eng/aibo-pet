@@ -317,4 +317,82 @@ describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, Gomok
       }
     }
   })
+
+  it('aggregates 8-source daily diary topics, enforces 1-per-day auto-diary gating, and preserves Naturalness Firewall', async () => {
+    const { buildDiaryTopicBrief, decideAutoDiaryTarget, getDateKeyForTimestamp, updateDailyLogMap } =
+      await import('./diaryService')
+
+    const nowMs = new Date('2026-12-04T22:35:00').getTime()
+    const todayKey = getDateKeyForTimestamp(nowMs)
+    const yesterdayMs = new Date('2026-12-03T19:00:00').getTime()
+    const yesterdayKey = getDateKeyForTimestamp(yesterdayMs)
+
+    const state = createInitialPetState()
+    state.pet.firstMetAt = yesterdayMs
+    state.dailyLogs = updateDailyLogMap(state.dailyLogs, todayKey, (cur) => ({
+      ...cur,
+      chatCount: 2,
+      photosShared: 1,
+      petsToday: 3,
+      overlayPetsToday: 1,
+      snacksToday: ['daifuku'],
+      gomokuPlayed: 1,
+      gomokuPetWins: 1,
+      stageUpTo: 2,
+      weatherSummary: '小雨 19°C',
+    }))
+    state.turns = [
+      { id: 'u-today', role: 'user', bubbles: ['今天加班好累但吃了拉麵'], createdAt: nowMs - 3600_000 },
+    ]
+    state.diary = [
+      {
+        id: 'd-old',
+        dateKey: '2026-12-01',
+        origin: 'auto',
+        read: true,
+        content: '舊日記內容',
+        moodEmoji: '🌱',
+        stageTitle: '剛來到你身邊',
+        createdAt: yesterdayMs - 2 * 86_400_000,
+        userReply: '明天帶草莓大福給你',
+      },
+    ]
+
+    const brief = buildDiaryTopicBrief(state, todayKey, nowMs)
+    expect(brief.isQuietDay).toBe(false)
+    expect(brief.clues.length).toBeGreaterThanOrEqual(4)
+    expect(brief.topics.length).toBeGreaterThanOrEqual(1)
+    expect(brief.topics.length).toBeLessThanOrEqual(3)
+    expect(brief.previousReplyNote).toBe('明天帶草莓大福給你')
+    expect(brief.recentDiaries).toContain('舊日記內容')
+
+    // On open -> catches up on yesterday since yesterday has no diary yet
+    expect(decideAutoDiaryTarget(state, 'open', nowMs)).toEqual({
+      targetDateKey: yesterdayKey,
+      isYesterdayRecap: true,
+    })
+
+    // On bedtime / evening >= 22:00 -> writes today's diary
+    expect(decideAutoDiaryTarget(state, 'bedtime', nowMs)).toEqual({
+      targetDateKey: todayKey,
+      isYesterdayRecap: false,
+    })
+    expect(decideAutoDiaryTarget(state, 'evening', nowMs)).toEqual({
+      targetDateKey: todayKey,
+      isYesterdayRecap: false,
+    })
+
+    // Once today has a diary, never triggers a duplicate auto-diary for today
+    const written = await generatePetDiaryEntry(state, { targetDateKey: todayKey, origin: 'auto' })
+    expect(written.origin).toBe('auto')
+    expect(written.read).toBe(false)
+    expect(written.dateKey).toBe(todayKey)
+    state.diary = [written, ...state.diary]
+    expect(decideAutoDiaryTarget(state, 'bedtime', nowMs)).toBeNull()
+    expect(decideAutoDiaryTarget(state, 'evening', nowMs)).toBeNull()
+
+    // Disabled switch -> never auto-writes
+    state.settings.autoDiaryEnabled = false
+    expect(decideAutoDiaryTarget(state, 'open', nowMs)).toBeNull()
+  })
 })

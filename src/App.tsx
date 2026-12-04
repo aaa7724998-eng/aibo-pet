@@ -21,7 +21,12 @@ import {
   playSoftBellChime,
   recordPomodoroComplete,
 } from './services/companionCare'
-import { generatePetDiaryEntry } from './services/diaryService'
+import {
+  decideAutoDiaryTarget,
+  generatePetDiaryEntry,
+  getDateKeyForTimestamp,
+  updateDailyLogMap,
+} from './services/diaryService'
 import {
   getHealthConnectStatus,
   mergeSleepSessions,
@@ -33,6 +38,7 @@ import {
 import { selectMemoriesForTurn } from './services/hippocampus'
 import { isDuplicateMemory, observeTurnInBackground } from './services/memoryObserver'
 import {
+  hapticLight,
   hapticSuccess,
   isNativeAndroid,
   scheduleDailyPetNotifications,
@@ -88,8 +94,10 @@ export default function App() {
   const [whisper, setWhisper] = useState('')
   const [toast, setToast] = useState('')
   const [notebookOpen, setNotebookOpen] = useState(false)
+  const [notebookInitialTab, setNotebookInitialTab] = useState<'memory' | 'diary'>('memory')
   const [companionOpen, setCompanionOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const autoDiaryLockRef = useRef(false)
   const [sheetSnap, setSheetSnap] = useState<SheetSnap>('half')
   const [levelUpPulse, setLevelUpPulse] = useState(false)
   const [speakingTurnId, setSpeakingTurnId] = useState<string | null>(null)
@@ -217,17 +225,25 @@ export default function App() {
       const hintParts: string[] = []
       if (pending.petCount > 0) hintParts.push(`在桌面摸了你 ${pending.petCount} 次頭`)
       if (pending.snackCount > 0) hintParts.push(`在桌面遞了 ${pending.snackCount} 次點心`)
-      setState((prev) => ({
-        ...prev,
-        pet: {
-          ...prev.pet,
-          bond: prev.pet.bond + bondGain,
-          totalPets: prev.pet.totalPets + pending.petCount,
-          totalSnacks: prev.pet.totalSnacks + pending.snackCount,
-          pendingTouchHint: `對方剛剛${hintParts.join('、')}`,
-          lastInteractionAt: Date.now(),
-        },
-      }))
+      setState((prev) => {
+        const todayKey = getDateKeyForTimestamp(Date.now())
+        return {
+          ...prev,
+          pet: {
+            ...prev.pet,
+            bond: prev.pet.bond + bondGain,
+            totalPets: prev.pet.totalPets + pending.petCount,
+            totalSnacks: prev.pet.totalSnacks + pending.snackCount,
+            pendingTouchHint: `對方剛剛${hintParts.join('、')}`,
+            lastInteractionAt: Date.now(),
+          },
+          dailyLogs: updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
+            ...cur,
+            overlayPetsToday: cur.overlayPetsToday + pending.petCount,
+            overlaySnacksToday: cur.overlaySnacksToday + pending.snackCount,
+          })),
+        }
+      })
       showToast(`✨ 已同步剛剛桌面的互動（熟度 +${bondGain}）`)
     }
     void syncOverlay()
@@ -261,9 +277,14 @@ export default function App() {
         preferGps: !stateRef.current.weather.manualCity,
       })
         .then((snap) => {
+          const todayKey = getDateKeyForTimestamp(Date.now())
           setState((prev) => ({
             ...prev,
             weather: { ...prev.weather, current: snap },
+            dailyLogs: updateDailyLogMap(prev.dailyLogs, todayKey, (d) => ({
+              ...d,
+              weatherSummary: `${snap.conditionLabel} ${Math.round(snap.temperatureC)}°C`,
+            })),
           }))
         })
         .catch(() => {
@@ -280,9 +301,11 @@ export default function App() {
         const beforeStage = getBondStage(prev.pet.bond)
         const nextBond = Math.max(0, prev.pet.bond + delta)
         const afterStage = getBondStage(nextBond)
-        if (afterStage.level > beforeStage.level) {
+        const leveledUp = afterStage.level > beforeStage.level
+        if (leveledUp) {
           triggerLevelUpCelebration(prev.pet.name, afterStage.title)
         }
+        const todayKey = getDateKeyForTimestamp(Date.now())
         return {
           ...prev,
           pet: {
@@ -291,6 +314,12 @@ export default function App() {
             bond: nextBond,
             lastInteractionAt: Date.now(),
           },
+          dailyLogs: leveledUp
+            ? updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
+                ...cur,
+                stageUpTo: afterStage.level as 2 | 3 | 4,
+              }))
+            : prev.dailyLogs,
         }
       })
     },
@@ -342,6 +371,14 @@ export default function App() {
       activeExpression: reaction.expression,
       pendingTouchHint: '對方剛剛輕輕摸了你的頭',
     })
+    const todayKey = getDateKeyForTimestamp(Date.now())
+    setState((prev) => ({
+      ...prev,
+      dailyLogs: updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
+        ...cur,
+        petsToday: cur.petsToday + 1,
+      })),
+    }))
   }, [applyBondGain, showWhisper])
 
   const handleGiveSnack = useCallback(
@@ -356,6 +393,14 @@ export default function App() {
         activeExpression: reaction.expression,
         pendingTouchHint: `對方剛剛拿了「${snack.label}」給你吃`,
       })
+      const todayKey = getDateKeyForTimestamp(Date.now())
+      setState((prev) => ({
+        ...prev,
+        dailyLogs: updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
+          ...cur,
+          snacksToday: [...cur.snacksToday, snackId].slice(-12),
+        })),
+      }))
     },
     [applyBondGain, showWhisper]
   )
@@ -414,13 +459,77 @@ export default function App() {
     setPomoSecondsLeft(min * 60)
   }, [])
 
+  const runAutoDiaryIfNeeded = useCallback(async (trigger: 'open' | 'bedtime' | 'evening') => {
+    if (autoDiaryLockRef.current) return
+    const snap = stateRef.current
+    const decision = decideAutoDiaryTarget(snap, trigger)
+    if (!decision) return
+
+    autoDiaryLockRef.current = true
+    try {
+      const entry = await generatePetDiaryEntry(snap, {
+        targetDateKey: decision.targetDateKey,
+        origin: 'auto',
+        isYesterdayRecap: decision.isYesterdayRecap,
+      })
+      setState((prev) => {
+        // Double-check against races before saving
+        const alreadyExists = prev.diary.some(
+          (d) => (d.dateKey ?? getDateKeyForTimestamp(d.createdAt)) === decision.targetDateKey
+        )
+        if (alreadyExists) return prev
+        return { ...prev, diary: [entry, ...prev.diary].slice(0, 30) }
+      })
+    } finally {
+      autoDiaryLockRef.current = false
+    }
+  }, [])
+
+  // Record today's open footprint + run quiet morning catch-up / late-evening auto-diary
+  useEffect(() => {
+    if (!hydratedFromIdb) return
+    const markTodayOpened = () => {
+      const todayKey = getDateKeyForTimestamp(Date.now())
+      setState((prev) => {
+        if (prev.dailyLogs[todayKey]?.openedAt) return prev
+        return {
+          ...prev,
+          dailyLogs: updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
+            ...cur,
+            openedAt: cur.openedAt ?? Date.now(),
+          })),
+        }
+      })
+    }
+    markTodayOpened()
+
+    const checkAuto = () => {
+      void runAutoDiaryIfNeeded('open').then(() => runAutoDiaryIfNeeded('evening'))
+    }
+    const timer = window.setTimeout(checkAuto, 2400)
+    const onVis = () => {
+      if (document.visibilityState === 'visible') {
+        markTodayOpened()
+        checkAuto()
+      }
+    }
+    document.addEventListener('visibilitychange', onVis)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVis)
+    }
+  }, [hydratedFromIdb, runAutoDiaryIfNeeded])
+
   const handleStartSleep = useCallback(() => {
     setState((prev) => ({
       ...prev,
       sleep: { ...prev.sleep, isSleeping: true, sleepStartedAt: Date.now() },
       pet: { ...prev.pet, activeExpression: '1desk' },
     }))
-  }, [])
+    window.setTimeout(() => {
+      void runAutoDiaryIfNeeded('bedtime')
+    }, 1600)
+  }, [runAutoDiaryIfNeeded])
 
   const handleWakeUp = useCallback(() => {
     petSleepAudio.stop()
@@ -461,7 +570,13 @@ export default function App() {
     showToast(`☀️ 早安！本次睡眠 ${formatSleepDuration(session.durationMin)}（${session.score} 分）`)
 
     if (isNative) {
-      void writeSleepToHealthConnect(startedAt, now, `與 ${snap.pet.name} 一起入睡`)
+      void writeSleepToHealthConnect(startedAt, now, `與 ${snap.pet.name} 一起入睡`).then((ok) => {
+        if (ok) {
+          showToast(`🩺 已同步寫入 Android 健康連線（${formatSleepDuration(session.durationMin)}）`)
+        } else {
+          showToast('💡 尚未開啟健康連線寫入權限，可到「陪睡」分頁點同步授權')
+        }
+      })
     }
 
     setState((prev) => ({
@@ -564,6 +679,16 @@ export default function App() {
             ? '剛跟你下完一局五子棋，你贏不過我'
             : '剛跟你下完一局五子棋，兩個人平手'
       applyBondGain(2, { pendingTouchHint: note })
+      const todayKey = getDateKeyForTimestamp(Date.now())
+      setState((prev) => ({
+        ...prev,
+        dailyLogs: updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
+          ...cur,
+          gomokuPlayed: cur.gomokuPlayed + 1,
+          gomokuUserWins: cur.gomokuUserWins + (winner === 'user' ? 1 : 0),
+          gomokuPetWins: cur.gomokuPetWins + (winner === 'aibo' ? 1 : 0),
+        })),
+      }))
       showToast('♟️ 五子棋完局，熟度 +2')
     },
     [applyBondGain, showToast]
@@ -573,7 +698,7 @@ export default function App() {
     if (isWritingDiary) return
     setIsWritingDiary(true)
     try {
-      const entry = await generatePetDiaryEntry(stateRef.current)
+      const entry = await generatePetDiaryEntry(stateRef.current, { origin: 'manual' })
       setState((prev) => ({ ...prev, diary: [entry, ...prev.diary].slice(0, 30) }))
       showToast(`📓 ${stateRef.current.pet.name} 寫完今天這一頁了`)
     } finally {
@@ -584,6 +709,34 @@ export default function App() {
   const handleDeleteDiary = useCallback((id: string) => {
     setState((prev) => ({ ...prev, diary: prev.diary.filter((d) => d.id !== id) }))
   }, [])
+
+  const handleMarkDiariesRead = useCallback(() => {
+    setState((prev) => {
+      if (!prev.diary.some((d) => d.read === false)) return prev
+      return {
+        ...prev,
+        diary: prev.diary.map((d) => (d.read === false ? { ...d, read: true } : d)),
+      }
+    })
+  }, [])
+
+  const handleReplyDiary = useCallback(
+    (id: string, reply: string) => {
+      const clean = reply.trim().slice(0, 60)
+      if (!clean) return
+      void hapticLight()
+      setState((prev) => ({
+        ...prev,
+        diary: prev.diary.map((d) => (d.id === id ? { ...d, userReply: clean, read: true } : d)),
+        pet: {
+          ...prev.pet,
+          activeExpression: '3clever',
+        },
+      }))
+      showToast('📝 已貼上回信小紙條，她下次翻手帳時會看到喔')
+    },
+    [showToast]
+  )
 
   const handleToggleLikeTurn = useCallback(
     (turnId: string) => {
@@ -684,10 +837,16 @@ export default function App() {
 
       const turnsForModel = [...snap.turns, userTurn]
 
+      const todayKey = getDateKeyForTimestamp(now)
       setState((prev) => ({
         ...prev,
         pet: { ...prev.pet, pendingTouchHint: null, lastInteractionAt: now },
         turns: [...prev.turns, userTurn, assistantPlaceholder],
+        dailyLogs: updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
+          ...cur,
+          chatCount: cur.chatCount + 1,
+          photosShared: cur.photosShared + images.length,
+        })),
       }))
       setIsReplying(true)
 
@@ -912,6 +1071,10 @@ export default function App() {
   const stage = getBondStage(state.pet.bond)
   const hasKey = hasConfiguredKey(state.settings)
   const anySheetOpen = notebookOpen || companionOpen || settingsOpen
+  const unreadDiaryCount = useMemo(
+    () => state.diary.filter((d) => d.read === false).length,
+    [state.diary]
+  )
   const likedTurns = useMemo(
     () => state.turns.filter((t) => t.role === 'assistant' && t.liked && !t.isError),
     [state.turns]
@@ -944,7 +1107,15 @@ export default function App() {
           <button
             type="button"
             className="icon-pill-btn"
-            onClick={() => setNotebookOpen(true)}
+            onClick={() => {
+              if (unreadDiaryCount > 0) {
+                setNotebookInitialTab('diary')
+                handleMarkDiariesRead()
+              } else {
+                setNotebookInitialTab('memory')
+              }
+              setNotebookOpen(true)
+            }}
             aria-label="開啟小本本與小手帳"
           >
             <BookHeart size={15} />
@@ -952,6 +1123,7 @@ export default function App() {
             {state.memories.length > 0 && (
               <span className="badge-count">{state.memories.length}</span>
             )}
+            {unreadDiaryCount > 0 && <span className="unread-dot" aria-label="有未讀小手帳" />}
           </button>
 
           <button
@@ -1047,10 +1219,14 @@ export default function App() {
       />
 
       <NotebookDrawer
+        key={`nb-${notebookOpen ? notebookInitialTab : 'closed'}`}
         open={notebookOpen}
+        initialTab={notebookInitialTab}
         pet={state.pet}
         memories={state.memories}
         diary={state.diary}
+        unreadDiaryCount={unreadDiaryCount}
+        autoDiaryEnabled={state.settings.autoDiaryEnabled}
         likedTurns={likedTurns}
         isWritingDiary={isWritingDiary}
         onClose={() => setNotebookOpen(false)}
@@ -1070,6 +1246,8 @@ export default function App() {
         onToggleLikeTurn={handleToggleLikeTurn}
         onWriteDiary={() => void handleWriteDiary()}
         onDeleteDiary={handleDeleteDiary}
+        onReplyDiary={handleReplyDiary}
+        onMarkDiariesRead={handleMarkDiariesRead}
       />
 
       <SettingsModal

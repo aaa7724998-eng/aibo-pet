@@ -50,6 +50,7 @@ export interface PetSettings {
   ttsPitch: number
   autoFallbackOn429: boolean
   notificationsEnabled: boolean
+  autoDiaryEnabled: boolean
   theme: 'system' | 'light' | 'dark'
 }
 
@@ -128,8 +129,28 @@ export interface SleepState {
   sessions: SleepSession[]
 }
 
+export interface DailyActivityLog {
+  dateKey: string
+  chatCount: number
+  photosShared: number
+  petsToday: number
+  overlayPetsToday: number
+  snacksToday: SnackId[]
+  overlaySnacksToday: number
+  gomokuPlayed: number
+  gomokuUserWins: number
+  gomokuPetWins: number
+  stageUpTo?: 2 | 3 | 4
+  weatherSummary?: string
+  openedAt?: number
+}
+
 export interface DiaryEntry {
   id: string
+  dateKey?: string
+  origin?: 'auto' | 'manual'
+  read?: boolean
+  topics?: string[]
   content: string
   moodEmoji: string
   stageTitle: string
@@ -163,4 +184,5 @@ export interface PetAppState {
   pomodoro: PomodoroState
   sleep: SleepState
   diary: DiaryEntry[]
+  dailyLogs: Record<string, DailyActivityLog>
 }

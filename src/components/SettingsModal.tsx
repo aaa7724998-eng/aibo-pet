@@ -558,6 +558,18 @@ export function SettingsModal({
             />
           </div>
 
+          <div className="toggle-row">
+            <div>
+              <div className="field-label">每天自動寫角落小手帳</div>
+              <div className="field-hint">睡前或隔天悄悄寫 1 篇今日心情（靜默亮未讀點，不吵人）</div>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.autoDiaryEnabled}
+              onChange={(e) => onUpdateSettings({ autoDiaryEnabled: e.target.checked })}
+            />
+          </div>
+
           {isTtsSupported() && (
             <>
               <div className="toggle-row">

@@ -1,13 +1,16 @@
-import { BookOpen, Heart, Plus, Sparkles, Star, Trash2, X } from 'lucide-react'
+import { BookOpen, Heart, Plus, Send, Sparkles, Star, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
 import { BOND_STAGES, getBondStage } from '../services/bondStages'
 import type { ChatTurn, DiaryEntry, MemoryNote, PetProfile } from '../types/pet'
 
 interface NotebookDrawerProps {
   open: boolean
+  initialTab?: 'memory' | 'diary'
   pet: PetProfile
   memories: MemoryNote[]
   diary: DiaryEntry[]
+  unreadDiaryCount: number
+  autoDiaryEnabled: boolean
   likedTurns: ChatTurn[]
   isWritingDiary: boolean
   onClose: () => void
@@ -19,10 +22,16 @@ interface NotebookDrawerProps {
   onToggleLikeTurn: (turnId: string) => void
   onWriteDiary: () => void
   onDeleteDiary: (id: string) => void
+  onReplyDiary: (id: string, reply: string) => void
+  onMarkDiariesRead: () => void
 }
 
-function formatDiaryDate(ts: number): string {
-  const d = new Date(ts)
+function formatDiaryDate(entry: DiaryEntry): string {
+  if (entry.dateKey && /^\d{4}-\d{2}-\d{2}$/.test(entry.dateKey)) {
+    const [, m, d] = entry.dateKey.split('-')
+    return `${Number(m)}/${Number(d)}`
+  }
+  const d = new Date(entry.createdAt)
   return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(
     d.getMinutes()
   ).padStart(2, '0')}`
@@ -30,9 +39,12 @@ function formatDiaryDate(ts: number): string {
 
 export function NotebookDrawer({
   open,
+  initialTab = 'memory',
   pet,
   memories,
   diary,
+  unreadDiaryCount,
+  autoDiaryEnabled,
   likedTurns,
   isWritingDiary,
   onClose,
@@ -44,9 +56,13 @@ export function NotebookDrawer({
   onToggleLikeTurn,
   onWriteDiary,
   onDeleteDiary,
+  onReplyDiary,
+  onMarkDiariesRead,
 }: NotebookDrawerProps) {
-  const [tab, setTab] = useState<'memory' | 'diary'>('memory')
+  const [tab, setTab] = useState<'memory' | 'diary'>(initialTab)
   const [newNote, setNewNote] = useState('')
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({})
+  const [editingReplyId, setEditingReplyId] = useState<string | null>(null)
   if (!open) return null
 
   const currentStage = getBondStage(pet.bond)
@@ -57,6 +73,21 @@ export function NotebookDrawer({
     if (!clean) return
     onAddMemory(clean)
     setNewNote('')
+  }
+
+  const handleSwitchTab = (next: 'memory' | 'diary') => {
+    setTab(next)
+    if (next === 'diary' && unreadDiaryCount > 0) {
+      onMarkDiariesRead()
+    }
+  }
+
+  const handleSubmitReply = (entryId: string, e: React.FormEvent) => {
+    e.preventDefault()
+    const text = (replyDrafts[entryId] ?? '').trim()
+    if (!text) return
+    onReplyDiary(entryId, text)
+    setEditingReplyId(null)
   }
 
   return (
@@ -78,16 +109,17 @@ export function NotebookDrawer({
           <button
             type="button"
             className={`care-tab-btn ${tab === 'memory' ? 'active' : ''}`}
-            onClick={() => setTab('memory')}
+            onClick={() => handleSwitchTab('memory')}
           >
             <Heart size={14} /> 熟悉度與記憶
           </button>
           <button
             type="button"
             className={`care-tab-btn ${tab === 'diary' ? 'active' : ''}`}
-            onClick={() => setTab('diary')}
+            onClick={() => handleSwitchTab('diary')}
           >
             <BookOpen size={14} /> 她的小手帳 ({diary.length})
+            {unreadDiaryCount > 0 && <span className="inline-unread-dot" aria-label="有未讀手帳" />}
           </button>
         </div>
 
@@ -122,61 +154,66 @@ export function NotebookDrawer({
               </div>
 
               <div className="field-group">
-                <span className="field-label">慢慢變熟的四個階段</span>
-                <div className="stage-timeline">
-                  {BOND_STAGES.map((stage) => {
-                    const isCurrent = stage.id === currentStage.id
-                    const isLocked = pet.bond < stage.minBond
+                <div className="field-label">
+                  熟悉度階段（目前 Lv.{currentStage.level}・熟度 {Math.round(pet.bond)}）
+                </div>
+                <div className="field-hint">
+                  互動越多會慢慢從害羞變熟；你也可以直接點下面卡片切換體驗不同階段的語氣。
+                </div>
+                <div className="stage-roadmap" style={{ marginTop: 6 }}>
+                  {BOND_STAGES.map((s) => {
+                    const active = s.id === currentStage.id
+                    const unlocked = pet.bond >= s.minBond
                     return (
-                      <div
-                        key={stage.id}
-                        className={`stage-step ${isCurrent ? 'current' : ''} ${isLocked ? 'locked' : ''}`}
+                      <button
+                        key={s.id}
+                        type="button"
+                        className={`stage-item ${active ? 'active' : ''} ${unlocked ? '' : 'locked'}`}
+                        onClick={() => onSetBond(s.minBond + 2)}
+                        style={{ textAlign: 'left', cursor: 'pointer' }}
+                        title="點一下切換到此熟悉度階段"
                       >
-                        <div>
-                          <div style={{ fontWeight: 600 }}>
-                            Lv.{stage.level} {stage.title}
-                          </div>
-                          <div className="field-hint">{stage.subtitle}</div>
+                        <div className="stage-item-head">
+                          <span>
+                            Lv.{s.level} {s.title}
+                          </span>
+                          <span>{active ? '目前階段' : `熟度 ${s.minBond}+`}</span>
                         </div>
-                        <button
-                          type="button"
-                          className="btn-secondary"
-                          style={{ padding: '4px 9px', fontSize: 11.5 }}
-                          onClick={() => onSetBond(stage.minBond)}
-                        >
-                          {isCurrent ? '目前' : '切換體驗'}
-                        </button>
-                      </div>
+                        <div className="stage-item-sub">{s.subtitle}</div>
+                      </button>
                     )
                   })}
                 </div>
               </div>
 
               <div className="field-group">
-                <span className="field-label">她記得關於你的事（{memories.length}）</span>
-                <form onSubmit={handleAdd} style={{ display: 'flex', gap: 6 }}>
+                <div className="field-label">
+                  <Heart size={13} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 4 }} />
+                  她記得關於你的事（{memories.length}）
+                </div>
+                <div className="field-hint">
+                  背景海馬迴會自動檢索最相關的 3 條＋核心 6 條，絕不撐爆對話 prompt。
+                </div>
+
+                <form className="memory-add-row" onSubmit={handleAdd} style={{ marginTop: 6 }}>
                   <input
                     className="text-input"
                     value={newNote}
                     onChange={(e) => setNewNote(e.target.value)}
-                    placeholder="手動記一條，例如：喜歡喝無糖拿鐵"
+                    placeholder="手動記一條，例如：最近喜歡喝無糖拿鐵"
+                    maxLength={80}
                   />
-                  <button
-                    type="submit"
-                    className="btn-primary"
-                    style={{ padding: '0 12px' }}
-                    aria-label="新增記憶"
-                  >
-                    <Plus size={16} />
+                  <button type="submit" className="btn-primary" aria-label="新增記憶">
+                    <Plus size={15} />
                   </button>
                 </form>
 
                 {memories.length === 0 ? (
-                  <p className="field-hint" style={{ margin: '6px 0 0' }}>
-                    目前還是空的。多跟她隨口聊聊你的近況或喜好，她會在背景悄悄記下來。
+                  <p className="field-hint" style={{ marginTop: 8 }}>
+                    目前還是空白的，多跟她聊聊生活或喜好，她會悄悄記在這裡。
                   </p>
                 ) : (
-                  <div className="memory-list">
+                  <div className="memory-list" style={{ marginTop: 8 }}>
                     {memories.map((m) => (
                       <div key={m.id} className="memory-item">
                         <span>{m.text}</span>
@@ -195,20 +232,22 @@ export function NotebookDrawer({
               </div>
 
               <div className="field-group">
-                <span className="field-label">
-                  你偏愛的自然語氣（{likedTurns.length}）
-                </span>
-                <span className="field-hint">
-                  在聊天泡泡旁點亮 ☆ 收藏你覺得最自然的回覆，她會悄悄吸收最近 2 句的手感（不增加 Prompt 長度）。
-                </span>
-                {likedTurns.length > 0 && (
-                  <div className="memory-list" style={{ marginTop: 4 }}>
-                    {likedTurns.slice(-5).reverse().map((t) => (
+                <div className="field-label">
+                  <Star size={13} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 4 }} />
+                  你喜歡的說話語氣（{likedTurns.length}）
+                </div>
+                <div className="field-hint">
+                  在聊天泡泡旁按 ☆ 收藏她自然可愛的回覆，系統會用最新 2 組悄悄取代預設範例，讓她越聊越對味。
+                </div>
+                {likedTurns.length === 0 ? (
+                  <p className="field-hint" style={{ marginTop: 6 }}>
+                    還沒收藏過回覆；遇到覺得很自然的句子時，可以按旁邊的 ☆ 記下來。
+                  </p>
+                ) : (
+                  <div className="memory-list" style={{ marginTop: 8 }}>
+                    {likedTurns.slice(-6).reverse().map((t) => (
                       <div key={t.id} className="memory-item">
-                        <span style={{ display: 'inline-flex', alignItems: 'flex-start', gap: 6 }}>
-                          <Star size={13} style={{ color: 'var(--accent)', marginTop: 3, flexShrink: 0 }} fill="currentColor" />
-                          <span>{t.bubbles.join(' / ')}</span>
-                        </span>
+                        <span>「{t.bubbles.join(' / ')}」</span>
                         <button
                           type="button"
                           className="memory-del-btn"
@@ -230,7 +269,9 @@ export function NotebookDrawer({
                   📓 {pet.name} 的角落小手帳
                 </div>
                 <div className="field-hint">
-                  偶爾翻翻她今天在螢幕裡的小心情（完全獨立於聊天，不影響對話自然度）。
+                  {autoDiaryEnabled
+                    ? '已開啟自動習慣：她會在睡前或隔天悄悄記下今天的天氣、聊天與互動（不影響主對話自然度）。'
+                    : '目前為手動模式；可至設定開啟「每天自動寫角落小手帳」。'}
                 </div>
                 <button
                   type="button"
@@ -246,31 +287,94 @@ export function NotebookDrawer({
 
               {diary.length === 0 ? (
                 <p className="field-hint" style={{ textAlign: 'center' }}>
-                  還沒寫過手帳喔，點上面按鈕讓她寫下第一篇吧。
+                  還沒寫過手帳喔，點上面按鈕或今晚陪睡後讓她悄悄寫下第一篇吧。
                 </p>
               ) : (
                 <div className="memory-list">
-                  {diary.map((entry) => (
-                    <article key={entry.id} className="diary-card">
-                      <div className="diary-card-head">
-                        <span>
-                          {entry.moodEmoji} {entry.stageTitle}
-                        </span>
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                          <span className="field-hint">{formatDiaryDate(entry.createdAt)}</span>
+                  {diary.map((entry) => {
+                    const isEditing = editingReplyId === entry.id
+                    return (
+                      <article key={entry.id} className="diary-card">
+                        <div className="diary-card-head">
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                            <span>
+                              {entry.moodEmoji} {entry.stageTitle}
+                            </span>
+                            {entry.origin === 'auto' && (
+                              <span className="diary-origin-badge">悄悄寫下</span>
+                            )}
+                          </span>
+                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                            <span className="field-hint">{formatDiaryDate(entry)}</span>
+                            <button
+                              type="button"
+                              className="memory-del-btn"
+                              onClick={() => onDeleteDiary(entry.id)}
+                              aria-label="刪除這篇手帳"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        </div>
+
+                        <p className="diary-card-body">{entry.content}</p>
+
+                        {entry.topics && entry.topics.length > 0 && (
+                          <div className="diary-topic-row">
+                            {entry.topics.map((tag) => (
+                              <span key={tag} className="diary-topic-chip">
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+
+                        {entry.userReply && !isEditing ? (
+                          <div
+                            className="diary-sticky-note"
+                            onClick={() => {
+                              setReplyDrafts((prev) => ({ ...prev, [entry.id]: entry.userReply ?? '' }))
+                              setEditingReplyId(entry.id)
+                            }}
+                            title="點一下修改紙條"
+                          >
+                            <span className="diary-sticky-label">📝 你留的小紙條：</span>
+                            <span>{entry.userReply}</span>
+                          </div>
+                        ) : isEditing ? (
+                          <form
+                            className="diary-reply-form"
+                            onSubmit={(e) => handleSubmitReply(entry.id, e)}
+                          >
+                            <input
+                              className="text-input diary-reply-input"
+                              value={replyDrafts[entry.id] ?? ''}
+                              onChange={(e) =>
+                                setReplyDrafts((prev) => ({ ...prev, [entry.id]: e.target.value }))
+                              }
+                              placeholder="留一句小紙條給她（下篇手帳可能會提起喔）"
+                              maxLength={60}
+                              autoFocus
+                            />
+                            <button type="submit" className="btn-primary diary-reply-send" aria-label="貼上紙條">
+                              <Send size={13} />
+                            </button>
+                          </form>
+                        ) : (
                           <button
                             type="button"
-                            className="memory-del-btn"
-                            onClick={() => onDeleteDiary(entry.id)}
-                            aria-label="刪除這篇手帳"
+                            className="diary-reply-trigger"
+                            onClick={() => {
+                              setReplyDrafts((prev) => ({ ...prev, [entry.id]: '' }))
+                              setEditingReplyId(entry.id)
+                            }}
                           >
-                            <Trash2 size={13} />
+                            ✏️ 在這頁貼張回信小紙條
                           </button>
-                        </div>
-                      </div>
-                      <p className="diary-card-body">{entry.content}</p>
-                    </article>
-                  ))}
+                        )}
+                      </article>
+                    )
+                  })}
                 </div>
               )}
             </div>
