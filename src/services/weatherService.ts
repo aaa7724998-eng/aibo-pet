@@ -99,6 +99,42 @@ async function fetchJsonTimeout<T>(url: string, timeoutMs = 7500): Promise<T> {
   }
 }
 
+const ALL_TAIWAN_COUNTIES: QuickCity[] = [
+  ...TAIWAN_CITIES,
+  { name: '基隆', lat: 25.1276, lon: 121.7392 },
+  { name: '苗栗', lat: 24.5602, lon: 120.8214 },
+  { name: '彰化', lat: 24.0518, lon: 120.5161 },
+  { name: '南投', lat: 23.9609, lon: 120.9719 },
+  { name: '雲林', lat: 23.7092, lon: 120.4313 },
+  { name: '嘉義', lat: 23.48, lon: 120.4491 },
+  { name: '屏東', lat: 22.6714, lon: 120.488 },
+  { name: '宜蘭', lat: 24.757, lon: 121.753 },
+  { name: '台東', lat: 22.7583, lon: 121.1444 },
+  { name: '澎湖', lat: 23.5711, lon: 119.5793 },
+  { name: '金門', lat: 24.4321, lon: 118.3171 },
+  { name: '馬祖', lat: 26.1505, lon: 119.9499 },
+]
+
+export function resolveNearestTaiwanCity(lat: number, lon: number, maxKm = 65): string {
+  const toRad = (deg: number) => (deg * Math.PI) / 180
+  let bestName = ''
+  let bestDistKm = Infinity
+
+  for (const c of ALL_TAIWAN_COUNTIES) {
+    const dLat = toRad(c.lat - lat)
+    const dLon = toRad(c.lon - lon)
+    const a =
+      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(toRad(lat)) * Math.cos(toRad(c.lat)) * Math.sin(dLon / 2) * Math.sin(dLon / 2)
+    const distKm = 2 * 6371 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+    if (distKm < bestDistKm) {
+      bestDistKm = distKm
+      bestName = c.name
+    }
+  }
+  return bestDistKm <= maxKm ? bestName : '你這邊'
+}
+
 function getBrowserCoords(timeoutMs = 5000): Promise<{ lat: number; lon: number } | null> {
   if (typeof navigator === 'undefined' || !navigator.geolocation) {
     return Promise.resolve(null)
@@ -145,7 +181,7 @@ export async function fetchLiveWeather(options?: {
     if (coords) {
       lat = coords.lat
       lon = coords.lon
-      city = '你這邊'
+      city = resolveNearestTaiwanCity(coords.lat, coords.lon)
     } else {
       city = TAIWAN_CITIES[0].name
     }

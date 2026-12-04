@@ -451,10 +451,10 @@ export function useSleepAndCare({
       void hapticSuccess()
       const note =
         winner === 'user'
-          ? '剛跟你下完一局五子棋，你贏了'
+          ? '對方剛跟你下完一局五子棋，對方贏了'
           : winner === 'aibo'
-            ? '剛跟你下完一局五子棋，你贏不過我'
-            : '剛跟你下完一局五子棋，兩個人平手'
+            ? '對方剛跟你下完一局五子棋，你贏了'
+            : '對方剛跟你下完一局五子棋，兩個人平手'
       applyBondGain(2, { pendingTouchHint: note })
       const todayKey = getDateKeyForTimestamp(Date.now())
       setState((prev) => ({

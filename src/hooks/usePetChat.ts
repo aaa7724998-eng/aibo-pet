@@ -11,7 +11,11 @@ import { getBondStage } from '../services/bondStages'
 import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
 import { selectMemoriesForTurn } from '../services/hippocampus'
 import { isDuplicateMemory, observeTurnInBackground } from '../services/memoryObserver'
-import { extractLikedVoicePairs } from '../services/promptBuilder'
+import {
+  extractLikedVoicePairs,
+  formatTouchHintForUser,
+  inferUserStyleHint,
+} from '../services/promptBuilder'
 import { inferExpressionFromReply } from '../services/replyParser'
 import { runSearchSidecar, shouldRunSearchSidecar } from '../services/searchSidecar'
 import { getMinimalSleepHint } from '../services/sleepService'
@@ -99,7 +103,7 @@ export function usePetChat({
         bubbles: text ? [text] : [],
         images: images.length > 0 ? images : undefined,
         createdAt: now,
-        actionNote: touchHint ? touchHint.replace(/^對方/, '你') : undefined,
+        actionNote: touchHint ? formatTouchHintForUser(touchHint, snap.pet.name) : undefined,
       }
 
       const assistantId = uid('a')
@@ -138,6 +142,7 @@ export function usePetChat({
         const weatherHint = getMinimalWeatherHint(snap.weather, text)
         const sleepHint = getMinimalSleepHint(snap.sleep, text, now)
         const likedVoicePairs = extractLikedVoicePairs(snap.turns, 2)
+        const userStyleHint = inferUserStyleHint(turnsForModel)
 
         let searchFact = ''
         if (text && shouldRunSearchSidecar(text, forceSearch)) {
@@ -165,6 +170,7 @@ export function usePetChat({
           coreMemories: recall.core,
           recalledMemories: recall.recalled,
           likedVoicePairs,
+          userStyleHint,
           weatherHint,
           sleepHint,
           searchFact,

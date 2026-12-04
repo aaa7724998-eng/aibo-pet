@@ -88,6 +88,9 @@ export function NotebookDrawer({
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({})
   const [editingReplyId, setEditingReplyId] = useState<string | null>(null)
   const [lightboxCard, setLightboxCard] = useState<PostcardItem | null>(null)
+  const [pendingStageSwitch, setPendingStageSwitch] = useState<(typeof BOND_STAGES)[number] | null>(
+    null
+  )
 
   if (!open) return null
 
@@ -195,7 +198,7 @@ export function NotebookDrawer({
                   熟悉度階段（目前 Lv.{currentStage.level}・熟度 {Math.round(pet.bond)}）
                 </div>
                 <div className="field-hint">
-                  互動越多會慢慢從害羞變熟；你也可以直接點下面卡片切換體驗不同階段的語氣與外出地圖。
+                  互動越多會慢慢從害羞變熟；若想提前體驗其他階段的語氣與地圖，點選其他階段後再確認切換。
                 </div>
                 <div className="stage-roadmap" style={{ marginTop: 6 }}>
                   {BOND_STAGES.map((s) => {
@@ -206,9 +209,15 @@ export function NotebookDrawer({
                         key={s.id}
                         type="button"
                         className={`stage-item ${active ? 'active' : ''} ${unlocked ? '' : 'locked'}`}
-                        onClick={() => onSetBond(s.minBond + 2)}
-                        style={{ textAlign: 'left', cursor: 'pointer' }}
-                        title="點一下切換到此熟悉度階段"
+                        onClick={() => {
+                          if (active) {
+                            setPendingStageSwitch(null)
+                            return
+                          }
+                          setPendingStageSwitch(s)
+                        }}
+                        style={{ textAlign: 'left', cursor: active ? 'default' : 'pointer' }}
+                        title={active ? '目前已在此階段' : '點一下預覽切換到此熟悉度階段'}
                       >
                         <div className="stage-item-head">
                           <span>
@@ -221,6 +230,44 @@ export function NotebookDrawer({
                     )
                   })}
                 </div>
+                {pendingStageSwitch && (
+                  <div
+                    className="field-hint"
+                    style={{
+                      marginTop: 8,
+                      padding: '8px 10px',
+                      borderRadius: 12,
+                      background: 'var(--bg-soft)',
+                      border: '1px solid var(--border)',
+                    }}
+                  >
+                    <div style={{ marginBottom: 6 }}>
+                      確定要切換到「Lv.{pendingStageSwitch.level} {pendingStageSwitch.title}」體驗嗎？
+                      目前熟度（{Math.round(pet.bond)}）會被改為 {pendingStageSwitch.minBond + 2}。
+                    </div>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        style={{ padding: '5px 12px', fontSize: 12 }}
+                        onClick={() => {
+                          onSetBond(pendingStageSwitch.minBond + 2)
+                          setPendingStageSwitch(null)
+                        }}
+                      >
+                        確定切換
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ padding: '5px 12px', fontSize: 12 }}
+                        onClick={() => setPendingStageSwitch(null)}
+                      >
+                        取消
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="field-group">

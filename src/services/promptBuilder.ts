@@ -2,6 +2,55 @@ import type { ChatTurn, MemoryNote, PetProfile } from '../types/pet'
 import { type FewShotPair, getBondStage } from './bondStages'
 
 /**
+ * Converts an AI-perspective `pendingTouchHint` (where 對方 = user, 你 = pet)
+ * into a clean user-facing chat action note (where 你 = user, petName = pet).
+ */
+export function formatTouchHintForUser(touchHint: string, petName: string): string {
+  const clean = touchHint.trim()
+  if (!clean) return ''
+  const name = petName.trim() || 'Aibo'
+  if (!clean.includes('對方')) return clean
+  return clean.replace(/你/g, name).replace(/對方/g, '你')
+}
+
+/**
+ * Infers a tiny (<= 34 char) conversational cadence hint from the USER's own recent messages
+ * so Aibo naturally mirrors the owner's texting rhythm & punctuation instead of echoing her own
+ * past formatting loop. Returns empty string until >= 3 meaningful user turns exist.
+ */
+export function inferUserStyleHint(turns: ChatTurn[]): string {
+  const userTexts = turns
+    .filter((t) => t.role === 'user' && !t.isError && !t.isPending)
+    .map((t) => t.bubbles.join(' ').trim())
+    .filter((txt) => txt.length >= 2)
+    .slice(-10)
+
+  if (userTexts.length < 3) return ''
+
+  const avgLen = userTexts.reduce((sum, s) => sum + s.length, 0) / userTexts.length
+  const periodRatio = userTexts.filter((s) => /。$/.test(s)).length / userTexts.length
+  const spacePauseRatio =
+    userTexts.filter((s) => /[\u4e00-\u9fff]\s+[\u4e00-\u9fff]/.test(s)).length / userTexts.length
+  const casualRatio =
+    userTexts.filter((s) => /哈哈|笑死|欸|誒|耶|啊|啦|喔|齁/.test(s)).length / userTexts.length
+
+  const cues: string[] = []
+  if (periodRatio <= 0.15) {
+    cues.push(spacePauseRatio >= 0.25 ? '不太用句號、習慣口語斷句' : '不太用句號')
+  }
+  if (avgLen <= 14) {
+    cues.push('偏好簡短輕鬆的短訊')
+  } else if (avgLen >= 28) {
+    cues.push('偶爾會多聊幾句心裡話')
+  } else if (casualRatio >= 0.3) {
+    cues.push('語氣很放鬆自然')
+  }
+
+  if (cues.length === 0) return ''
+  return `對方平常傳訊${cues.slice(0, 2).join('、')}，自然跟著這種節奏聊就好。`
+}
+
+/**
  * Extracts up to `maxCount` user-starred assistant replies together with their preceding user message
  * so Aibo organically absorbs her owner's favorite natural cadence without adding extra prompt bloat.
  */
@@ -71,8 +120,8 @@ function describeTimeContext(now: Date, lastInteractionAt: number): string {
  * Naturalness-Firewall System Prompt for Gemini Flash / Flash-Lite / Gemma:
  * - Zero numerical trait sliders, zero forced [OS], zero tool schemas.
  * - Normal casual turns strictly stay compact (< 700 chars) with <= 6 core + <= 3 recalled memories.
- * - Optional `weatherHint` (<= 22 chars), `sleepHint` (<= 26 chars), and `searchFact` (turn-only)
- *   are injected ONLY when relevant.
+ * - Optional `weatherHint` (<= 22 chars), `sleepHint` (<= 26 chars), `userStyleHint` (<= 38 chars),
+ *   and `searchFact` (turn-only) are injected ONLY when relevant.
  * - `likedVoicePairs` (up to 2) REPLACE trailing default examples so prompt size never bloats!
  */
 export function buildPetSystemPrompt(params: {
@@ -81,6 +130,7 @@ export function buildPetSystemPrompt(params: {
   coreMemories?: MemoryNote[]
   recalledMemories?: MemoryNote[]
   likedVoicePairs?: FewShotPair[]
+  userStyleHint?: string
   weatherHint?: string
   sleepHint?: string
   searchFact?: string
@@ -92,6 +142,7 @@ export function buildPetSystemPrompt(params: {
     coreMemories,
     recalledMemories,
     likedVoicePairs = [],
+    userStyleHint = '',
     weatherHint = '',
     sleepHint = '',
     searchFact = '',
@@ -116,6 +167,7 @@ export function buildPetSystemPrompt(params: {
   const ambientBits = [weatherHint.trim(), sleepHint.trim()].filter(Boolean)
   const ambientSuffix = ambientBits.length > 0 ? `，${ambientBits.join('，')}` : ''
   const touchLine = pet.pendingTouchHint ? `\n剛剛發生的小互動：${pet.pendingTouchHint}` : ''
+  const styleLine = userStyleHint.trim() ? `\n- ${userStyleHint.trim()}` : ''
   const searchBlock = searchFact.trim()
     ? `\n\n【剛幫忙查到的參考資訊（用你平常的口氣自然聊出來就好，不要照唸）】\n${searchFact.trim()}`
     : ''
@@ -138,9 +190,9 @@ export function buildPetSystemPrompt(params: {
 ${stage.voicePrompt}
 
 【說話方式】
-- 直接說出口語對話就好，不要寫括號動作旁白、不要用條列編號、不要用粗體、不要講大道理。
-- 每次回 1～2 句短短的話；如果想分成兩則短訊息傳，中間用 ||| 隔開（只回一句時不用加）。
-- ${ownerLine}
+- 直接說出口語對話，不要寫括號旁白、條列編號、粗體或大道理。
+- 回 1～2 句短話；一句講完就好不用硬拆，有補一句的感覺才用 ||| 隔開。
+- ${ownerLine}${styleLine}
 
 【現在時間與脈絡】
 現在是${timeNote}${ambientSuffix}。${touchLine}${memorySection}${searchBlock}

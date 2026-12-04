@@ -507,4 +507,58 @@ describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, Gomok
     expect(res.postcard.caption).toContain('大安森林公園')
     expect(res.souvenir.spotName).toBe('大安森林公園')
   })
+
+  it('fixes touch-hint pronouns, mirrors user cadence cleanly, prevents ||| self-echoing, and resolves nearest Taiwan city', async () => {
+    const { formatTouchHintForUser, inferUserStyleHint } = await import('./promptBuilder')
+    const { resolveNearestTaiwanCity } = await import('./weatherService')
+
+    // 1. Pronoun conversion never says "你剛剛輕輕摸了你的頭"
+    expect(formatTouchHintForUser('對方剛剛輕輕摸了你的頭', 'Aibo')).toBe(
+      '你剛剛輕輕摸了Aibo的頭'
+    )
+    expect(formatTouchHintForUser('對方剛剛拿了「草莓大福」給你吃', 'Aibo')).toBe(
+      '你剛剛拿了「草莓大福」給Aibo吃'
+    )
+    expect(formatTouchHintForUser('對方剛跟你下完一局五子棋，對方贏了', 'Aibo')).toBe(
+      '你剛跟Aibo下完一局五子棋，你贏了'
+    )
+    expect(formatTouchHintForUser('對方剛喝了一杯水', 'Aibo')).toBe('你剛喝了一杯水')
+
+    // 2. Mirrors user's casual no-period texting cadence & keeps prompt compact (< 700 chars)
+    const casualTurns = [
+      { id: 'u1', role: 'user' as const, bubbles: ['放假的一天 真開心'], createdAt: 1 },
+      { id: 'a1', role: 'assistant' as const, bubbles: ['對喔', '今天不用上班'], createdAt: 2 },
+      { id: 'u2', role: 'user' as const, bubbles: ['整天在家耍廢啊'], createdAt: 3 },
+      { id: 'a2', role: 'assistant' as const, bubbles: ['聽起來蠻好的', '我陪你'], createdAt: 4 },
+      { id: 'u3', role: 'user' as const, bubbles: ['我也不知道誒 明天也放假'], createdAt: 5 },
+      { id: 'a3', role: 'assistant' as const, bubbles: ['那可以睡晚一點', '慢慢來'], createdAt: 6 },
+      { id: 'u4', role: 'user' as const, bubbles: ['放假就變懶散了 打字打錯哈哈'], createdAt: 7 },
+    ]
+    const styleHint = inferUserStyleHint(casualTurns)
+    expect(styleHint).toContain('不太用句號')
+    expect(styleHint.length).toBeLessThanOrEqual(42)
+
+    const initial = createInitialPetState()
+    const promptWithStyle = buildPetSystemPrompt({
+      pet: initial.pet,
+      memories: [],
+      userStyleHint: styleHint,
+    })
+    expect(promptWithStyle).toContain(styleHint)
+    expect(promptWithStyle.length).toBeLessThan(700)
+
+    // 3. History preserves ||| only on the most recent 2 assistant turns (prevents 100% 2-bubble echoing)
+    const hist = buildConversationHistory(casualTurns, 16)
+    const assistantMsgs = hist.filter((m) => m.role === 'assistant')
+    expect(assistantMsgs).toHaveLength(3)
+    expect(assistantMsgs[0].text).not.toContain('|||')
+    expect(assistantMsgs[1].text).toContain('|||')
+    expect(assistantMsgs[2].text).toContain('|||')
+
+    // 4. Nearest Taiwan city lookup for GPS weather
+    expect(resolveNearestTaiwanCity(25.033, 121.565)).toBe('台北')
+    expect(resolveNearestTaiwanCity(24.15, 120.67)).toBe('台中')
+    expect(resolveNearestTaiwanCity(22.63, 120.3)).toBe('高雄')
+    expect(resolveNearestTaiwanCity(35.68, 139.76)).toBe('你這邊')
+  })
 })

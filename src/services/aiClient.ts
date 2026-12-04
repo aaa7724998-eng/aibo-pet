@@ -17,6 +17,7 @@ export interface GeneratePetReplyOptions {
   coreMemories?: MemoryNote[]
   recalledMemories?: MemoryNote[]
   likedVoicePairs?: Array<{ user: string; aibo: string }>
+  userStyleHint?: string
   weatherHint?: string
   sleepHint?: string
   searchFact?: string
@@ -56,7 +57,8 @@ class HttpStatusError extends Error {
 
 /**
  * Formats recent chat turns into clean alternating user/assistant messages.
- * Preserves `|||` across multi-bubble assistant turns so history matches few-shot cadence 100%.
+ * Keeps `|||` ONLY on the most recent 2 assistant turns so Aibo remembers multi-bubble syntax
+ * without falling into a self-reinforcing "100% 2-bubble every turn" echoing loop.
  * Only attaches images on the latest user turn to conserve tokens and free-tier quota.
  */
 export function buildConversationHistory(turns: ChatTurn[], maxTurns = 16): TurnMessage[] {
@@ -74,13 +76,19 @@ export function buildConversationHistory(turns: ChatTurn[], maxTurns = 16): Turn
     -1
   )
 
+  const recentAssistantIndices = new Set<number>()
+  for (let i = clean.length - 1; i >= 0 && recentAssistantIndices.size < 2; i--) {
+    if (clean[i].role === 'assistant') recentAssistantIndices.add(i)
+  }
+
   const merged: TurnMessage[] = []
   for (let i = 0; i < clean.length; i++) {
     const turn = clean[i]
+    const joiner = turn.role === 'assistant' && recentAssistantIndices.has(i) ? ' ||| ' : ' '
     const text = turn.bubbles
       .map((b) => b.trim())
       .filter(Boolean)
-      .join(' ||| ')
+      .join(joiner)
     const attachImages = i === latestUserIdx && turn.images?.length ? turn.images : undefined
 
     if (!text && !attachImages) continue
@@ -409,6 +417,7 @@ export async function generatePetReply(
     coreMemories,
     recalledMemories,
     likedVoicePairs,
+    userStyleHint,
     weatherHint,
     sleepHint,
     searchFact,
@@ -427,6 +436,7 @@ export async function generatePetReply(
     coreMemories,
     recalledMemories,
     likedVoicePairs,
+    userStyleHint,
     weatherHint,
     sleepHint,
     searchFact,
