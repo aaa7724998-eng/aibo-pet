@@ -52,6 +52,21 @@ class PetBackgroundWorker(
         val weatherHint = prefs.getString("weatherHint", "") ?: ""
         val cachedSleepHint = prefs.getString("sleepHint", "") ?: ""
         val slot = inputData.getString("slot") ?: detectSlot()
+        val isTest = inputData.getBoolean("isTest", false)
+
+        // Time-window guard: if Android Doze / OEM battery saver deferred WorkManager for hours,
+        // silently skip posting so a morning check-in never pops up in late afternoon.
+        if (!isTest) {
+            val hour = LocalTime.now().hour
+            val allowed = when (slot) {
+                "morning" -> hour in 7..10
+                "night" -> hour in 21..23
+                else -> hour in 8..22
+            }
+            if (!allowed) {
+                return Result.success()
+            }
+        }
 
         val liveSleepHint = readLatestSleepSafe() ?: cachedSleepHint
 

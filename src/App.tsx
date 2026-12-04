@@ -200,12 +200,12 @@ export default function App() {
     state.sleep,
   ])
 
-  // Re-schedule 4-stage gentle notifications when bond stage changes on Android
+  // Re-schedule 4-stage gentle notifications only when stage level, name, or toggle changes
   const currentStageLevel = getBondStage(state.pet.bond).level
   useEffect(() => {
     if (!hydratedFromIdb || !isNative || !state.settings.notificationsEnabled) return
-    void scheduleDailyPetNotifications(state.pet.name, state.pet.bond)
-  }, [hydratedFromIdb, isNative, state.settings.notificationsEnabled, state.pet.name, currentStageLevel, state.pet.bond])
+    void scheduleDailyPetNotifications(state.pet.name, stateRef.current.pet.bond)
+  }, [hydratedFromIdb, isNative, state.settings.notificationsEnabled, state.pet.name, currentStageLevel])
 
   // Consume any pets/snacks performed on the Android Floating Desktop Pet when returning to the app
   useEffect(() => {

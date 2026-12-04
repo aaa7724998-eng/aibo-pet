@@ -2,6 +2,11 @@ import { Capacitor } from '@capacitor/core'
 import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics'
 import { LocalNotifications } from '@capacitor/local-notifications'
 import { StatusBar, Style } from '@capacitor/status-bar'
+import {
+  cancelNativeDailyNotifications,
+  scheduleNativeDailyNotifications,
+  scheduleNativeTestNotification,
+} from './backgroundBridge'
 import { getBondStage } from './bondStages'
 
 export function isNativeAndroid(): boolean {
@@ -101,19 +106,17 @@ export async function scheduleDailyPetNotifications(
     if (perm.display !== 'granted') {
       return { ok: false, message: '尚未允許通知權限，請到系統設定開啟通知。' }
     }
-    await LocalNotifications.cancel({
-      notifications: DAILY_NOTIF_IDS.map((id) => ({ id })),
-    })
+    // Cancel any legacy unguarded Capacitor LocalNotifications from older app versions
+    try {
+      await LocalNotifications.cancel({
+        notifications: DAILY_NOTIF_IDS.map((id) => ({ id })),
+      })
+    } catch {
+      // ignore
+    }
     const items = buildStageDailyNotificationCopy(petName, bond)
-    await LocalNotifications.schedule({
-      notifications: items.map((item) => ({
-        id: item.id,
-        title: item.title,
-        body: item.body,
-        schedule: { on: { hour: item.hour, minute: item.minute }, allowWhileIdle: true },
-      })),
-    })
-    return { ok: true, message: '已排程每日 12:15 / 21:00 / 23:30 溫柔提醒' }
+    await scheduleNativeDailyNotifications(items)
+    return { ok: true, message: '已排程每日 12:15 / 21:00 / 23:30 溫柔提醒（逾時自動略過不誤報）' }
   } catch (err) {
     return { ok: false, message: err instanceof Error ? err.message : '排程通知失敗' }
   }
@@ -121,6 +124,7 @@ export async function scheduleDailyPetNotifications(
 
 export async function cancelDailyPetNotifications(): Promise<void> {
   if (!Capacitor.isNativePlatform()) return
+  await cancelNativeDailyNotifications()
   try {
     await LocalNotifications.cancel({
       notifications: DAILY_NOTIF_IDS.map((id) => ({ id })),
@@ -143,16 +147,7 @@ export async function sendTestPetNotification(
       return { ok: false, message: '請先授權通知權限。' }
     }
     const items = buildStageDailyNotificationCopy(petName, bond)
-    await LocalNotifications.schedule({
-      notifications: [
-        {
-          id: 8199,
-          title: items[1].title,
-          body: items[1].body,
-          schedule: { at: new Date(Date.now() + 5000), allowWhileIdle: true },
-        },
-      ],
-    })
+    await scheduleNativeTestNotification(items[1].title, items[1].body, 5000)
     return { ok: true, message: '已預約！按 Home 鍵回到桌面，5 秒後會跳出通知 🔔' }
   } catch (err) {
     return { ok: false, message: err instanceof Error ? err.message : '測試通知失敗' }

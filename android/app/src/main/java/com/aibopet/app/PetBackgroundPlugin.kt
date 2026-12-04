@@ -242,10 +242,52 @@ class PetBackgroundPlugin : Plugin() {
         val req = OneTimeWorkRequestBuilder<PetBackgroundWorker>()
             .setInitialDelay(3, TimeUnit.SECONDS)
             .setConstraints(constraints)
-            .setInputData(Data.Builder().putString("slot", "day").build())
+            .setInputData(
+                Data.Builder()
+                    .putString("slot", "day")
+                    .putBoolean("isTest", true)
+                    .build()
+            )
             .build()
         WorkManager.getInstance(context).enqueue(req)
         call.resolve(JSObject().put("queued", true))
+    }
+
+    @PluginMethod
+    fun scheduleDailyNotifications(call: PluginCall) {
+        val items = call.getArray("items")
+        if (items == null) {
+            call.reject("缺少通知排程資料")
+            return
+        }
+        val prefs = context.getSharedPreferences(PetBackgroundWorker.PREFS_NAME, Context.MODE_PRIVATE)
+        PetDailyNotificationReceiver.cancelAll(context)
+        val rawJson = items.toString()
+        prefs.edit()
+            .putBoolean(PetDailyNotificationReceiver.PREF_DAILY_ENABLED, true)
+            .putString(PetDailyNotificationReceiver.PREF_DAILY_ITEMS_JSON, rawJson)
+            .apply()
+        PetDailyNotificationReceiver.scheduleAllFromJson(context, rawJson)
+        call.resolve(JSObject().put("scheduled", true))
+    }
+
+    @PluginMethod
+    fun cancelDailyNotifications(call: PluginCall) {
+        val prefs = context.getSharedPreferences(PetBackgroundWorker.PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putBoolean(PetDailyNotificationReceiver.PREF_DAILY_ENABLED, false)
+            .apply()
+        PetDailyNotificationReceiver.cancelAll(context)
+        call.resolve(JSObject().put("cancelled", true))
+    }
+
+    @PluginMethod
+    fun scheduleTestNotification(call: PluginCall) {
+        val title = call.getString("title") ?: "Aibo"
+        val body = call.getString("body") ?: "測試通知"
+        val delayMs = (call.getInt("delayMs", 5000) ?: 5000).toLong()
+        PetDailyNotificationReceiver.scheduleTest(context, 8199, title, body, delayMs)
+        call.resolve(JSObject().put("scheduled", true))
     }
 
     @PluginMethod

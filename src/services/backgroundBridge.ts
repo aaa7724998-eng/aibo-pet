@@ -43,6 +43,15 @@ interface PetBackgroundPluginInterface {
     nightHour?: number
   }) => Promise<{ enabled: boolean }>
   triggerTestBackgroundAi: () => Promise<{ queued: boolean }>
+  scheduleDailyNotifications: (opts: {
+    items: Array<{ id: number; hour: number; minute: number; title: string; body: string }>
+  }) => Promise<{ scheduled: boolean }>
+  cancelDailyNotifications: () => Promise<{ cancelled: boolean }>
+  scheduleTestNotification: (opts: {
+    title: string
+    body: string
+    delayMs?: number
+  }) => Promise<{ scheduled: boolean }>
   exportTextFile: (opts: {
     filename: string
     content: string
@@ -163,6 +172,33 @@ export async function triggerTestBackgroundAiPush(): Promise<boolean> {
   if (!Capacitor.isNativePlatform()) return false
   const res = await PetBackground.triggerTestBackgroundAi()
   return Boolean(res?.queued)
+}
+
+export async function scheduleNativeDailyNotifications(
+  items: Array<{ id: number; hour: number; minute: number; title: string; body: string }>
+): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return false
+  const res = await PetBackground.scheduleDailyNotifications({ items })
+  return Boolean(res?.scheduled)
+}
+
+export async function cancelNativeDailyNotifications(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return
+  try {
+    await PetBackground.cancelDailyNotifications()
+  } catch {
+    // ignore
+  }
+}
+
+export async function scheduleNativeTestNotification(
+  title: string,
+  body: string,
+  delayMs = 5000
+): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return false
+  const res = await PetBackground.scheduleTestNotification({ title, body, delayMs })
+  return Boolean(res?.scheduled)
 }
 
 export async function speakNativeTts(text: string, rate = 1.04, pitch = 1.1): Promise<boolean> {
