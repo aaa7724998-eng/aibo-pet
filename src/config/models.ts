@@ -58,6 +58,20 @@ export function getGeminiFallbackChain(primaryModel: string, allowFallback: bool
   return Array.from(new Set([primaryModel, ...order]))
 }
 
+/**
+ * Fallback chain for silent background tasks (memory observer, auto-diary, outing captions).
+ * When the user's primary model is `gemini-2.5-flash` (250 RPD), starts with `gemini-2.5-flash-lite`
+ * (500 RPD) so background tasks never cut the main chat's free-tier quota in half.
+ */
+export function getGeminiBackgroundChain(primaryModel: string, allowFallback: boolean): string[] {
+  if (!allowFallback) return [primaryModel]
+  if (primaryModel === 'gemini-2.5-flash') {
+    return ['gemini-2.5-flash-lite', 'gemma-4-26b-a4b-it', 'gemini-2.5-flash']
+  }
+  const order = ['gemini-2.5-flash-lite', 'gemma-4-26b-a4b-it', 'gemini-2.5-flash']
+  return Array.from(new Set([primaryModel, ...order]))
+}
+
 export function hasConfiguredKey(settings: PetSettings): boolean {
   if (settings.provider === 'gemini') {
     return settings.geminiApiKey.trim().length > 0

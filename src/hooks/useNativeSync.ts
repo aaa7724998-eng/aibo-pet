@@ -1,4 +1,10 @@
-import { type Dispatch, type MutableRefObject, type SetStateAction, useEffect } from 'react'
+import {
+  type Dispatch,
+  type MutableRefObject,
+  type SetStateAction,
+  useEffect,
+  useRef,
+} from 'react'
 import { GEMINI_BASE_URL, getActiveModelId } from '../config/models'
 import {
   consumePendingOverlayInteractions,
@@ -34,6 +40,8 @@ export function useNativeSync({
   showToast,
   triggerLevelUpCelebration,
 }: UseNativeSyncParams) {
+  const lastConfigSigRef = useRef('')
+
   // Sync document theme & Android native status bar
   useEffect(() => {
     document.documentElement.dataset.theme = state.settings.theme
@@ -46,45 +54,56 @@ export function useNativeSync({
     void syncNativeStatusBar(isDark)
   }, [state.settings.theme])
 
-  // Sync pet state & bond stage into Android SharedPreferences for Overlay & Background AI Worker
+  const stage = getBondStage(state.pet.bond)
+  const activeModel = getActiveModelId(state.settings)
+  const activeApiKey =
+    state.settings.provider === 'gemini'
+      ? state.settings.geminiApiKey
+      : state.settings.compatApiKey
+  const activeBaseUrl =
+    state.settings.provider === 'gemini' ? GEMINI_BASE_URL : state.settings.compatBaseUrl
+  const weatherHint = getMinimalWeatherHint(state.weather, '天氣')
+  const sleepHint = getMinimalSleepHint(state.sleep, '睡覺')
+
+  // Debounced & deduplicated sync into Android SharedPreferences for Overlay & Background AI Worker
   useEffect(() => {
     if (!hydratedFromIdb || !isNative) return
-    const stage = getBondStage(state.pet.bond)
-    const model = getActiveModelId(state.settings)
-    const apiKey =
-      state.settings.provider === 'gemini'
-        ? state.settings.geminiApiKey
-        : state.settings.compatApiKey
-    const baseUrl =
-      state.settings.provider === 'gemini' ? GEMINI_BASE_URL : state.settings.compatBaseUrl
-    const weatherHint = getMinimalWeatherHint(state.weather, '天氣')
-    const sleepHint = getMinimalSleepHint(state.sleep, '睡覺')
-
-    void syncNativePetConfig({
+    const payload = {
       petName: state.pet.name,
       ownerName: state.pet.ownerName,
       bondStage: stage.id,
       bondLevel: stage.level,
       provider: state.settings.provider,
-      apiKey,
-      model,
-      baseUrl,
+      apiKey: activeApiKey,
+      model: activeModel,
+      baseUrl: activeBaseUrl,
       weatherHint,
       sleepHint,
-    })
+    }
+    const sig = JSON.stringify(payload)
+    if (sig === lastConfigSigRef.current) return
+
+    const timer = window.setTimeout(() => {
+      lastConfigSigRef.current = sig
+      void syncNativePetConfig(payload)
+    }, 500)
+    return () => window.clearTimeout(timer)
   }, [
     hydratedFromIdb,
     isNative,
     state.pet.name,
     state.pet.ownerName,
-    state.pet.bond,
-    state.settings,
-    state.weather,
-    state.sleep,
+    stage.id,
+    stage.level,
+    state.settings.provider,
+    activeApiKey,
+    activeModel,
+    activeBaseUrl,
+    weatherHint,
+    sleepHint,
   ])
 
   // Re-schedule 4-stage gentle notifications only when stage level, name, or toggle changes
-  const currentStageLevel = getBondStage(state.pet.bond).level
   useEffect(() => {
     if (!hydratedFromIdb || !isNative || !state.settings.notificationsEnabled) return
     void scheduleDailyPetNotifications(state.pet.name, stateRef.current.pet.bond)
@@ -93,7 +112,7 @@ export function useNativeSync({
     isNative,
     state.settings.notificationsEnabled,
     state.pet.name,
-    currentStageLevel,
+    stage.level,
     stateRef,
   ])
 

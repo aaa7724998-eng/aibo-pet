@@ -74,6 +74,19 @@ function localDemoObserve(
   return { newMemories, detectedOwnerName, bondDelta }
 }
 
+const QUESTION_PROMPT_RE = /[?？]|叫你|怎麼叫|名字|喜歡|吃什麼|喝什麼|做什麼|哪裡|工作/
+const EXPLICIT_INTRO_RE = /^(?:我叫|叫我|我是)/
+
+export function shouldObserveTurn(userText: string, previousPetPrompt = ''): boolean {
+  const clean = userText.trim()
+  if (!clean || TRIVIAL_MSG_RE.test(clean)) return false
+  if (clean.length >= 5) return true
+  if (clean.length >= 2 && (EXPLICIT_INTRO_RE.test(clean) || QUESTION_PROMPT_RE.test(previousPetPrompt))) {
+    return true
+  }
+  return false
+}
+
 /**
  * Quiet background observer that runs AFTER the main reply is displayed.
  * Extracts durable personal facts AND computes 256-dim vector embeddings silently
@@ -83,13 +96,21 @@ export async function observeTurnInBackground(params: {
   settings: PetSettings
   userText: string
   petReply: string
+  previousPetPrompt?: string
   existingMemories: MemoryNote[]
   currentOwnerName: string
 }): Promise<BackgroundObserveResult> {
-  const { settings, userText, petReply, existingMemories, currentOwnerName } = params
+  const {
+    settings,
+    userText,
+    petReply,
+    previousPetPrompt = '',
+    existingMemories,
+    currentOwnerName,
+  } = params
   const clean = userText.trim()
 
-  if (!clean || clean.length < 5 || TRIVIAL_MSG_RE.test(clean)) {
+  if (!shouldObserveTurn(clean, previousPetPrompt)) {
     return { newMemories: [], bondDelta: 1 }
   }
 
@@ -105,6 +126,10 @@ export async function observeTurnInBackground(params: {
           .join('\n')
       : '（空白）'
 
+  const prevPromptLine = previousPetPrompt.trim()
+    ? `Aibo 上一句問：${previousPetPrompt.trim().slice(0, 120)}\n`
+    : ''
+
   const prompt = `從下面這輪對話中，抽出「使用者親口提到、值得長期記住的個人習慣、喜好或生活小事」。
 只輸出一個合法 JSON：
 {
@@ -114,6 +139,7 @@ export async function observeTurnInBackground(params: {
 }
 規則：
 - 只要有提到喜好、作息、個性小習慣、工作或日常興趣都值得記；純打招呼或無具體個人資訊時 memories 填 []。
+- 若 Aibo 上一句在問名字或喜好，請結合上一句脈絡解讀對方的簡短回答。
 - 不要重複【已知記憶】裡已有的內容。
 - 最多 2 條，每條 20 字以內，只寫客觀事實。
 
@@ -121,7 +147,7 @@ export async function observeTurnInBackground(params: {
 ${existingBlock}
 
 【這輪對話】
-對方說：${clean.slice(0, 320)}
+${prevPromptLine}對方說：${clean.slice(0, 320)}
 Aibo 回：${petReply.slice(0, 180)}`
 
   try {

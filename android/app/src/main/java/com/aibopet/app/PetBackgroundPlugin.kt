@@ -87,7 +87,7 @@ class PetBackgroundPlugin : Plugin() {
         }
         editor.apply()
 
-        notifyOverlayPrefsChanged()
+        notifyOverlayPrefsChanged(reposition = true)
 
         val res = JSObject()
         res.put("overlayMode", prefs.getString(PetOverlayService.PREF_OVERLAY_MODE, "live2d") ?: "live2d")
@@ -113,15 +113,16 @@ class PetBackgroundPlugin : Plugin() {
             .apply()
 
         PetSecretStore.saveApiKey(context, call.getString("apiKey", "") ?: "")
-        notifyOverlayPrefsChanged()
+        notifyOverlayPrefsChanged(reposition = false)
         call.resolve(JSObject().put("synced", true))
     }
 
-    private fun notifyOverlayPrefsChanged() {
+    private fun notifyOverlayPrefsChanged(reposition: Boolean) {
         if (!PetOverlayService.isRunning) return
         try {
             val intent = Intent(context, PetOverlayService::class.java).apply {
                 action = PetOverlayService.ACTION_UPDATE_PREFS
+                putExtra(PetOverlayService.EXTRA_REPOSITION, reposition)
             }
             context.startService(intent)
         } catch (_: Exception) {

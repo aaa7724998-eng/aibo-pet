@@ -94,12 +94,21 @@ export function buildStageDailyNotificationCopy(petName: string, bond: number) {
   ]
 }
 
+let lastDailyScheduleSig = ''
+let lastDailyScheduleAt = 0
+
 export async function scheduleDailyPetNotifications(
   petName: string,
   bond: number
 ): Promise<{ ok: boolean; message: string }> {
   if (!Capacitor.isNativePlatform()) {
     return { ok: false, message: '定時通知需在安裝後的 Android App 中啟用。' }
+  }
+  const stage = getBondStage(bond)
+  const sig = `${petName.trim() || 'Aibo'}|${stage.id}`
+  const now = Date.now()
+  if (sig === lastDailyScheduleSig && now - lastDailyScheduleAt < 3000) {
+    return { ok: true, message: '已排程每日 12:15 / 21:00 / 23:30 溫柔提醒（逾時自動略過不誤報）' }
   }
   try {
     const perm = await LocalNotifications.requestPermissions()
@@ -116,6 +125,8 @@ export async function scheduleDailyPetNotifications(
     }
     const items = buildStageDailyNotificationCopy(petName, bond)
     await scheduleNativeDailyNotifications(items)
+    lastDailyScheduleSig = sig
+    lastDailyScheduleAt = Date.now()
     return { ok: true, message: '已排程每日 12:15 / 21:00 / 23:30 溫柔提醒（逾時自動略過不誤報）' }
   } catch (err) {
     return { ok: false, message: err instanceof Error ? err.message : '排程通知失敗' }
@@ -123,6 +134,8 @@ export async function scheduleDailyPetNotifications(
 }
 
 export async function cancelDailyPetNotifications(): Promise<void> {
+  lastDailyScheduleSig = ''
+  lastDailyScheduleAt = 0
   if (!Capacitor.isNativePlatform()) return
   await cancelNativeDailyNotifications()
   try {

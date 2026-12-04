@@ -1,6 +1,7 @@
 import {
   GEMINI_BASE_URL,
   getActiveModelId,
+  getGeminiBackgroundChain,
   getGeminiFallbackChain,
   hasConfiguredKey,
 } from '../config/models'
@@ -545,7 +546,9 @@ export async function generatePetReply(
   }
 }
 
-export async function callLightweightText(options: SimpleTextCallOptions): Promise<string> {
+export async function callLightweightText(
+  options: SimpleTextCallOptions & { usePrimaryModel?: boolean }
+): Promise<string> {
   const {
     settings,
     systemPrompt,
@@ -553,29 +556,46 @@ export async function callLightweightText(options: SimpleTextCallOptions): Promi
     temperature = 0.2,
     maxOutputTokens = 220,
     isBackground = true,
+    usePrimaryModel = false,
     signal,
   } = options
   if (!hasConfiguredKey(settings)) return ''
 
-  const model = getActiveModelId(settings)
+  const primaryModel = getActiveModelId(settings)
   const history: TurnMessage[] = [{ role: 'user', text: userPrompt }]
 
   if (settings.provider === 'gemini') {
-    return callGeminiSingle({
-      apiKey: settings.geminiApiKey,
-      model,
-      systemPrompt,
-      history,
-      temperature,
-      maxOutputTokens,
-      isBackground,
-      signal,
-    })
+    const chain = usePrimaryModel
+      ? [primaryModel]
+      : getGeminiBackgroundChain(primaryModel, settings.autoFallbackOn429)
+
+    let lastError: unknown = null
+    for (let i = 0; i < chain.length; i++) {
+      try {
+        return await callGeminiSingle({
+          apiKey: settings.geminiApiKey,
+          model: chain[i],
+          systemPrompt,
+          history,
+          temperature,
+          maxOutputTokens,
+          isBackground,
+          signal,
+        })
+      } catch (err) {
+        lastError = err
+        const is429 = err instanceof HttpStatusError && err.status === 429
+        if (!is429 || i === chain.length - 1) {
+          throw err
+        }
+      }
+    }
+    throw lastError ?? new Error('輕量模型呼叫失敗')
   }
   return callOpenAiCompatible({
     baseUrl: settings.compatBaseUrl,
     apiKey: settings.compatApiKey,
-    model,
+    model: primaryModel,
     systemPrompt,
     history,
     temperature,
@@ -599,6 +619,7 @@ export async function testApiConnection(settings: PetSettings): Promise<string> 
       temperature: 0.5,
       maxOutputTokens: 50,
       isBackground: true,
+      usePrimaryModel: true,
       signal: controller.signal,
     })
     const model = getActiveModelId(settings)

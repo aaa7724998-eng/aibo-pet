@@ -13,8 +13,13 @@ import {
   parsePetBackupJson,
   savePetStateAsync,
 } from '../services/storage'
+import { embedTextForMemory } from '../services/vectorMemory'
 import type { PetAppState, PetSettings } from '../types/pet'
 import { uid } from '../utils/id'
+
+export type PetPatchInput =
+  | Partial<PetAppState['pet']>
+  | ((prevPet: PetAppState['pet']) => Partial<PetAppState['pet']>)
 
 /**
  * Core root state store for Aibo Pet:
@@ -78,7 +83,7 @@ export function usePetStore() {
   }, [state, hydratedFromIdb])
 
   const applyBondGain = useCallback(
-    (delta: number, extraPatch?: Partial<PetAppState['pet']>) => {
+    (delta: number, extraPatch?: PetPatchInput) => {
       if (delta <= 0 && !extraPatch) return
       setState((prev) => {
         const beforeStage = getBondStage(prev.pet.bond)
@@ -88,12 +93,14 @@ export function usePetStore() {
         if (leveledUp) {
           triggerLevelUpCelebration(prev.pet.name, afterStage.title)
         }
+        const resolvedPatch =
+          typeof extraPatch === 'function' ? extraPatch(prev.pet) : (extraPatch ?? {})
         const todayKey = getDateKeyForTimestamp(Date.now())
         return {
           ...prev,
           pet: {
             ...prev.pet,
-            ...extraPatch,
+            ...resolvedPatch,
             bond: nextBond,
             lastInteractionAt: Date.now(),
           },
@@ -113,16 +120,34 @@ export function usePetStore() {
     setState((prev) => ({ ...prev, settings: { ...prev.settings, ...patch } }))
   }, [])
 
-  const handleAddMemory = useCallback((text: string) => {
+  const handleAddMemory = useCallback((rawText: string) => {
+    const text = rawText.trim()
+    if (!text) return
+    const memId = uid('mem')
+    let added = false
     setState((prev) => {
       if (isDuplicateMemory(text, prev.memories)) return prev
+      added = true
       return {
         ...prev,
         memories: [
-          { id: uid('mem'), text, createdAt: Date.now(), source: 'manual', tier: 'core' },
+          { id: memId, text, createdAt: Date.now(), source: 'manual', tier: 'core' },
           ...prev.memories,
         ],
       }
+    })
+    // Compute 256-dim semantic embedding silently so manual memories also stay recallable in archival tier
+    void embedTextForMemory(text, stateRef.current.settings, 'document').then((emb) => {
+      if (!emb) return
+      setState((prev) => {
+        if (!added && !prev.memories.some((m) => m.id === memId)) return prev
+        return {
+          ...prev,
+          memories: prev.memories.map((m) =>
+            m.id === memId ? { ...m, embedding: emb.vector, embeddingModel: emb.model } : m
+          ),
+        }
+      })
     })
   }, [])
 

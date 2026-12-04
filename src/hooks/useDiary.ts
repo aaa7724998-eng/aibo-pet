@@ -30,13 +30,15 @@ interface UseDiaryParams {
 export function useDiary({ stateRef, setState, hydratedFromIdb, showToast }: UseDiaryParams) {
   const [isWritingDiary, setIsWritingDiary] = useState(false)
   const autoDiaryLockRef = useRef(false)
+  const writingDiaryLockRef = useRef(false)
+  const writtenDateKeysRef = useRef<Set<string>>(new Set())
 
   const runAutoDiaryIfNeeded = useCallback(
     async (trigger: 'open' | 'bedtime' | 'evening') => {
       if (autoDiaryLockRef.current) return
       const snap = stateRef.current
       const decision = decideAutoDiaryTarget(snap, trigger)
-      if (!decision) return
+      if (!decision || writtenDateKeysRef.current.has(decision.targetDateKey)) return
 
       autoDiaryLockRef.current = true
       try {
@@ -45,6 +47,7 @@ export function useDiary({ stateRef, setState, hydratedFromIdb, showToast }: Use
           origin: 'auto',
           isYesterdayRecap: decision.isYesterdayRecap,
         })
+        writtenDateKeysRef.current.add(decision.targetDateKey)
         setState((prev) => {
           const alreadyExists = prev.diary.some(
             (d) => (d.dateKey ?? getDateKeyForTimestamp(d.createdAt)) === decision.targetDateKey
@@ -95,16 +98,19 @@ export function useDiary({ stateRef, setState, hydratedFromIdb, showToast }: Use
   }, [hydratedFromIdb, runAutoDiaryIfNeeded, setState])
 
   const handleWriteDiary = useCallback(async () => {
-    if (isWritingDiary) return
+    if (writingDiaryLockRef.current) return
+    writingDiaryLockRef.current = true
     setIsWritingDiary(true)
     try {
       const entry = await generatePetDiaryEntry(stateRef.current, { origin: 'manual' })
+      if (entry.dateKey) writtenDateKeysRef.current.add(entry.dateKey)
       setState((prev) => ({ ...prev, diary: [entry, ...prev.diary].slice(0, 30) }))
       showToast(`📓 ${stateRef.current.pet.name} 寫完今天這一頁了`)
     } finally {
+      writingDiaryLockRef.current = false
       setIsWritingDiary(false)
     }
-  }, [isWritingDiary, setState, showToast, stateRef])
+  }, [setState, showToast, stateRef])
 
   const handleDeleteDiary = useCallback(
     (id: string) => {

@@ -4,6 +4,7 @@ import {
   type SetStateAction,
   useCallback,
   useEffect,
+  useRef,
   useState,
 } from 'react'
 import { generatePetReply } from '../services/aiClient'
@@ -23,6 +24,7 @@ import { speakPetText, stopPetSpeech, subscribeLipSync } from '../services/ttsSe
 import { getMinimalWeatherHint } from '../services/weatherService'
 import type { ChatImage, ChatTurn, MemoryNote, PetAppState } from '../types/pet'
 import { uid } from '../utils/id'
+import type { PetPatchInput } from './usePetStore'
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms))
@@ -32,7 +34,7 @@ interface UsePetChatParams {
   stateRef: MutableRefObject<PetAppState>
   setState: Dispatch<SetStateAction<PetAppState>>
   showToast: (text: string) => void
-  applyBondGain: (delta: number, extraPatch?: Partial<PetAppState['pet']>) => void
+  applyBondGain: (delta: number, extraPatch?: PetPatchInput) => void
   triggerLevelUpCelebration: (petName: string, stageTitle: string) => void
 }
 
@@ -50,6 +52,7 @@ export function usePetChat({
   const [isReplying, setIsReplying] = useState(false)
   const [isSearching, setIsSearching] = useState(false)
   const [speakingTurnId, setSpeakingTurnId] = useState<string | null>(null)
+  const sendingLockRef = useRef(false)
 
   useEffect(() => {
     return subscribeLipSync((_mouth, speaking, turnId) => {
@@ -91,11 +94,16 @@ export function usePetChat({
   const handleSend = useCallback(
     async (rawText: string, images: ChatImage[], forceSearch: boolean) => {
       const text = rawText.trim()
-      if ((!text && images.length === 0) || isReplying) return
+      if ((!text && images.length === 0) || sendingLockRef.current) return
+      sendingLockRef.current = true
 
       const snap = stateRef.current
       const now = Date.now()
       const touchHint = snap.pet.pendingTouchHint
+      const previousAssistantTurn = [...snap.turns]
+        .reverse()
+        .find((t) => t.role === 'assistant' && !t.isError && !t.isPending && t.bubbles.length > 0)
+      const previousPetPrompt = previousAssistantTurn?.bubbles.join(' ') ?? ''
 
       const userTurn: ChatTurn = {
         id: uid('u'),
@@ -236,6 +244,7 @@ export function usePetChat({
             settings: snap.settings,
             userText: text,
             petReply: fullReply,
+            previousPetPrompt,
             existingMemories: snap.memories,
             currentOwnerName: snap.pet.ownerName,
           }).then((obs) => {
@@ -296,11 +305,12 @@ export function usePetChat({
           ),
         }))
       } finally {
+        sendingLockRef.current = false
         setIsSearching(false)
         setIsReplying(false)
       }
     },
-    [applyBondGain, isReplying, setState, showToast, stateRef, triggerLevelUpCelebration]
+    [applyBondGain, setState, showToast, stateRef, triggerLevelUpCelebration]
   )
 
   return {

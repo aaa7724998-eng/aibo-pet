@@ -56,6 +56,7 @@ class PetOverlayService : Service() {
         const val ACTION_SHOW_BUBBLE = "com.aibopet.app.OVERLAY_BUBBLE"
         const val ACTION_UPDATE_PREFS = "com.aibopet.app.OVERLAY_UPDATE_PREFS"
         const val EXTRA_BUBBLE_TEXT = "bubble_text"
+        const val EXTRA_REPOSITION = "reposition"
 
         const val PREF_OVERLAY_MODE = "overlayMode"      // "live2d" | "orb"
         const val PREF_OVERLAY_SIZE = "overlaySize"      // "small" | "medium" | "large"
@@ -155,7 +156,10 @@ class PetOverlayService : Service() {
             ACTION_UPDATE_PREFS -> {
                 loadOverlayPrefs()
                 if (isRunning) {
-                    applyPetVisualState(reposition = true)
+                    val shouldReposition = intent.getBooleanExtra(EXTRA_REPOSITION, true)
+                    if (shouldReposition) {
+                        applyPetVisualState(reposition = true)
+                    }
                     refreshPopupControls()
                 }
                 return START_STICKY

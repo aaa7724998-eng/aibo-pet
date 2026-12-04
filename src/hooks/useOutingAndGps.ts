@@ -60,6 +60,8 @@ export function useOutingAndGps({
   const [arrivalPostcard, setArrivalPostcard] = useState<PostcardItem | null>(null)
   const [tripSecondsLeft, setTripSecondsLeft] = useState(0)
   const tripCompleteLockRef = useRef(false)
+  const tripActionLockRef = useRef(false)
+  const postcardLockRef = useRef(false)
 
   const finishActiveTrip = useCallback(
     async (recalledEarly: boolean) => {
@@ -141,7 +143,8 @@ export function useOutingAndGps({
 
   const handleScanNearbyPois = useCallback(
     async (radiusMeters: number) => {
-      if (isStartingTrip) return
+      if (tripActionLockRef.current) return
+      tripActionLockRef.current = true
       setIsStartingTrip(true)
       try {
         const fallbackCity =
@@ -162,10 +165,11 @@ export function useOutingAndGps({
           showToast(msg)
         }
       } finally {
+        tripActionLockRef.current = false
         setIsStartingTrip(false)
       }
     },
-    [isStartingTrip, showToast, stateRef]
+    [showToast, stateRef]
   )
 
   const handleStartSoloTrip = useCallback(
@@ -175,7 +179,8 @@ export function useOutingAndGps({
       useGps: boolean
       radiusMeters: number
     }) => {
-      if (isStartingTrip) return
+      if (tripActionLockRef.current) return
+      tripActionLockRef.current = true
       setIsStartingTrip(true)
       try {
         const snap = stateRef.current
@@ -236,15 +241,17 @@ export function useOutingAndGps({
           )
         }
       } finally {
+        tripActionLockRef.current = false
         setIsStartingTrip(false)
       }
     },
-    [isStartingTrip, setState, showToast, showWhisper, stateRef]
+    [setState, showToast, showWhisper, stateRef]
   )
 
   const handleCreatePhotoOuting = useCallback(
     async (image: ChatImage, placeLabel: string) => {
-      if (isCreatingPostcard) return
+      if (postcardLockRef.current) return
+      postcardLockRef.current = true
       setIsCreatingPostcard(true)
       try {
         const snap = stateRef.current
@@ -289,11 +296,11 @@ export function useOutingAndGps({
         onPhotoOutingComplete?.()
         setArrivalPostcard(result.postcard)
       } finally {
+        postcardLockRef.current = false
         setIsCreatingPostcard(false)
       }
     },
     [
-      isCreatingPostcard,
       onPhotoOutingComplete,
       setState,
       showToast,

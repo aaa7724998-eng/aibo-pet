@@ -1,5 +1,5 @@
 import { RotateCcw, Undo2 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   BOARD_SIZE,
   checkWinner,
@@ -35,11 +35,22 @@ export function GomokuBoard({ petName, bond, onPetReact, onGameComplete }: Gomok
   const [isDraw, setIsDraw] = useState(false)
   const [thinking, setThinking] = useState(false)
   const [banter, setBanter] = useState(`黑子你先走喔，我們來下一盤五子棋。`)
+  const aiTimerRef = useRef<number | null>(null)
+
+  const clearAiTimer = () => {
+    if (aiTimerRef.current !== null) {
+      window.clearTimeout(aiTimerRef.current)
+      aiTimerRef.current = null
+    }
+  }
+
+  useEffect(() => clearAiTimer, [])
 
   const lastMove = history[history.length - 1] ?? null
   const winSet = new Set((winner?.line ?? []).map(([r, c]) => `${r},${c}`))
 
   const resetGame = () => {
+    clearAiTimer()
     setBoard(createEmptyBoard())
     setHistory([])
     setWinner(null)
@@ -50,6 +61,7 @@ export function GomokuBoard({ petName, bond, onPetReact, onGameComplete }: Gomok
 
   const handleUndo = () => {
     if (thinking || history.length < 2) return
+    clearAiTimer()
     const trimmed = history.slice(0, -2)
     const nextBoard = createEmptyBoard()
     for (const m of trimmed) {
@@ -89,7 +101,9 @@ export function GomokuBoard({ petName, bond, onPetReact, onGameComplete }: Gomok
     }
 
     setThinking(true)
-    window.setTimeout(() => {
+    clearAiTimer()
+    aiTimerRef.current = window.setTimeout(() => {
+      aiTimerRef.current = null
       const choice = chooseGomokuMove(afterUser, 2, difficulty, bond)
       if (!choice) {
         setIsDraw(true)

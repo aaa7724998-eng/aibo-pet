@@ -665,4 +665,26 @@ describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, Gomok
     expect(spacedHistory[3].text).toBe('剛醒而已')
     expect(spacedHistory[4].text).toBe('--- 隔了 2 天 ---\n好久沒開來找你')
   })
+
+  it('observes short answers to Aibo questions / name intros and routes background calls to flash-lite first', async () => {
+    const { shouldObserveTurn } = await import('./memoryObserver')
+    const { getGeminiBackgroundChain } = await import('../config/models')
+
+    // Trivial greetings still skipped
+    expect(shouldObserveTurn('早安', '')).toBe(false)
+    expect(shouldObserveTurn('好啊', '外面風很涼')).toBe(false)
+
+    // Short name intro or direct answer to Aibo's question is now observed!
+    expect(shouldObserveTurn('叫我阿哲', '')).toBe(true)
+    expect(shouldObserveTurn('小明', 'Aibo 那你要我怎麼叫你？')).toBe(true)
+    expect(shouldObserveTurn('拉麵', '你平常最喜歡吃什麼？')).toBe(true)
+
+    // Background chain spares main gemini-2.5-flash 250 RPD quota by starting on flash-lite (500 RPD)
+    expect(getGeminiBackgroundChain('gemini-2.5-flash', true)).toEqual([
+      'gemini-2.5-flash-lite',
+      'gemma-4-26b-a4b-it',
+      'gemini-2.5-flash',
+    ])
+    expect(getGeminiBackgroundChain('gemini-2.5-flash', false)).toEqual(['gemini-2.5-flash'])
+  })
 })

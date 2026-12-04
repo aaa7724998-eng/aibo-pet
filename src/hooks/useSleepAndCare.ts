@@ -35,6 +35,7 @@ import {
 } from '../services/sleepService'
 import { fetchLiveWeather } from '../services/weatherService'
 import type { ExpressionId, PetAppState, SnackId, SoundscapeId, WeatherState } from '../types/pet'
+import type { PetPatchInput } from './usePetStore'
 
 interface UseSleepAndCareParams {
   initialFocusPresetMin: number
@@ -44,7 +45,7 @@ interface UseSleepAndCareParams {
   isNative: boolean
   showWhisper: (text: string) => void
   showToast: (text: string) => void
-  applyBondGain: (delta: number, extraPatch?: Partial<PetAppState['pet']>) => void
+  applyBondGain: (delta: number, extraPatch?: PetPatchInput) => void
   triggerLevelUpCelebration: (petName: string, stageTitle: string) => void
   onBedtimeAutoDiary: () => void
 }
@@ -67,6 +68,8 @@ export function useSleepAndCare({
 }: UseSleepAndCareParams) {
   const [isRefreshingWeather, setIsRefreshingWeather] = useState(false)
   const [isSyncingHealth, setIsSyncingHealth] = useState(false)
+  const refreshWeatherLockRef = useRef(false)
+  const syncHealthLockRef = useRef(false)
 
   const [pomoRunning, setPomoRunning] = useState(false)
   const [pomoSecondsLeft, setPomoSecondsLeft] = useState(() => initialFocusPresetMin * 60)
@@ -74,6 +77,7 @@ export function useSleepAndCare({
 
   const [activeSound, setActiveSound] = useState<SoundscapeId>('off')
   const [soundVolume, setSoundVolume] = useState(0.35)
+  const soundVolumeRef = useRef(0.35)
   const petSeedRef = useRef(0)
 
   useEffect(() => {
@@ -170,11 +174,11 @@ export function useSleepAndCare({
     const snap = stateRef.current
     const reaction = pickPetReaction(snap.pet.bond, petSeedRef.current++)
     showWhisper(reaction.text)
-    applyBondGain(1, {
-      totalPets: snap.pet.totalPets + 1,
+    applyBondGain(1, (prevPet) => ({
+      totalPets: prevPet.totalPets + 1,
       activeExpression: reaction.expression,
       pendingTouchHint: '對方剛剛輕輕摸了你的頭',
-    })
+    }))
     const todayKey = getDateKeyForTimestamp(Date.now())
     setState((prev) => ({
       ...prev,
@@ -192,11 +196,11 @@ export function useSleepAndCare({
       if (!snack) return
       const reaction = getSnackReaction(snap.pet.bond, snackId)
       showWhisper(reaction.text)
-      applyBondGain(snack.bondGain, {
-        totalSnacks: snap.pet.totalSnacks + 1,
+      applyBondGain(snack.bondGain, (prevPet) => ({
+        totalSnacks: prevPet.totalSnacks + 1,
         activeExpression: reaction.expression,
         pendingTouchHint: `對方剛剛拿了「${snack.label}」給你吃`,
-      })
+      }))
       const todayKey = getDateKeyForTimestamp(Date.now())
       setState((prev) => ({
         ...prev,
@@ -371,7 +375,8 @@ export function useSleepAndCare({
   }, [isNative, setState, showToast, showWhisper, stateRef, triggerLevelUpCelebration])
 
   const handleSyncHealthSleep = useCallback(async () => {
-    if (isSyncingHealth) return
+    if (syncHealthLockRef.current) return
+    syncHealthLockRef.current = true
     setIsSyncingHealth(true)
     try {
       const status = await getHealthConnectStatus()
@@ -403,9 +408,10 @@ export function useSleepAndCare({
     } catch (err) {
       showToast(err instanceof Error ? err.message : '同步健康睡眠失敗')
     } finally {
+      syncHealthLockRef.current = false
       setIsSyncingHealth(false)
     }
-  }, [isSyncingHealth, setState, showToast])
+  }, [setState, showToast])
 
   const handleAddManualSleep = useCallback(
     (hours: number, bedHour: number) => {
@@ -472,7 +478,8 @@ export function useSleepAndCare({
   )
 
   const handleRefreshWeatherGps = useCallback(async () => {
-    if (isRefreshingWeather) return
+    if (refreshWeatherLockRef.current) return
+    refreshWeatherLockRef.current = true
     setIsRefreshingWeather(true)
     try {
       const snap = await fetchLiveWeather({ preferGps: true })
@@ -484,13 +491,15 @@ export function useSleepAndCare({
     } catch {
       showToast('暫時抓不到天氣，可以改選手動城市')
     } finally {
+      refreshWeatherLockRef.current = false
       setIsRefreshingWeather(false)
     }
-  }, [isRefreshingWeather, setState, showToast])
+  }, [setState, showToast])
 
   const handleSelectCity = useCallback(
     async (city: string) => {
-      if (isRefreshingWeather) return
+      if (refreshWeatherLockRef.current) return
+      refreshWeatherLockRef.current = true
       setIsRefreshingWeather(true)
       try {
         const snap = await fetchLiveWeather({ manualCity: city, preferGps: false })
@@ -502,10 +511,11 @@ export function useSleepAndCare({
       } catch {
         showToast('查詢城市天氣失敗')
       } finally {
+        refreshWeatherLockRef.current = false
         setIsRefreshingWeather(false)
       }
     },
-    [isRefreshingWeather, setState, showToast]
+    [setState, showToast]
   )
 
   const handleChangeAccessoryMode = useCallback(
@@ -515,15 +525,13 @@ export function useSleepAndCare({
     [setState]
   )
 
-  const handleChangeSound = useCallback(
-    (id: SoundscapeId) => {
-      setActiveSound(id)
-      petSleepAudio.play(id, soundVolume)
-    },
-    [soundVolume]
-  )
+  const handleChangeSound = useCallback((id: SoundscapeId) => {
+    setActiveSound(id)
+    petSleepAudio.play(id, soundVolumeRef.current)
+  }, [])
 
   const handleChangeSoundVolume = useCallback((vol: number) => {
+    soundVolumeRef.current = vol
     setSoundVolume(vol)
     petSleepAudio.setVolume(vol)
   }, [])
