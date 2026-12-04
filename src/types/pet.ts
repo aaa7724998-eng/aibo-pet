@@ -224,6 +224,8 @@ export interface PetProfile {
   bond: number
   firstMetAt: number
   lastInteractionAt: number
+  /** Timestamp of the last chat exchange (kept separate from petting/feeding `lastInteractionAt`) */
+  lastChatAt?: number
   totalChats: number
   totalPets: number
   totalSnacks: number

@@ -561,4 +561,108 @@ describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, Gomok
     expect(resolveNearestTaiwanCity(22.63, 120.3)).toBe('高雄')
     expect(resolveNearestTaiwanCity(35.68, 139.76)).toBe('你這邊')
   })
+
+  it('gates passive rain/wakeup hints once per session, preserves lastChatAt across petting, and inserts history time dividers', async () => {
+    const { formatHistoryTimeGap } = await import('./aiClient')
+    const { mergeWithDefaults } = await import('./storage')
+
+    // 1. Passive weather rain hint: fires on session opening, suppressed mid-session, fires again on explicit ask
+    const baseNow = new Date('2026-12-04T15:00:00').getTime()
+    const rainyWeather = {
+      current: {
+        city: '台北',
+        temperatureC: 20,
+        condition: 'rainy' as const,
+        conditionLabel: '下雨',
+        emoji: '🌧️',
+        isDay: true,
+        precipProbPct: 85,
+        updatedAt: baseNow,
+      },
+      manualCity: '',
+      accessoryMode: 'auto' as const,
+    }
+    const oldSessionTurns = [
+      { id: 'a-old', role: 'assistant' as const, bubbles: ['早安'], createdAt: baseNow - 4 * 3_600_000 },
+    ]
+    const activeSessionTurns = [
+      { id: 'a-now', role: 'assistant' as const, bubbles: ['對啊下好大'], createdAt: baseNow - 5 * 60_000 },
+    ]
+    expect(getMinimalWeatherHint(rainyWeather, '今天工作好忙', oldSessionTurns, baseNow)).toBe(
+      '窗外正在下雨（20°C）'
+    )
+    expect(getMinimalWeatherHint(rainyWeather, '晚餐要吃什麼', activeSessionTurns, baseNow)).toBe('')
+    expect(getMinimalWeatherHint(rainyWeather, '等下出門要帶傘嗎', activeSessionTurns, baseNow)).toBe(
+      '台北現在下雨（20°C）'
+    )
+
+    // 2. Passive sleep wakeup hint: fires on first turn after waking, suppressed after first reply, fires on explicit sleep mention
+    const wakeAt = new Date('2026-12-04T08:00:00').getTime()
+    const sleepSession = createSleepSession({
+      startTimeMs: wakeAt - 7 * 3_600_000,
+      endTimeMs: wakeAt,
+      source: 'companion',
+    })
+    const sleepState = { isSleeping: false, sleepStartedAt: null, sessions: [sleepSession] }
+    const morningNow = wakeAt + 90 * 60_000
+    const beforeWakeTurns = [
+      { id: 'a-prev', role: 'assistant' as const, bubbles: ['晚安'], createdAt: wakeAt - 8 * 3_600_000 },
+    ]
+    const afterWakeTurns = [
+      { id: 'a-wake', role: 'assistant' as const, bubbles: ['醒啦'], createdAt: wakeAt + 20 * 60_000 },
+    ]
+    expect(getMinimalSleepHint(sleepState, '在幹嘛', morningNow, beforeWakeTurns)).toBe(
+      '對方剛睡了7 小時醒來'
+    )
+    expect(getMinimalSleepHint(sleepState, '中午想吃咖哩', morningNow, afterWakeTurns)).toBe('')
+    expect(getMinimalSleepHint(sleepState, '今天還是好累喔', morningNow, afterWakeTurns)).toBe(
+      '對方剛睡了7 小時醒來'
+    )
+
+    // 3. lastChatAt stays separate from lastInteractionAt (petting/feeding does not erase multi-day chat gap)
+    const twoDaysAgo = baseNow - 2 * 86_400_000 - 3_600_000
+    const petState = createInitialPetState(twoDaysAgo)
+    petState.pet.lastInteractionAt = baseNow - 10_000 // just petted 10s ago
+    petState.pet.lastChatAt = twoDaysAgo
+    petState.pet.pendingTouchHint = '對方剛剛輕輕摸了你的頭'
+    const promptAfterPet = buildPetSystemPrompt({
+      pet: petState.pet,
+      memories: [],
+      now: new Date(baseNow),
+    })
+    expect(promptAfterPet).toContain('已經隔了 2 天沒聊天')
+    expect(promptAfterPet).toContain('對方剛剛輕輕摸了你的頭')
+    expect(promptAfterPet.length).toBeLessThan(700)
+
+    // Legacy save without lastChatAt falls back cleanly to lastInteractionAt
+    const legacyMerged = mergeWithDefaults({
+      pet: { ...petState.pet, lastChatAt: undefined, lastInteractionAt: twoDaysAgo },
+    })
+    expect(legacyMerged.pet.lastChatAt).toBe(twoDaysAgo)
+
+    // 4. History time dividers across multi-hour & cross-day gaps (never on assistant turns, no false midnight trigger)
+    const d1Late = new Date('2026-12-01T23:55:00').getTime()
+    const d2Early = new Date('2026-12-02T00:05:00').getTime()
+    const d2Noon = new Date('2026-12-02T12:00:00').getTime()
+    const d2Evening = new Date('2026-12-02T18:00:00').getTime()
+    const d4Morning = new Date('2026-12-04T09:00:00').getTime()
+
+    expect(formatHistoryTimeGap(d1Late, d2Early)).toBe('')
+    expect(formatHistoryTimeGap(d1Late, d2Noon)).toBe('--- 隔天 ---')
+    expect(formatHistoryTimeGap(d2Noon, d2Evening)).toBe('--- 隔了 6 小時 ---')
+    expect(formatHistoryTimeGap(d2Evening, d4Morning)).toBe('--- 隔了 2 天 ---')
+
+    const spacedHistory = buildConversationHistory([
+      { id: 'u1', role: 'user', bubbles: ['準備要睡了'], createdAt: d1Late },
+      { id: 'a1', role: 'assistant', bubbles: ['晚安'], createdAt: d1Late + 30_000 },
+      { id: 'u2', role: 'user', bubbles: ['午安吃飽沒'], createdAt: d2Noon },
+      { id: 'a2', role: 'assistant', bubbles: ['剛醒而已'], createdAt: d2Noon + 30_000 },
+      { id: 'u3', role: 'user', bubbles: ['好久沒開來找你'], createdAt: d4Morning },
+    ])
+    expect(spacedHistory[0].text).toBe('準備要睡了')
+    expect(spacedHistory[1].text).toBe('晚安')
+    expect(spacedHistory[2].text).toBe('--- 隔天 ---\n午安吃飽沒')
+    expect(spacedHistory[3].text).toBe('剛醒而已')
+    expect(spacedHistory[4].text).toBe('--- 隔了 2 天 ---\n好久沒開來找你')
+  })
 })

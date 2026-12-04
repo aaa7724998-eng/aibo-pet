@@ -1,4 +1,4 @@
-import type { WeatherCondition, WeatherSnapshot, WeatherState } from '../types/pet'
+import type { ChatTurn, WeatherCondition, WeatherSnapshot, WeatherState } from '../types/pet'
 
 export interface QuickCity {
   name: string
@@ -64,11 +64,14 @@ export function resolveWeatherAccessory(weather?: WeatherState | null): ActiveAc
 /**
  * Naturalness Firewall gate for weather:
  * Returns EMPTY string on ordinary turns; only injects a tiny <=22 char phrase
- * when it's actively raining/storming OR the user explicitly asks about weather/going out.
+ * when the user explicitly asks about weather/going out, OR on the opening turn of
+ * a chat session while it's actively raining/storming (so she doesn't repeat "it's raining" every turn).
  */
 export function getMinimalWeatherHint(
   weather: WeatherState | undefined,
-  userText: string
+  userText: string,
+  recentTurns?: ChatTurn[],
+  nowMs = Date.now()
 ): string {
   const cur = weather?.current
   if (!cur) return ''
@@ -84,6 +87,20 @@ export function getMinimalWeatherHint(
   if (mentionsWeather) {
     return `${cur.city}現在${cur.conditionLabel}（${temp}）`
   }
+
+  // Passive rain cue: mention at most once per active chat session (3-hour window)
+  if (recentTurns && recentTurns.length > 0) {
+    const alreadyChattingInSession = recentTurns.some(
+      (t) =>
+        t.role === 'assistant' &&
+        !t.isError &&
+        !t.isPending &&
+        nowMs - t.createdAt >= 0 &&
+        nowMs - t.createdAt < 3 * 3_600_000
+    )
+    if (alreadyChattingInSession) return ''
+  }
+
   return `窗外正在${cur.conditionLabel}（${temp}）`
 }
 

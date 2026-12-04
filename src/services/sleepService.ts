@@ -1,4 +1,4 @@
-import type { ExpressionId, SleepSession, SleepState } from '../types/pet'
+import type { ChatTurn, ExpressionId, SleepSession, SleepState } from '../types/pet'
 import { uid } from '../utils/id'
 import { getBondStage } from './bondStages'
 
@@ -101,13 +101,14 @@ export function getWakeupPetReaction(
 /**
  * Naturalness Firewall gate for sleep context:
  * - Returns EMPTY string on normal turns so sleep stats never bloat or derail casual chat.
- * - Only injects a crisp <= 26 char plain phrase if the user woke up within 6 hours
- *   OR explicitly mentions sleep/fatigue/morning.
+ * - Injects a crisp <= 26 char plain phrase when the user explicitly mentions sleep/fatigue/morning,
+ *   OR on the first chat turn after waking up (within 6 hours) so she doesn't repeat sleep commentary every turn.
  */
 export function getMinimalSleepHint(
   sleep: SleepState | undefined,
   userText: string,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  recentTurns?: ChatTurn[]
 ): string {
   if (!sleep || sleep.sessions.length === 0) return ''
   const latest = sleep.sessions.find((s) => s.durationMin >= MIN_MEANINGFUL_SLEEP_MIN)
@@ -120,6 +121,19 @@ export function getMinimalSleepHint(
   const justWokeUp = hoursSinceWake <= 6
 
   if (!mentionsSleep && !justWokeUp) return ''
+
+  // Passive wakeup cue: only inject before the first assistant reply since waking up
+  if (!mentionsSleep && justWokeUp && recentTurns && recentTurns.length > 0) {
+    const alreadyChattedSinceWake = recentTurns.some(
+      (t) =>
+        t.role === 'assistant' &&
+        !t.isError &&
+        !t.isPending &&
+        t.createdAt >= latest.endTimeMs &&
+        t.createdAt <= nowMs
+    )
+    if (alreadyChattedSinceWake) return ''
+  }
 
   const dur = formatSleepDuration(latest.durationMin)
   return justWokeUp ? `對方剛睡了${dur}醒來` : `對方上次睡了${dur}`
