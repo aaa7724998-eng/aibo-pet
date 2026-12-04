@@ -48,7 +48,14 @@ import {
   syncNativeStatusBar,
 } from './services/nativeBridge'
 import {
+  fetchCurrentCoords,
+  fetchNearbyRealPois,
+  formatDistanceLabel,
+  pickRealPoiForTrip,
+} from './services/gpsRoamingService'
+import {
   buildActiveTrip,
+  buildRealGpsTrip,
   completeSoloTrip,
   createPhotoOutingPostcard,
 } from './services/outingService'
@@ -101,6 +108,8 @@ export default function App() {
   const [isSyncingHealth, setIsSyncingHealth] = useState(false)
   const [isWritingDiary, setIsWritingDiary] = useState(false)
   const [isCreatingPostcard, setIsCreatingPostcard] = useState(false)
+  const [isStartingTrip, setIsStartingTrip] = useState(false)
+  const [nearbyScanInfo, setNearbyScanInfo] = useState('')
   const [whisper, setWhisper] = useState('')
   const [toast, setToast] = useState('')
   const [notebookOpen, setNotebookOpen] = useState(false)
@@ -823,40 +832,107 @@ export default function App() {
     return () => window.clearInterval(id)
   }, [hydratedFromIdb, state.outing.activeTrip, finishActiveTrip])
 
-  const handleStartSoloTrip = useCallback(
-    (snackId: SnackId, durationMin: number) => {
-      const snap = stateRef.current
-      const trip = buildActiveTrip({
-        bond: snap.pet.bond,
-        snackId,
-        durationMin,
-        visitedSpotIds: snap.outing.visitedSpotIds,
-      })
-      void hapticLight()
-      setTripSecondsLeft(durationMin * 60)
-      setState((prev) => ({
-        ...prev,
-        outing: {
-          ...prev.outing,
-          activeTrip: trip,
-        },
-        pet: {
-          ...prev.pet,
-          activeExpression: '3clever',
-          lastInteractionAt: Date.now(),
-        },
-      }))
-      showWhisper(`我去「${trip.spotName}」繞一下喔，等等帶小東西回來！`)
-      showToast(`🎒 ${snap.pet.name} 背小背包出發去「${trip.spotName}」囉（約 ${durationMin} 分鐘）`)
-      if (snap.settings.notificationsEnabled) {
-        void scheduleTripReturnNotification(
-          `🐾 ${snap.pet.name} 散步回來了`,
-          `我剛去「${trip.spotName}」逛了一圈，帶了明信片和小紀念品回來給你看！`,
-          durationMin * 60_000
-        )
+  const handleScanNearbyPois = useCallback(
+    async (radiusMeters: number) => {
+      if (isStartingTrip) return
+      setIsStartingTrip(true)
+      try {
+        const fallbackCity =
+          stateRef.current.weather.manualCity || stateRef.current.weather.current?.city
+        const coords = await fetchCurrentCoords(fallbackCity)
+        const pois = await fetchNearbyRealPois(coords.lat, coords.lon, radiusMeters)
+        const srcLabel =
+          coords.source === 'city_fallback'
+            ? `以「${coords.cityFallbackName ?? '台北'}」為中心`
+            : '以你目前 GPS 位置為中心'
+        if (pois.length > 0) {
+          const msg = `📡 ${srcLabel} ${formatDistanceLabel(radiusMeters)}內找到 ${pois.length} 個真實地點可以去玩！`
+          setNearbyScanInfo(msg)
+          showToast(msg)
+        } else {
+          const msg = `📡 ${srcLabel}暫時沒掃到公開景點，出發時會自動切換經典微景點。`
+          setNearbyScanInfo(msg)
+          showToast(msg)
+        }
+      } finally {
+        setIsStartingTrip(false)
       }
     },
-    [showToast, showWhisper]
+    [isStartingTrip, showToast]
+  )
+
+  const handleStartSoloTrip = useCallback(
+    async (opts: {
+      snackId: SnackId
+      durationMin: number
+      useGps: boolean
+      radiusMeters: number
+    }) => {
+      if (isStartingTrip) return
+      setIsStartingTrip(true)
+      try {
+        const snap = stateRef.current
+        let trip = null as ReturnType<typeof buildActiveTrip> | null
+        let fellBackFromGps = false
+
+        if (opts.useGps) {
+          const fallbackCity = snap.weather.manualCity || snap.weather.current?.city
+          const coords = await fetchCurrentCoords(fallbackCity)
+          const pois = await fetchNearbyRealPois(coords.lat, coords.lon, opts.radiusMeters)
+          const picked = pickRealPoiForTrip(pois, snap.outing.visitedSpotIds)
+          if (picked) {
+            trip = buildRealGpsTrip({
+              poi: picked,
+              snackId: opts.snackId,
+              durationMin: opts.durationMin,
+            })
+          } else {
+            fellBackFromGps = true
+          }
+        }
+
+        if (!trip) {
+          trip = buildActiveTrip({
+            bond: snap.pet.bond,
+            snackId: opts.snackId,
+            durationMin: opts.durationMin,
+            visitedSpotIds: snap.outing.visitedSpotIds,
+          })
+        }
+
+        void hapticLight()
+        setTripSecondsLeft(opts.durationMin * 60)
+        setState((prev) => ({
+          ...prev,
+          outing: {
+            ...prev.outing,
+            activeTrip: trip,
+          },
+          pet: {
+            ...prev.pet,
+            activeExpression: '3clever',
+            lastInteractionAt: Date.now(),
+          },
+        }))
+        const dirText = trip.isRealGps ? `（${trip.regionLabel}）` : ''
+        showWhisper(`我去「${trip.spotName}」${dirText}繞一下喔，等等帶小東西回來！`)
+        showToast(
+          fellBackFromGps
+            ? `附近暫無公開地點，改去「${trip.spotName}」散步（約 ${opts.durationMin} 分鐘）`
+            : `${trip.isRealGps ? '📍' : '🎒'} ${snap.pet.name} 出發去「${trip.spotName}」${dirText}囉（約 ${opts.durationMin} 分鐘）`
+        )
+        if (snap.settings.notificationsEnabled) {
+          void scheduleTripReturnNotification(
+            `🐾 ${snap.pet.name} 散步回來了`,
+            `我剛去「${trip.spotName}」逛了一圈，帶了明信片和小紀念品回來給你看！`,
+            opts.durationMin * 60_000
+          )
+        }
+      } finally {
+        setIsStartingTrip(false)
+      }
+    },
+    [isStartingTrip, showToast, showWhisper]
   )
 
   const handleCreatePhotoOuting = useCallback(
@@ -1461,8 +1537,11 @@ export default function App() {
         visitedSpotCount={state.outing.visitedSpotIds.length}
         souvenirCount={state.outing.souvenirs.length}
         isCreatingPostcard={isCreatingPostcard}
+        isStartingTrip={isStartingTrip}
+        nearbyScanInfo={nearbyScanInfo}
         onCreatePhotoOuting={handleCreatePhotoOuting}
         onStartSoloTrip={handleStartSoloTrip}
+        onScanNearbyPois={handleScanNearbyPois}
         onRecallTrip={() => void finishActiveTrip(true)}
         onOpenAlbum={() => {
           setNotebookInitialTab('album')
@@ -1562,6 +1641,18 @@ export default function App() {
               >
                 <Download size={14} /> 儲存／分享
               </button>
+              {typeof arrivalPostcard.destLat === 'number' &&
+                typeof arrivalPostcard.destLon === 'number' && (
+                  <a
+                    href={`https://www.google.com/maps/search/?api=1&query=${arrivalPostcard.destLat},${arrivalPostcard.destLon}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-secondary"
+                    style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                  >
+                    🗺️ 地圖
+                  </a>
+                )}
               <button
                 type="button"
                 className="btn-secondary"

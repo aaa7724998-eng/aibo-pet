@@ -59,6 +59,7 @@ interface PetBackgroundPluginInterface {
     delayMs: number
   }) => Promise<{ scheduled: boolean }>
   cancelOneShotNotification: (opts: { id: number }) => Promise<{ cancelled: boolean }>
+  getCurrentLocation: () => Promise<{ lat: number; lon: number; accuracy?: number }>
   exportImageFile: (opts: {
     filename: string
     base64: string
@@ -312,4 +313,21 @@ export async function exportPostcardImageNativeOrWeb(
   a.download = filename
   a.click()
   return '已下載明信片圖片'
+}
+
+export async function getNativeLocation(): Promise<{
+  lat: number
+  lon: number
+  accuracy?: number
+} | null> {
+  if (!Capacitor.isNativePlatform()) return null
+  try {
+    const res = await PetBackground.getCurrentLocation()
+    if (typeof res?.lat === 'number' && typeof res?.lon === 'number') {
+      return { lat: res.lat, lon: res.lon, accuracy: res.accuracy }
+    }
+    return null
+  } catch {
+    return null
+  }
 }

@@ -2316,3 +2316,61 @@ button {
   gap: 8px;
   align-items: center;
 }
+
+/* =========================================================
+   GPS Roaming Mini Radar & Radius Lock Styling
+   ========================================================= */
+.roaming-radar-box {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 14px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+}
+
+.roaming-radar-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent);
+  margin-bottom: 8px;
+}
+
+.roaming-radar-track {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.roaming-radar-node {
+  font-size: 15px;
+  line-height: 1;
+}
+
+.roaming-radar-line {
+  position: relative;
+  flex: 1;
+  height: 4px;
+  border-radius: 999px;
+  background: repeating-linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 45%, transparent) 0 6px,
+    transparent 6px 11px
+  );
+}
+
+.roaming-radar-paw {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  font-size: 14px;
+  transition: left 0.8s ease;
+}
+
+.gps-radius-locked {
+  opacity: 0.48;
+  cursor: not-allowed;
+}

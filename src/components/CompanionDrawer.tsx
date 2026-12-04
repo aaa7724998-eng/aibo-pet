@@ -17,7 +17,9 @@ import {
 } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { SNACKS } from '../config/models'
+import { getBondStage } from '../services/bondStages'
 import { formatMMSS } from '../services/companionCare'
+import { GPS_RADIUS_OPTIONS, getMaxGpsRadiusMeters } from '../services/gpsRoamingService'
 import { getUnlockedSpots, OUTING_SPOTS } from '../services/outingService'
 import { formatSleepDuration } from '../services/sleepService'
 import { TAIWAN_CITIES } from '../services/weatherService'
@@ -74,8 +76,16 @@ interface CompanionDrawerProps {
   visitedSpotCount: number
   souvenirCount: number
   isCreatingPostcard: boolean
+  isStartingTrip: boolean
+  nearbyScanInfo: string
   onCreatePhotoOuting: (image: ChatImage, placeLabel: string) => Promise<void>
-  onStartSoloTrip: (snackId: SnackId, durationMin: number) => void
+  onStartSoloTrip: (opts: {
+    snackId: SnackId
+    durationMin: number
+    useGps: boolean
+    radiusMeters: number
+  }) => Promise<void>
+  onScanNearbyPois: (radiusMeters: number) => Promise<void>
   onRecallTrip: () => void
   onOpenAlbum: () => void
 }
@@ -122,8 +132,11 @@ export function CompanionDrawer({
   visitedSpotCount,
   souvenirCount,
   isCreatingPostcard,
+  isStartingTrip,
+  nearbyScanInfo,
   onCreatePhotoOuting,
   onStartSoloTrip,
+  onScanNearbyPois,
   onRecallTrip,
   onOpenAlbum,
 }: CompanionDrawerProps) {
@@ -134,12 +147,17 @@ export function CompanionDrawer({
   const [placeInput, setPlaceInput] = useState('')
   const [selectedSnack, setSelectedSnack] = useState<SnackId>('daifuku')
   const [selectedDuration, setSelectedDuration] = useState<number>(20)
+  const [tripMode, setTripMode] = useState<'gps' | 'classic'>('gps')
+  const [selectedRadius, setSelectedRadius] = useState<number>(() => getMaxGpsRadiusMeters(bond))
   const cameraRef = useRef<HTMLInputElement>(null)
   const albumRef = useRef<HTMLInputElement>(null)
 
   if (!open) return null
 
   const unlockedSpots = getUnlockedSpots(bond)
+  const currentStageLevel = getBondStage(bond).level
+  const maxRadius = getMaxGpsRadiusMeters(bond)
+  const effectiveRadius = Math.min(selectedRadius, maxRadius)
 
   const handlePickedPhoto = async (file: File | null) => {
     if (!file) return
@@ -318,6 +336,66 @@ export function CompanionDrawer({
                 ) : (
                   <>
                     <div className="field-group" style={{ marginTop: 10 }}>
+                      <span className="field-label">散步探索方式</span>
+                      <div className="seg-tabs">
+                        <button
+                          type="button"
+                          className={`seg-tab ${tripMode === 'gps' ? 'active' : ''}`}
+                          onClick={() => setTripMode('gps')}
+                        >
+                          📍 附近真實地點 (GPS)
+                        </button>
+                        <button
+                          type="button"
+                          className={`seg-tab ${tripMode === 'classic' ? 'active' : ''}`}
+                          onClick={() => setTripMode('classic')}
+                        >
+                          ✨ 經典想像地圖
+                        </button>
+                      </div>
+                    </div>
+
+                    {tripMode === 'gps' && (
+                      <div className="field-group" style={{ marginTop: 8 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span className="field-label">GPS 探索半徑（隨熟度擴大）</span>
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            style={{ fontSize: 11.5, padding: '3px 8px' }}
+                            disabled={isStartingTrip}
+                            onClick={() => void onScanNearbyPois(effectiveRadius)}
+                          >
+                            🔍 掃描附近
+                          </button>
+                        </div>
+                        <div className="chip-grid" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
+                          {GPS_RADIUS_OPTIONS.map((opt) => {
+                            const locked = opt.minLevel > currentStageLevel
+                            return (
+                              <button
+                                key={opt.meters}
+                                type="button"
+                                disabled={locked}
+                                className={`chip-opt ${!locked && effectiveRadius === opt.meters ? 'selected' : ''} ${locked ? 'gps-radius-locked' : ''}`}
+                                onClick={() => setSelectedRadius(opt.meters)}
+                                title={locked ? `熟度 Lv.${opt.minLevel} 解鎖` : `探索周圍 ${opt.label}`}
+                              >
+                                <div>{opt.label}</div>
+                                {locked && <div style={{ fontSize: 10, opacity: 0.72 }}>Lv.{opt.minLevel}</div>}
+                              </button>
+                            )
+                          })}
+                        </div>
+                        {nearbyScanInfo && (
+                          <div className="field-hint" style={{ marginTop: 4 }}>
+                            {nearbyScanInfo}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="field-group" style={{ marginTop: 8 }}>
                       <span className="field-label">塞進背包的點心</span>
                       <div className="chip-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
                         {SNACKS.map((s) => (
@@ -357,12 +435,21 @@ export function CompanionDrawer({
                       type="button"
                       className="btn-primary"
                       style={{ marginTop: 12, width: '100%' }}
+                      disabled={isStartingTrip}
                       onClick={() => {
-                        onStartSoloTrip(selectedSnack, selectedDuration)
-                        onClose()
+                        void onStartSoloTrip({
+                          snackId: selectedSnack,
+                          durationMin: selectedDuration,
+                          useGps: tripMode === 'gps',
+                          radiusMeters: effectiveRadius,
+                        }).then(() => onClose())
                       }}
                     >
-                      🎒 讓 {petName} 背小背包出發
+                      {isStartingTrip
+                        ? '📡 正在偵測附近好玩的地方…'
+                        : tripMode === 'gps'
+                          ? `📍 讓 ${petName} 去周圍 ${GPS_RADIUS_OPTIONS.find((o) => o.meters === effectiveRadius)?.label ?? '附近'} 探險`
+                          : `🎒 讓 ${petName} 背小背包出發`}
                     </button>
                   </>
                 )}

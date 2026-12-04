@@ -430,10 +430,42 @@ export function PetStage({
 
         {activeTrip ? (
           <div className="away-trip-card" onClick={(e) => e.stopPropagation()}>
-            <div className="away-trip-emoji">🎒</div>
+            <div className="away-trip-emoji">{activeTrip.isRealGps ? '🧭' : '🎒'}</div>
             <div className="away-trip-title">
               我背小背包去「{activeTrip.spotName}」看看囉
             </div>
+            {activeTrip.isRealGps && (() => {
+              const totalSec = Math.max(1, Math.round((activeTrip.returnAt - activeTrip.startedAt) / 1000))
+              const elapsedPct = Math.min(1, Math.max(0, 1 - tripSecondsLeft / totalSec))
+              // Outbound (0 -> 0.5 reaches destination), Return (0.5 -> 1 walks back home)
+              const trackPct = elapsedPct <= 0.5 ? elapsedPct * 200 : (1 - elapsedPct) * 200
+              const phaseLabel =
+                elapsedPct < 0.35
+                  ? '正在往目的地走去…'
+                  : elapsedPct < 0.72
+                    ? '抵達晃晃中 ✨'
+                    : '正在慢慢走回家…'
+              return (
+                <div className="roaming-radar-box">
+                  <div className="roaming-radar-meta">
+                    <span>📍 {activeTrip.regionLabel}</span>
+                    <span>{phaseLabel}</span>
+                  </div>
+                  <div className="roaming-radar-track" aria-hidden="true">
+                    <span className="roaming-radar-node">🏠</span>
+                    <div className="roaming-radar-line">
+                      <span
+                        className="roaming-radar-paw"
+                        style={{ left: `${Math.min(94, Math.max(6, trackPct))}%` }}
+                      >
+                        🐾
+                      </span>
+                    </div>
+                    <span className="roaming-radar-node">📍</span>
+                  </div>
+                </div>
+              )
+            })()}
             <div className="away-trip-sub">
               預計還有 <strong>{formatMMSS(tripSecondsLeft)}</strong> 回家，帶點東西給你～
               <br />

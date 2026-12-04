@@ -519,8 +519,19 @@ export function NotebookDrawer({
                 style={{ flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
                 onClick={() => onSavePostcard(lightboxCard)}
               >
-                <Download size={14} /> 儲存／分享明信片
+                <Download size={14} /> 儲存／分享
               </button>
+              {typeof lightboxCard.destLat === 'number' && typeof lightboxCard.destLon === 'number' && (
+                <a
+                  href={`https://www.google.com/maps/search/?api=1&query=${lightboxCard.destLat},${lightboxCard.destLon}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-secondary"
+                  style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                >
+                  🗺️ 地圖
+                </a>
+              )}
               <button
                 type="button"
                 className="btn-secondary"

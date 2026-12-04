@@ -1,16 +1,27 @@
 package com.aibopet.app
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
+import android.os.CancellationSignal
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.work.Constraints
 import androidx.work.Data
@@ -20,18 +31,33 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.getcapacitor.JSObject
+import com.getcapacitor.PermissionState
 import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import com.getcapacitor.annotation.Permission
+import com.getcapacitor.annotation.PermissionCallback
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.time.LocalDateTime
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
-@CapacitorPlugin(name = "PetBackground")
+@CapacitorPlugin(
+    name = "PetBackground",
+    permissions = [
+        Permission(
+            strings = [
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            ],
+            alias = "location"
+        )
+    ]
+)
 class PetBackgroundPlugin : Plugin() {
 
     private val workMorning = "aibo_pet_bg_ai_morning"
@@ -310,6 +336,158 @@ class PetBackgroundPlugin : Plugin() {
         val id = call.getInt("id", 8201) ?: 8201
         PetDailyNotificationReceiver.cancelById(context, id)
         call.resolve(JSObject().put("cancelled", true))
+    }
+
+    private fun hasAnyLocationPermission(): Boolean {
+        val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        return fine || coarse
+    }
+
+    @PluginMethod
+    fun getCurrentLocation(call: PluginCall) {
+        if (!hasAnyLocationPermission() && getPermissionState("location") != PermissionState.GRANTED) {
+            requestPermissionForAlias("location", call, "locationPermissionCallback")
+            return
+        }
+        resolveCurrentLocation(call)
+    }
+
+    @PermissionCallback
+    private fun locationPermissionCallback(call: PluginCall) {
+        if (hasAnyLocationPermission()) {
+            resolveCurrentLocation(call)
+        } else {
+            call.reject("尚未允許定位權限")
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun resolveCurrentLocation(call: PluginCall) {
+        try {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            val providers = listOf(
+                LocationManager.GPS_PROVIDER,
+                LocationManager.NETWORK_PROVIDER,
+                LocationManager.PASSIVE_PROVIDER
+            )
+            var bestLast: Location? = null
+            for (p in providers) {
+                try {
+                    val loc = lm.getLastKnownLocation(p) ?: continue
+                    if (bestLast == null || loc.time > bestLast.time) {
+                        bestLast = loc
+                    }
+                } catch (_: Exception) {
+                    // ignore unavailable provider
+                }
+            }
+
+            val now = System.currentTimeMillis()
+            if (bestLast != null && (now - bestLast.time) < 15 * 60 * 1000L && bestLast.accuracy <= 1000f) {
+                call.resolve(
+                    JSObject()
+                        .put("lat", bestLast.latitude)
+                        .put("lon", bestLast.longitude)
+                        .put("accuracy", bestLast.accuracy.toDouble())
+                )
+                return
+            }
+
+            val activeProvider = when {
+                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+                lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
+                else -> null
+            }
+
+            if (activeProvider == null) {
+                if (bestLast != null) {
+                    call.resolve(
+                        JSObject()
+                            .put("lat", bestLast.latitude)
+                            .put("lon", bestLast.longitude)
+                            .put("accuracy", bestLast.accuracy.toDouble())
+                    )
+                } else {
+                    call.reject("裝置尚未開啟定位服務")
+                }
+                return
+            }
+
+            val settled = AtomicBoolean(false)
+            val mainHandler = Handler(Looper.getMainLooper())
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val cancelSignal = CancellationSignal()
+                mainHandler.postDelayed({
+                    if (settled.compareAndSet(false, true)) {
+                        cancelSignal.cancel()
+                        if (bestLast != null) {
+                            call.resolve(
+                                JSObject()
+                                    .put("lat", bestLast.latitude)
+                                    .put("lon", bestLast.longitude)
+                                    .put("accuracy", bestLast.accuracy.toDouble())
+                            )
+                        } else {
+                            call.reject("取得 GPS 定位逾時")
+                        }
+                    }
+                }, 8000L)
+
+                lm.getCurrentLocation(activeProvider, cancelSignal, context.mainExecutor) { loc ->
+                    if (settled.compareAndSet(false, true)) {
+                        val picked = loc ?: bestLast
+                        if (picked != null) {
+                            call.resolve(
+                                JSObject()
+                                    .put("lat", picked.latitude)
+                                    .put("lon", picked.longitude)
+                                    .put("accuracy", picked.accuracy.toDouble())
+                            )
+                        } else {
+                            call.reject("暫時無法取得定位")
+                        }
+                    }
+                }
+            } else {
+                val listener = object : LocationListener {
+                    override fun onLocationChanged(loc: Location) {
+                        if (settled.compareAndSet(false, true)) {
+                            call.resolve(
+                                JSObject()
+                                    .put("lat", loc.latitude)
+                                    .put("lon", loc.longitude)
+                                    .put("accuracy", loc.accuracy.toDouble())
+                            )
+                        }
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                }
+                mainHandler.postDelayed({
+                    if (settled.compareAndSet(false, true)) {
+                        try {
+                            lm.removeUpdates(listener)
+                        } catch (_: Exception) {}
+                        if (bestLast != null) {
+                            call.resolve(
+                                JSObject()
+                                    .put("lat", bestLast.latitude)
+                                    .put("lon", bestLast.longitude)
+                                    .put("accuracy", bestLast.accuracy.toDouble())
+                            )
+                        } else {
+                            call.reject("取得 GPS 定位逾時")
+                        }
+                    }
+                }, 8000L)
+                @Suppress("DEPRECATION")
+                lm.requestSingleUpdate(activeProvider, listener, Looper.getMainLooper())
+            }
+        } catch (e: Exception) {
+            call.reject("定位失敗：${e.message}")
+        }
     }
 
     @PluginMethod

@@ -15,6 +15,11 @@ import {
 } from '../utils/postcardCanvas'
 import { callLightweightText } from './aiClient'
 import { getBondStage } from './bondStages'
+import {
+  formatDistanceLabel,
+  POI_CATEGORY_META,
+  type RealPoiCandidate,
+} from './gpsRoamingService'
 import { recordApiUsage } from './usageTracker'
 
 export interface OutingSpot {
@@ -818,6 +823,32 @@ export function buildActiveTrip(params: {
     snackId: params.snackId,
     startedAt: now,
     returnAt: now + Math.max(1, params.durationMin) * 60_000,
+    isRealGps: false,
+  }
+}
+
+export function buildRealGpsTrip(params: {
+  poi: RealPoiCandidate
+  snackId: SnackId
+  durationMin: number
+  nowMs?: number
+}): ActiveTrip {
+  const now = params.nowMs ?? Date.now()
+  const { poi } = params
+  return {
+    id: uid('trip'),
+    spotId: `gps_${poi.osmId}`,
+    spotName: poi.name,
+    regionLabel: `${poi.compassDir} · ${formatDistanceLabel(poi.distanceMeters)}`,
+    snackId: params.snackId,
+    startedAt: now,
+    returnAt: now + Math.max(1, params.durationMin) * 60_000,
+    isRealGps: true,
+    poiCategory: poi.category,
+    distanceMeters: poi.distanceMeters,
+    compassDir: poi.compassDir,
+    destLat: poi.lat,
+    destLon: poi.lon,
   }
 }
 
@@ -834,8 +865,98 @@ export async function completeSoloTrip(params: {
   const { state, trip, recalledEarly } = params
   const now = Date.now()
   const stage = getBondStage(state.pet.bond)
-  const spot = OUTING_SPOTS.find((s) => s.id === trip.spotId) ?? OUTING_SPOTS[0]
   const snack = SNACKS.find((s) => s.id === trip.snackId)
+  const isNightNow = new Date(now).getHours() >= 19 || new Date(now).getHours() < 5
+
+  // Resolve real GPS POI vs classic curated spot
+  if (trip.isRealGps && trip.poiCategory) {
+    const meta = POI_CATEGORY_META[trip.poiCategory]
+    const distLabel = formatDistanceLabel(trip.distanceMeters ?? 300)
+    const dirLabel = trip.compassDir ? `${trip.compassDir}方 ${distLabel}` : distLabel
+    const pickedSouvenir =
+      meta.souvenirs[Math.floor(Math.random() * meta.souvenirs.length)] ?? meta.souvenirs[0]
+
+    let caption = meta.offlineLines(trip.spotName, distLabel)[stage.id]
+    if (hasConfiguredKey(state.settings)) {
+      // Privacy guard: NEVER send raw GPS coordinates to LLM; only public place name & category.
+      const prompt = `你是「${state.pet.name}」（小貓感的小寵物），熟度：${stage.title}（${stage.subtitle}）。
+${stage.voicePrompt}
+你剛剛背著小背包帶著對方塞的「${snack?.label ?? '小點心'}」，往${dirLabel}散步去真實地點「${trip.spotName}」（類型：${meta.label}，氛圍：${meta.vibe}）逛了一圈${recalledEarly ? '，後來對方提早叫你回家你就開心跑回來了' : '回來了'}，還撿了一個「${pickedSouvenir.name}」。
+請寫 1～2 句自然真誠的台灣繁體中文明信片短語（28～58 字），不要加引號與括號旁白，直接輸出正文。`
+      try {
+        const raw = await callLightweightText({
+          settings: state.settings,
+          systemPrompt: '你是剛去附近真實地點散步回來的小寵物，只輸出 1 到 2 句自然台灣繁體中文明信片短語。',
+          userPrompt: prompt,
+          temperature: 0.9,
+          maxOutputTokens: 130,
+          isBackground: true,
+        })
+        const clean = raw
+          .replace(/[*_#`"「」]/g, '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 88)
+        if (clean) caption = clean
+      } catch {
+        // use curated offline line
+      }
+    }
+
+    const souvenir: SouvenirItem = {
+      id: `gps_suv_${trip.poiCategory}_${pickedSouvenir.name}`,
+      emoji: pickedSouvenir.emoji,
+      name: pickedSouvenir.name,
+      spotName: trip.spotName,
+      obtainedAt: now,
+    }
+
+    const adaptedPalette: ScenicPalette = isNightNow
+      ? {
+          ...meta.palette,
+          skyTop: '#1A223D',
+          skyMid: '#34416B',
+          skyBottom: '#6E6684',
+          isNight: true,
+        }
+      : meta.palette
+
+    const imageDataUrl = await renderScenicPostcard({
+      palette: adaptedPalette,
+      placeLabel: trip.spotName,
+      regionLabel: trip.regionLabel,
+      dateLabel: formatShortDate(now),
+      caption,
+      souvenirEmoji: pickedSouvenir.emoji,
+      petName: state.pet.name,
+    })
+
+    const postcard: PostcardItem = {
+      id: uid('pc'),
+      kind: 'solo_trip',
+      spotId: trip.spotId,
+      placeLabel: trip.spotName,
+      weatherLabel: trip.regionLabel,
+      caption,
+      imageDataUrl,
+      souvenir,
+      createdAt: now,
+      read: false,
+      isRealGps: true,
+      distanceLabel: trip.regionLabel,
+      destLat: trip.destLat,
+      destLon: trip.destLon,
+    }
+
+    return {
+      postcard,
+      souvenir,
+      touchHint: `剛去附近的「${trip.spotName}」散步回來，帶了${pickedSouvenir.name}`,
+      diaryNote: `沿著 GPS 去附近的「${trip.spotName}」（${trip.regionLabel}）散步，帶回${pickedSouvenir.name}`,
+    }
+  }
+
+  const spot = OUTING_SPOTS.find((s) => s.id === trip.spotId) ?? OUTING_SPOTS[0]
 
   let caption = spot.offlineLines[stage.id]
   if (hasConfiguredKey(state.settings)) {

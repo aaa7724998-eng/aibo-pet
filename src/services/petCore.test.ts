@@ -444,4 +444,67 @@ describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, Gomok
     expect(prompt.length).toBeLessThan(700)
     expect(prompt).not.toContain(result.souvenir.name)
   })
+
+  it('handles GPS roaming geometry, 4-stage radius unlock, OSM POI filtering, and real-GPS trip completion', async () => {
+    const {
+      classifyOverpassElement,
+      computeCompassDirection,
+      formatDistanceLabel,
+      getMaxGpsRadiusMeters,
+      haversineMeters,
+      pickRealPoiForTrip,
+    } = await import('./gpsRoamingService')
+    const { buildRealGpsTrip, completeSoloTrip } = await import('./outingService')
+
+    // 4-stage radius unlock
+    expect(getMaxGpsRadiusMeters(0)).toBe(500)
+    expect(getMaxGpsRadiusMeters(30)).toBe(2000)
+    expect(getMaxGpsRadiusMeters(70)).toBe(8000)
+    expect(getMaxGpsRadiusMeters(130)).toBe(25000)
+
+    // Haversine & compass geometry (Taipei Main Station -> Daan Forest Park ~2.6km SE)
+    const dist = haversineMeters(25.0478, 121.517, 25.0297, 121.5363)
+    expect(dist).toBeGreaterThan(2200)
+    expect(dist).toBeLessThan(3200)
+    expect(computeCompassDirection(25.0478, 121.517, 25.0297, 121.5363)).toBe('東南')
+    expect(formatDistanceLabel(640)).toBe('640 公尺')
+    expect(formatDistanceLabel(2660)).toBe('2.7 公里')
+
+    // POI filtering: accepts parks/cafes/bookstores, rejects hospitals/banks/unnamed
+    expect(classifyOverpassElement({ name: '大安森林公園', leisure: 'park' })).toEqual({
+      name: '大安森林公園',
+      category: 'park',
+    })
+    expect(classifyOverpassElement({ name: '街角咖啡館', amenity: 'cafe' })).toEqual({
+      name: '街角咖啡館',
+      category: 'cafe',
+    })
+    expect(classifyOverpassElement({ name: '台大醫院', amenity: 'hospital' })).toBeNull()
+    expect(classifyOverpassElement({ name: '台灣銀行', amenity: 'bank' })).toBeNull()
+    expect(classifyOverpassElement({ leisure: 'park' })).toBeNull()
+
+    const candidate = {
+      osmId: 'way_12345',
+      name: '大安森林公園',
+      category: 'park' as const,
+      lat: 25.0297,
+      lon: 121.5363,
+      distanceMeters: 1240,
+      compassDir: '東南',
+    }
+    expect(pickRealPoiForTrip([candidate], [])?.name).toBe('大安森林公園')
+
+    const state = createInitialPetState()
+    state.pet.bond = 30
+    const trip = buildRealGpsTrip({ poi: candidate, snackId: 'milk', durationMin: 20 })
+    expect(trip.isRealGps).toBe(true)
+    expect(trip.regionLabel).toBe('東南 · 1.2 公里')
+
+    const res = await completeSoloTrip({ state, trip })
+    expect(res.postcard.isRealGps).toBe(true)
+    expect(res.postcard.placeLabel).toBe('大安森林公園')
+    expect(res.postcard.destLat).toBe(25.0297)
+    expect(res.postcard.caption).toContain('大安森林公園')
+    expect(res.souvenir.spotName).toBe('大安森林公園')
+  })
 })

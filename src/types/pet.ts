@@ -146,6 +146,16 @@ export interface DailyActivityLog {
   openedAt?: number
 }
 
+export type PoiCategory =
+  | 'park'
+  | 'cafe'
+  | 'culture'
+  | 'water'
+  | 'mountain'
+  | 'station'
+  | 'heritage'
+  | 'market'
+
 export interface SouvenirItem {
   id: string
   emoji: string
@@ -165,6 +175,10 @@ export interface PostcardItem {
   souvenir?: SouvenirItem
   createdAt: number
   read?: boolean
+  isRealGps?: boolean
+  distanceLabel?: string
+  destLat?: number
+  destLon?: number
 }
 
 export interface ActiveTrip {
@@ -175,6 +189,12 @@ export interface ActiveTrip {
   snackId: SnackId
   startedAt: number
   returnAt: number
+  isRealGps?: boolean
+  poiCategory?: PoiCategory
+  distanceMeters?: number
+  compassDir?: string
+  destLat?: number
+  destLon?: number
 }
 
 export interface OutingState {
