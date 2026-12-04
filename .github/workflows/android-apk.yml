@@ -28,14 +28,15 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Install dependencies, test & sync Android bundle
+      - name: Install dependencies, lint, test & sync Android bundle
         run: |
           npm ci
+          npm run lint
           npm test
           npm run build
           npx cap sync android
 
-      - name: Build Android APK (Release if keystore configured, else Debug)
+      - name: Run Android Kotlin unit tests & build APK (Release if keystore configured, else Debug)
         working-directory: android
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -45,6 +46,7 @@ jobs:
           RUNNER_TEMP_DIR: ${{ runner.temp }}
         run: |
           chmod +x gradlew
+          ./gradlew testDebugUnitTest
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
             echo "SIGN_MODE=release" >> "$GITHUB_ENV"
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP_DIR/release.jks"

@@ -1,11 +1,20 @@
 import { DEFAULT_SETTINGS } from '../config/models'
-import type { PetAppState } from '../types/pet'
+import type { ChatImage, PetAppState } from '../types/pet'
 
 const DB_NAME = 'aibo_pet_db'
+const DB_VERSION = 2
 const STORE_NAME = 'state'
+const MEDIA_STORE_NAME = 'media'
 const STATE_KEY = 'main_v2'
 const LEGACY_LS_KEY = 'aibo_pet_state_v1'
-const CURRENT_VERSION = 3
+const CURRENT_VERSION = 4
+
+export const MEDIA_REF_PREFIX = '__idb_media__:'
+const MEDIA_RECONSTRUCT_PREVIEW = '__idb_preview_from_b64__'
+
+let cachedDbPromise: Promise<IDBDatabase | null> | null = null
+const persistedMediaKeys = new Set<string>()
+let gcCounter = 0
 
 export function getLocalDateKey(now = new Date()): string {
   const y = now.getFullYear()
@@ -169,23 +178,175 @@ export function mergeWithDefaults(raw: Partial<PetAppState> | null | undefined):
   }
 }
 
+/**
+ * Separates heavy base64 / dataURL payloads from `PetAppState` into an independent media map.
+ * Deduplicates `ChatImage.previewUrl` when it matches `data:<mime>;base64,<base64>` (50% savings).
+ */
+export function dehydrateStateMedia(state: PetAppState): {
+  lightState: PetAppState
+  mediaEntries: Map<string, string>
+} {
+  const mediaEntries = new Map<string, string>()
+
+  const lightTurns = state.turns.map((turn) => {
+    if (!turn.images || turn.images.length === 0) return turn
+    const lightImages: ChatImage[] = turn.images.map((img) => {
+      if (!img.base64 || img.base64.startsWith(MEDIA_REF_PREFIX)) return img
+      const b64Key = `img:${img.id}:b64`
+      mediaEntries.set(b64Key, img.base64)
+
+      const canonicalPreview = `data:${img.mimeType};base64,${img.base64}`
+      let previewRef = MEDIA_RECONSTRUCT_PREVIEW
+      if (img.previewUrl && img.previewUrl !== canonicalPreview && !img.previewUrl.startsWith(MEDIA_REF_PREFIX)) {
+        const prevKey = `img:${img.id}:preview`
+        mediaEntries.set(prevKey, img.previewUrl)
+        previewRef = `${MEDIA_REF_PREFIX}${prevKey}`
+      }
+
+      return {
+        ...img,
+        base64: `${MEDIA_REF_PREFIX}${b64Key}`,
+        previewUrl: previewRef,
+      }
+    })
+    return { ...turn, images: lightImages }
+  })
+
+  const lightPostcards = state.outing.postcards.map((card) => {
+    if (!card.imageDataUrl || card.imageDataUrl.startsWith(MEDIA_REF_PREFIX)) return card
+    const key = `postcard:${card.id}`
+    mediaEntries.set(key, card.imageDataUrl)
+    return {
+      ...card,
+      imageDataUrl: `${MEDIA_REF_PREFIX}${key}`,
+    }
+  })
+
+  return {
+    lightState: {
+      ...state,
+      turns: lightTurns,
+      outing: {
+        ...state.outing,
+        postcards: lightPostcards,
+      },
+    },
+    mediaEntries,
+  }
+}
+
+/**
+ * Collects all media reference keys present in a dehydrated state snapshot.
+ */
+export function collectMediaRefKeys(state: Partial<PetAppState>): string[] {
+  const keys: string[] = []
+  for (const turn of state.turns ?? []) {
+    for (const img of turn.images ?? []) {
+      if (img.base64?.startsWith(MEDIA_REF_PREFIX)) {
+        keys.push(img.base64.slice(MEDIA_REF_PREFIX.length))
+      }
+      if (img.previewUrl?.startsWith(MEDIA_REF_PREFIX)) {
+        keys.push(img.previewUrl.slice(MEDIA_REF_PREFIX.length))
+      }
+    }
+  }
+  for (const card of state.outing?.postcards ?? []) {
+    if (card.imageDataUrl?.startsWith(MEDIA_REF_PREFIX)) {
+      keys.push(card.imageDataUrl.slice(MEDIA_REF_PREFIX.length))
+    }
+  }
+  return keys
+}
+
+/**
+ * Restores media references back into full in-memory strings.
+ * Seamlessly preserves legacy inline base64 / dataURL values when no ref prefix is present.
+ */
+export function hydrateStateMedia(
+  state: PetAppState,
+  mediaMap: Map<string, string>
+): PetAppState {
+  const hydratedTurns = state.turns.map((turn) => {
+    if (!turn.images || turn.images.length === 0) return turn
+    const hydratedImages = turn.images.map((img) => {
+      const base64 = img.base64.startsWith(MEDIA_REF_PREFIX)
+        ? (mediaMap.get(img.base64.slice(MEDIA_REF_PREFIX.length)) ?? '')
+        : img.base64
+      let previewUrl = img.previewUrl
+      if (previewUrl === MEDIA_RECONSTRUCT_PREVIEW) {
+        previewUrl = base64 ? `data:${img.mimeType};base64,${base64}` : ''
+      } else if (previewUrl.startsWith(MEDIA_REF_PREFIX)) {
+        previewUrl = mediaMap.get(previewUrl.slice(MEDIA_REF_PREFIX.length)) ?? ''
+      }
+      return { ...img, base64, previewUrl }
+    })
+    return { ...turn, images: hydratedImages }
+  })
+
+  const hydratedPostcards = state.outing.postcards.map((card) => {
+    if (!card.imageDataUrl.startsWith(MEDIA_REF_PREFIX)) return card
+    const key = card.imageDataUrl.slice(MEDIA_REF_PREFIX.length)
+    return {
+      ...card,
+      imageDataUrl: mediaMap.get(key) ?? '',
+    }
+  })
+
+  return {
+    ...state,
+    turns: hydratedTurns,
+    outing: {
+      ...state.outing,
+      postcards: hydratedPostcards,
+    },
+  }
+}
+
+export function resetStorageCacheForTests(): void {
+  cachedDbPromise = null
+  persistedMediaKeys.clear()
+  gcCounter = 0
+}
+
 function openDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null)
-  return new Promise((resolve) => {
+  if (cachedDbPromise) return cachedDbPromise
+
+  cachedDbPromise = new Promise((resolve) => {
     try {
-      const req = indexedDB.open(DB_NAME, 1)
+      const req = indexedDB.open(DB_NAME, DB_VERSION)
       req.onupgradeneeded = () => {
         const db = req.result
         if (!db.objectStoreNames.contains(STORE_NAME)) {
           db.createObjectStore(STORE_NAME)
         }
+        if (!db.objectStoreNames.contains(MEDIA_STORE_NAME)) {
+          db.createObjectStore(MEDIA_STORE_NAME)
+        }
       }
-      req.onsuccess = () => resolve(req.result)
-      req.onerror = () => resolve(null)
+      req.onsuccess = () => {
+        const db = req.result
+        db.onclose = () => {
+          cachedDbPromise = null
+          persistedMediaKeys.clear()
+        }
+        db.onversionchange = () => {
+          db.close()
+          cachedDbPromise = null
+          persistedMediaKeys.clear()
+        }
+        resolve(db)
+      }
+      req.onerror = () => {
+        cachedDbPromise = null
+        resolve(null)
+      }
     } catch {
+      cachedDbPromise = null
       resolve(null)
     }
   })
+  return cachedDbPromise
 }
 
 export function loadPetStateSyncFallback(): PetAppState {
@@ -203,14 +364,38 @@ export async function loadPetStateAsync(): Promise<PetAppState> {
   const db = await openDb()
   if (db) {
     try {
+      const hasMediaStore = db.objectStoreNames.contains(MEDIA_STORE_NAME)
+      const storeNames = hasMediaStore ? [STORE_NAME, MEDIA_STORE_NAME] : [STORE_NAME]
       const persisted = await new Promise<Partial<PetAppState> | null>((resolve) => {
-        const tx = db.transaction(STORE_NAME, 'readonly')
+        const tx = db.transaction(storeNames, 'readonly')
         const req = tx.objectStore(STORE_NAME).get(STATE_KEY)
         req.onsuccess = () => resolve((req.result as Partial<PetAppState>) ?? null)
         req.onerror = () => resolve(null)
       })
+
       if (persisted) {
-        return mergeWithDefaults(persisted)
+        const merged = mergeWithDefaults(persisted)
+        const refKeys = collectMediaRefKeys(merged)
+        if (hasMediaStore && refKeys.length > 0) {
+          const mediaMap = await new Promise<Map<string, string>>((resolve) => {
+            const out = new Map<string, string>()
+            const tx = db.transaction(MEDIA_STORE_NAME, 'readonly')
+            const store = tx.objectStore(MEDIA_STORE_NAME)
+            for (const key of refKeys) {
+              const req = store.get(key)
+              req.onsuccess = () => {
+                if (typeof req.result === 'string') {
+                  out.set(key, req.result)
+                  persistedMediaKeys.add(key)
+                }
+              }
+            }
+            tx.oncomplete = () => resolve(out)
+            tx.onerror = () => resolve(out)
+          })
+          return hydrateStateMedia(merged, mediaMap)
+        }
+        return merged
       }
     } catch {
       // fall through to legacy localStorage
@@ -222,6 +407,7 @@ export async function loadPetStateAsync(): Promise<PetAppState> {
 export async function savePetStateAsync(state: PetAppState): Promise<void> {
   const cleanState: PetAppState = {
     ...state,
+    version: CURRENT_VERSION,
     turns: state.turns.filter((t) => !t.isPending).slice(-120),
     sleep: {
       ...state.sleep,
@@ -239,6 +425,51 @@ export async function savePetStateAsync(state: PetAppState): Promise<void> {
   const db = await openDb()
   if (db) {
     try {
+      const hasMediaStore = db.objectStoreNames.contains(MEDIA_STORE_NAME)
+      if (hasMediaStore) {
+        const { lightState, mediaEntries } = dehydrateStateMedia(cleanState)
+        const newKeysToWrite: Array<[string, string]> = []
+        for (const [k, v] of mediaEntries.entries()) {
+          if (!persistedMediaKeys.has(k)) {
+            newKeysToWrite.push([k, v])
+          }
+        }
+
+        const shouldGc =
+          persistedMediaKeys.size > mediaEntries.size || (++gcCounter % 20 === 0)
+
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction([STORE_NAME, MEDIA_STORE_NAME], 'readwrite')
+          const stateStore = tx.objectStore(STORE_NAME)
+          const mediaStore = tx.objectStore(MEDIA_STORE_NAME)
+
+          for (const [k, v] of newKeysToWrite) {
+            mediaStore.put(v, k)
+          }
+
+          if (shouldGc) {
+            const keysReq = mediaStore.getAllKeys()
+            keysReq.onsuccess = () => {
+              for (const rawKey of keysReq.result) {
+                const key = String(rawKey)
+                if (!mediaEntries.has(key)) {
+                  mediaStore.delete(key)
+                  persistedMediaKeys.delete(key)
+                }
+              }
+            }
+          }
+
+          stateStore.put(lightState, STATE_KEY)
+          tx.oncomplete = () => {
+            for (const [k] of newKeysToWrite) persistedMediaKeys.add(k)
+            resolve()
+          }
+          tx.onerror = () => reject(tx.error)
+        })
+        return
+      }
+
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(STORE_NAME, 'readwrite')
         tx.objectStore(STORE_NAME).put(cleanState, STATE_KEY)
@@ -269,12 +500,18 @@ export async function savePetStateAsync(state: PetAppState): Promise<void> {
 }
 
 export async function clearPetStorageAsync(): Promise<void> {
+  persistedMediaKeys.clear()
   const db = await openDb()
   if (db) {
     try {
+      const hasMediaStore = db.objectStoreNames.contains(MEDIA_STORE_NAME)
+      const stores = hasMediaStore ? [STORE_NAME, MEDIA_STORE_NAME] : [STORE_NAME]
       await new Promise<void>((resolve) => {
-        const tx = db.transaction(STORE_NAME, 'readwrite')
+        const tx = db.transaction(stores, 'readwrite')
         tx.objectStore(STORE_NAME).delete(STATE_KEY)
+        if (hasMediaStore) {
+          tx.objectStore(MEDIA_STORE_NAME).clear()
+        }
         tx.oncomplete = () => resolve()
         tx.onerror = () => resolve()
       })

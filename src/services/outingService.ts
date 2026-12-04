@@ -91,7 +91,7 @@ export const OUTING_SPOTS: OutingSpot[] = [
     name: '社區小公園長椅下',
     vibe: '樹影一閃一閃的，有麻雀在前面跳來跳去',
     souvenirEmoji: '🪶',
-    souvenirName: '小小一跟麻雀羽毛',
+    souvenirName: '小小一根麻雀羽毛',
     palette: {
       skyTop: '#8CC9D8',
       skyMid: '#C6E7DE',

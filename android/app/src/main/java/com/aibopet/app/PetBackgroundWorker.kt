@@ -43,9 +43,9 @@ class PetBackgroundWorker(
         val prefs = applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val petName = prefs.getString("petName", "Aibo") ?: "Aibo"
         val ownerName = prefs.getString("ownerName", "你") ?: "你"
-        val bondStage = prefs.getString("bondStage", "shy") ?: "shy"
+        val bondStage = PetStageRules.normalizeStage(prefs.getString("bondStage", "shy"))
         val provider = prefs.getString("provider", "gemini") ?: "gemini"
-        val apiKey = prefs.getString("apiKey", "")?.trim() ?: ""
+        val apiKey = PetSecretStore.loadApiKey(applicationContext)
         val model = prefs.getString("model", "gemini-2.5-flash-lite") ?: "gemini-2.5-flash-lite"
         val baseUrl = prefs.getString("baseUrl", "https://generativelanguage.googleapis.com")
             ?: "https://generativelanguage.googleapis.com"
@@ -87,9 +87,9 @@ class PetBackgroundWorker(
             null
         }
 
-        val finalMessage = aiText?.takeIf { it.isNotBlank() } ?: buildFallbackMessage(
+        val finalMessage = aiText?.takeIf { it.isNotBlank() } ?: PetStageRules.buildPushFallbackMessage(
             ownerName = ownerName,
-            bondStage = bondStage,
+            stage = bondStage,
             sleepHint = liveSleepHint,
             slot = slot,
         )
@@ -155,15 +155,6 @@ class PetBackgroundWorker(
         }
     }
 
-    private fun stageToneDesc(bondStage: String): String {
-        return when (bondStage) {
-            "warming", "curious" -> "有點好奇、慢慢放鬆、偶爾試探"
-            "cozy" -> "熟起來、自然撒嬌、會輕輕惦記對方"
-            "close" -> "很親近黏人、帶一點小傲嬌嘴硬心軟"
-            else -> "剛來到新環境、害羞怕生、講話簡短輕聲"
-        }
-    }
-
     private fun callAiForPush(
         provider: String,
         apiKey: String,
@@ -171,7 +162,7 @@ class PetBackgroundWorker(
         baseUrl: String,
         petName: String,
         ownerName: String,
-        bondStage: String,
+        bondStage: BondStage,
         sleepHint: String,
         weatherHint: String,
         slot: String,
@@ -186,7 +177,7 @@ class PetBackgroundWorker(
             if (weatherHint.isNotBlank()) append("（天氣：$weatherHint）")
         }
         val prompt =
-            "你是養在對方手機裡的小寵物「$petName」，語氣像小貓般自然真實，現在熟度狀態：${stageToneDesc(bondStage)}。" +
+            "你是養在對方手機裡的小寵物「$petName」，語氣像小貓般自然真實，現在熟度狀態：${PetStageRules.toneDescription(bondStage)}。" +
                 "稱呼對方「$ownerName」。$extra\n" +
                 "請寫一則手機通知欄的「$timeDesc」。規則：台灣繁體中文口語、10到26字、像傳LINE一樣自然、不加引號與標籤，直接輸出正文。"
 
@@ -280,44 +271,6 @@ class PetBackgroundWorker(
             BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
         } finally {
             conn.disconnect()
-        }
-    }
-
-    private fun buildFallbackMessage(
-        ownerName: String,
-        bondStage: String,
-        sleepHint: String,
-        slot: String,
-    ): String {
-        val who = if (ownerName == "你") "" else ownerName
-        if (sleepHint.isNotBlank() && slot == "morning") {
-            return when (bondStage) {
-                "close" -> "早安$who，看到你昨晚睡得還行，起來記得喝口水。"
-                "cozy" -> "早安呀$who，醒了的話跟我說一聲。"
-                else -> "……早安。睡得還好嗎？"
-            }
-        }
-        return when (bondStage) {
-            "close" -> when (slot) {
-                "morning" -> "起來沒$who？我都在旁邊等一下了喔。"
-                "night" -> "不准再滑手機了，快去窩被子，我陪你。"
-                else -> "喂，忙完了沒？過來摸我一下啦。"
-            }
-            "cozy" -> when (slot) {
-                "morning" -> "早安呀$who，今天也要順順的喔。"
-                "night" -> "晚一點了，想睡的話可以開陪睡模式喔。"
-                else -> "剛剛晃來晃去，順便探頭看看你在幹嘛。"
-            }
-            "warming", "curious" -> when (slot) {
-                "morning" -> "早安……今天天氣不知道好不好。"
-                "night" -> "好像有點晚了，記得早點休息喔。"
-                else -> "欸，你現在在忙嗎？"
-            }
-            else -> when (slot) {
-                "morning" -> "……早安。"
-                "night" -> "……晚安，早點睡。"
-                else -> "……我坐在角落看看你。"
-            }
         }
     }
 

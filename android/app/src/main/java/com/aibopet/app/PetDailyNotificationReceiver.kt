@@ -35,13 +35,24 @@ class PetDailyNotificationReceiver : BroadcastReceiver() {
 
         // If Android Doze / OEM battery saver delays a scheduled daily reminder by more than 75 minutes,
         // silently skip posting the stale message (e.g. never fire "中午吃飯了嗎" at 5 PM) and re-align tomorrow.
-        private const val MAX_STALE_DELAY_MS = 75L * 60L * 1000L
+        const val MAX_STALE_DELAY_MS = 75L * 60L * 1000L
 
         private val DEFAULT_DAILY_IDS = intArrayOf(8101, 8102, 8103)
 
-        fun computeNextTriggerMillis(hour: Int, minute: Int, forceTomorrow: Boolean = false): Long {
-            val now = Calendar.getInstance()
+        fun isStaleDelivery(expectedAtMs: Long, nowMs: Long, isTest: Boolean = false): Boolean {
+            if (isTest || expectedAtMs <= 0L) return false
+            return (nowMs - expectedAtMs) > MAX_STALE_DELAY_MS
+        }
+
+        fun computeNextTriggerMillis(
+            hour: Int,
+            minute: Int,
+            forceTomorrow: Boolean = false,
+            nowMillis: Long = System.currentTimeMillis(),
+        ): Long {
+            val now = Calendar.getInstance().apply { timeInMillis = nowMillis }
             val target = Calendar.getInstance().apply {
+                timeInMillis = nowMillis
                 set(Calendar.HOUR_OF_DAY, hour.coerceIn(0, 23))
                 set(Calendar.MINUTE, minute.coerceIn(0, 59))
                 set(Calendar.SECOND, 0)
@@ -213,7 +224,7 @@ class PetDailyNotificationReceiver : BroadcastReceiver() {
 
         // Staleness guard: drop severely delayed alarms so lunch/night messages never arrive hours off-schedule
         val nowMs = System.currentTimeMillis()
-        if (!isTest && expectedAtMs > 0L && (nowMs - expectedAtMs) > MAX_STALE_DELAY_MS) {
+        if (isStaleDelivery(expectedAtMs = expectedAtMs, nowMs = nowMs, isTest = isTest)) {
             return
         }
 

@@ -1,0 +1,300 @@
+import {
+  type Dispatch,
+  type MutableRefObject,
+  type SetStateAction,
+  useCallback,
+  useEffect,
+  useState,
+} from 'react'
+import { generatePetReply } from '../services/aiClient'
+import { getBondStage } from '../services/bondStages'
+import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
+import { selectMemoriesForTurn } from '../services/hippocampus'
+import { isDuplicateMemory, observeTurnInBackground } from '../services/memoryObserver'
+import { extractLikedVoicePairs } from '../services/promptBuilder'
+import { inferExpressionFromReply } from '../services/replyParser'
+import { runSearchSidecar, shouldRunSearchSidecar } from '../services/searchSidecar'
+import { getMinimalSleepHint } from '../services/sleepService'
+import { speakPetText, stopPetSpeech, subscribeLipSync } from '../services/ttsService'
+import { getMinimalWeatherHint } from '../services/weatherService'
+import type { ChatImage, ChatTurn, MemoryNote, PetAppState } from '../types/pet'
+import { uid } from '../utils/id'
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms))
+}
+
+interface UsePetChatParams {
+  stateRef: MutableRefObject<PetAppState>
+  setState: Dispatch<SetStateAction<PetAppState>>
+  showToast: (text: string) => void
+  applyBondGain: (delta: number, extraPatch?: Partial<PetAppState['pet']>) => void
+  triggerLevelUpCelebration: (petName: string, stageTitle: string) => void
+}
+
+/**
+ * Manages chat turns, search sidecar, hippocampus recall, multi-bubble pacing,
+ * background memory observer, organic voice starring, and TTS lip-sync playback.
+ */
+export function usePetChat({
+  stateRef,
+  setState,
+  showToast,
+  applyBondGain,
+  triggerLevelUpCelebration,
+}: UsePetChatParams) {
+  const [isReplying, setIsReplying] = useState(false)
+  const [isSearching, setIsSearching] = useState(false)
+  const [speakingTurnId, setSpeakingTurnId] = useState<string | null>(null)
+
+  useEffect(() => {
+    return subscribeLipSync((_mouth, speaking, turnId) => {
+      setSpeakingTurnId(speaking ? turnId : null)
+    })
+  }, [])
+
+  useEffect(() => {
+    return () => {
+      stopPetSpeech()
+    }
+  }, [])
+
+  const handleToggleLikeTurn = useCallback(
+    (turnId: string) => {
+      setState((prev) => {
+        const target = prev.turns.find((t) => t.id === turnId)
+        if (!target) return prev
+        const nextLiked = !target.liked
+        if (nextLiked) showToast('★ 已記住這句自然語氣')
+        return {
+          ...prev,
+          turns: prev.turns.map((t) => (t.id === turnId ? { ...t, liked: nextLiked } : t)),
+        }
+      })
+    },
+    [setState, showToast]
+  )
+
+  const handleSpeakTurn = useCallback(
+    (turnId: string, text: string) => {
+      const s = stateRef.current.settings
+      const ok = speakPetText(text, { rate: s.ttsRate, pitch: s.ttsPitch, turnId })
+      if (!ok) showToast('這個裝置暫時無法朗讀語音')
+    },
+    [showToast, stateRef]
+  )
+
+  const handleSend = useCallback(
+    async (rawText: string, images: ChatImage[], forceSearch: boolean) => {
+      const text = rawText.trim()
+      if ((!text && images.length === 0) || isReplying) return
+
+      const snap = stateRef.current
+      const now = Date.now()
+      const touchHint = snap.pet.pendingTouchHint
+
+      const userTurn: ChatTurn = {
+        id: uid('u'),
+        role: 'user',
+        bubbles: text ? [text] : [],
+        images: images.length > 0 ? images : undefined,
+        createdAt: now,
+        actionNote: touchHint ? touchHint.replace(/^對方/, '你') : undefined,
+      }
+
+      const assistantId = uid('a')
+      const assistantPlaceholder: ChatTurn = {
+        id: assistantId,
+        role: 'assistant',
+        bubbles: [],
+        createdAt: now + 1,
+        isPending: true,
+      }
+
+      const turnsForModel = [...snap.turns, userTurn]
+
+      const todayKey = getDateKeyForTimestamp(now)
+      setState((prev) => ({
+        ...prev,
+        pet: { ...prev.pet, pendingTouchHint: null, lastInteractionAt: now },
+        turns: [...prev.turns, userTurn, assistantPlaceholder],
+        dailyLogs: updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
+          ...cur,
+          chatCount: cur.chatCount + 1,
+          photosShared: cur.photosShared + images.length,
+        })),
+      }))
+      setIsReplying(true)
+
+      try {
+        const recall = await selectMemoriesForTurn({
+          memories: snap.memories,
+          queryText: text,
+          settings: snap.settings,
+          coreLimit: 6,
+          recalledLimit: 3,
+        })
+
+        const weatherHint = getMinimalWeatherHint(snap.weather, text)
+        const sleepHint = getMinimalSleepHint(snap.sleep, text, now)
+        const likedVoicePairs = extractLikedVoicePairs(snap.turns, 2)
+
+        let searchFact = ''
+        if (text && shouldRunSearchSidecar(text, forceSearch)) {
+          setIsSearching(true)
+          try {
+            const fact = await runSearchSidecar(text, snap.settings)
+            if (fact) searchFact = fact
+          } finally {
+            setIsSearching(false)
+          }
+        }
+
+        const petForTurn =
+          snap.outing.activeTrip && !snap.pet.pendingTouchHint
+            ? {
+                ...snap.pet,
+                pendingTouchHint: `你正背小背包在「${snap.outing.activeTrip.spotName}」散步，邊走邊回對方`,
+              }
+            : snap.pet
+
+        const replyRes = await generatePetReply({
+          settings: snap.settings,
+          pet: petForTurn,
+          memories: snap.memories,
+          coreMemories: recall.core,
+          recalledMemories: recall.recalled,
+          likedVoicePairs,
+          weatherHint,
+          sleepHint,
+          searchFact,
+          turns: turnsForModel,
+        })
+
+        if (replyRes.fellBackFrom) {
+          showToast(`免費額度滿了，已暫時切換為 ${replyRes.modelUsed} 繼續陪你`)
+        }
+
+        const bubbles = replyRes.bubbles
+        const fullReply = bubbles.join(' ')
+        const expr = inferExpressionFromReply(fullReply, text)
+
+        for (let i = 0; i < bubbles.length; i++) {
+          if (i > 0) {
+            const delay = Math.min(950, Math.max(460, bubbles[i].length * 28))
+            await sleep(delay)
+          }
+          const isLast = i === bubbles.length - 1
+          const visibleBubbles = bubbles.slice(0, i + 1)
+
+          setState((prev) => ({
+            ...prev,
+            pet: {
+              ...prev.pet,
+              activeExpression: expr,
+              ...(isLast ? { totalChats: prev.pet.totalChats + 1, lastInteractionAt: Date.now() } : {}),
+            },
+            turns: prev.turns.map((t) =>
+              t.id === assistantId
+                ? {
+                    ...t,
+                    bubbles: visibleBubbles,
+                    isPending: !isLast,
+                    createdAt: Date.now(),
+                  }
+                : t
+            ),
+          }))
+        }
+
+        const latestSettings = stateRef.current.settings
+        if (latestSettings.ttsEnabled && latestSettings.ttsAutoSpeak && fullReply.trim()) {
+          speakPetText(fullReply, {
+            rate: latestSettings.ttsRate,
+            pitch: latestSettings.ttsPitch,
+            turnId: assistantId,
+          })
+        }
+
+        if (text) {
+          void observeTurnInBackground({
+            settings: snap.settings,
+            userText: text,
+            petReply: fullReply,
+            existingMemories: snap.memories,
+            currentOwnerName: snap.pet.ownerName,
+          }).then((obs) => {
+            setState((prev) => {
+              const beforeStage = getBondStage(prev.pet.bond)
+              const nextBond = prev.pet.bond + obs.bondDelta
+              const afterStage = getBondStage(nextBond)
+              const leveledUp = afterStage.level > beforeStage.level
+              if (leveledUp) {
+                triggerLevelUpCelebration(prev.pet.name, afterStage.title)
+              }
+
+              const addedMemories: MemoryNote[] = []
+              for (const item of obs.newMemories) {
+                if (!isDuplicateMemory(item.text, [...prev.memories, ...addedMemories])) {
+                  addedMemories.push({
+                    id: uid('mem'),
+                    text: item.text,
+                    createdAt: Date.now(),
+                    source: 'auto',
+                    tier: prev.memories.length + addedMemories.length < 6 ? 'core' : 'archival',
+                    embedding: item.embedding,
+                    embeddingModel: item.embeddingModel,
+                  })
+                }
+              }
+
+              const logDayKey = getDateKeyForTimestamp(Date.now())
+              return {
+                ...prev,
+                pet: {
+                  ...prev.pet,
+                  bond: nextBond,
+                  ownerName: obs.detectedOwnerName || prev.pet.ownerName,
+                },
+                memories:
+                  addedMemories.length > 0 ? [...addedMemories, ...prev.memories] : prev.memories,
+                dailyLogs: leveledUp
+                  ? updateDailyLogMap(prev.dailyLogs, logDayKey, (cur) => ({
+                      ...cur,
+                      stageUpTo: afterStage.level as 2 | 3 | 4,
+                    }))
+                  : prev.dailyLogs,
+              }
+            })
+          })
+        } else if (images.length > 0) {
+          applyBondGain(2)
+        }
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : '好像斷線了，待會再試一次看看。'
+        setState((prev) => ({
+          ...prev,
+          turns: prev.turns.map((t) =>
+            t.id === assistantId
+              ? { ...t, bubbles: [errMsg], isPending: false, isError: true }
+              : t
+          ),
+        }))
+      } finally {
+        setIsSearching(false)
+        setIsReplying(false)
+      }
+    },
+    [applyBondGain, isReplying, setState, showToast, stateRef, triggerLevelUpCelebration]
+  )
+
+  return {
+    isReplying,
+    isSearching,
+    speakingTurnId,
+    handleSend,
+    handleSpeakTurn,
+    handleToggleLikeTurn,
+    stopPetSpeech,
+  }
+}

@@ -35,23 +35,6 @@ class PetUpdaterPlugin : Plugin() {
             "https://github.com/aaa7724998-eng/aibo-pet/releases/download/latest-apk/latest-version.json"
         private const val DEFAULT_APK_URL =
             "https://github.com/aaa7724998-eng/aibo-pet/releases/download/latest-apk/aibo-pet.apk"
-        private val ALLOWED_HOSTS = setOf(
-            "github.com",
-            "objects.githubusercontent.com",
-            "release-assets.githubusercontent.com",
-            "raw.githubusercontent.com",
-        )
-    }
-
-    private fun validateTrustedUpdateUrl(urlStr: String) {
-        val parsed = URL(urlStr)
-        if (!parsed.protocol.equals("https", ignoreCase = true)) {
-            throw Exception("僅允許透過 HTTPS 下載官方更新")
-        }
-        val host = parsed.host.lowercase(Locale.US)
-        if (host !in ALLOWED_HOSTS) {
-            throw Exception("拒絕不受信任的更新網域：$host")
-        }
     }
 
     private fun readInstalledVersion(): Pair<Long, String> {
@@ -82,18 +65,18 @@ class PetUpdaterPlugin : Plugin() {
         val metaUrl = call.getString("metaUrl") ?: DEFAULT_META_URL
         scope.launch {
             try {
-                validateTrustedUpdateUrl(metaUrl)
+                UpdateUrlValidator.validateTrustedUpdateUrl(metaUrl)
                 val (curCode, curName) = readInstalledVersion()
                 val text = httpGetTextFollowingRedirects("$metaUrl?t=${System.currentTimeMillis()}")
                 val json = JSONObject(text)
                 val latestCode = json.optLong("versionCode", curCode)
                 val latestName = json.optString("versionName", curName)
                 val apkUrl = json.optString("apkUrl", DEFAULT_APK_URL).ifBlank { DEFAULT_APK_URL }
-                val sha256 = json.optString("sha256", "").trim().lowercase(Locale.US)
+                val sha256 = UpdateUrlValidator.requireValidSha256(json.optString("sha256", ""))
                 val notes = json.optString("notes", "")
                 val publishedAt = json.optString("publishedAt", "")
 
-                validateTrustedUpdateUrl(apkUrl)
+                UpdateUrlValidator.validateTrustedUpdateUrl(apkUrl)
 
                 call.resolve(
                     JSObject()
@@ -116,10 +99,11 @@ class PetUpdaterPlugin : Plugin() {
     @PluginMethod
     fun downloadAndInstall(call: PluginCall) {
         val apkUrl = call.getString("apkUrl")?.takeIf { it.isNotBlank() } ?: DEFAULT_APK_URL
-        val expectedSha256 = call.getString("expectedSha256")?.trim()?.lowercase(Locale.US) ?: ""
+        val expectedSha256: String
 
         try {
-            validateTrustedUpdateUrl(apkUrl)
+            UpdateUrlValidator.validateTrustedUpdateUrl(apkUrl)
+            expectedSha256 = UpdateUrlValidator.requireValidSha256(call.getString("expectedSha256"))
         } catch (e: Exception) {
             call.reject("下載更新失敗：${e.message}")
             return
@@ -185,14 +169,12 @@ class PetUpdaterPlugin : Plugin() {
                     conn.disconnect()
                 }
 
-                if (expectedSha256.isNotEmpty()) {
-                    val actualSha256 = digest.digest().joinToString("") { b ->
-                        String.format(Locale.US, "%02x", b)
-                    }
-                    if (!actualSha256.equals(expectedSha256, ignoreCase = true)) {
-                        outFile.delete()
-                        throw Exception("APK 完整性校驗失敗（SHA-256 不符），已取消安裝")
-                    }
+                val actualSha256 = digest.digest().joinToString("") { b ->
+                    String.format(Locale.US, "%02x", b)
+                }
+                if (!actualSha256.equals(expectedSha256, ignoreCase = true)) {
+                    outFile.delete()
+                    throw Exception("APK 完整性校驗失敗（SHA-256 不符），已取消安裝")
                 }
 
                 val apkUri = FileProvider.getUriForFile(
@@ -217,7 +199,7 @@ class PetUpdaterPlugin : Plugin() {
     private fun openFollowingRedirects(urlStr: String, maxRedirects: Int = 6): HttpURLConnection {
         var currentUrl = urlStr
         repeat(maxRedirects) {
-            validateTrustedUpdateUrl(currentUrl)
+            UpdateUrlValidator.validateTrustedUpdateUrl(currentUrl)
             val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 connectTimeout = 15000

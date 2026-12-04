@@ -1,28 +1,11 @@
 package com.aibopet.app
 
 import android.Manifest
-import android.annotation.SuppressLint
-import android.content.ClipData
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.location.Location
-import android.location.LocationListener
-import android.location.LocationManager
 import android.net.Uri
 import android.os.Build
-import android.os.Bundle
-import android.os.CancellationSignal
-import android.os.Environment
-import android.os.Handler
-import android.os.Looper
-import android.provider.MediaStore
 import android.provider.Settings
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
-import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
 import androidx.work.Constraints
 import androidx.work.Data
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -38,13 +21,9 @@ import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
-import java.io.File
-import java.nio.charset.StandardCharsets
 import java.time.Duration
 import java.time.LocalDateTime
-import java.util.Locale
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 
 @CapacitorPlugin(
     name = "PetBackground",
@@ -63,10 +42,17 @@ class PetBackgroundPlugin : Plugin() {
     private val workMorning = "aibo_pet_bg_ai_morning"
     private val workNight = "aibo_pet_bg_ai_night"
 
-    private var tts: TextToSpeech? = null
-    @Volatile
-    private var ttsReady: Boolean = false
-    private var pendingTtsSpeech: Triple<String, Float, Float>? = null
+    private var ttsHelper: PetTtsHelper? = null
+
+    private fun getOrCreateTts(): PetTtsHelper {
+        val existing = ttsHelper
+        if (existing != null) return existing
+        val created = PetTtsHelper(context) { speaking ->
+            notifyListeners("ttsState", JSObject().put("speaking", speaking))
+        }
+        ttsHelper = created
+        return created
+    }
 
     @PluginMethod
     fun getStatus(call: PluginCall) {
@@ -101,16 +87,7 @@ class PetBackgroundPlugin : Plugin() {
         }
         editor.apply()
 
-        if (PetOverlayService.isRunning) {
-            try {
-                val intent = Intent(context, PetOverlayService::class.java).apply {
-                    action = PetOverlayService.ACTION_UPDATE_PREFS
-                }
-                context.startService(intent)
-            } catch (_: Exception) {
-                // ignore
-            }
-        }
+        notifyOverlayPrefsChanged()
 
         val res = JSObject()
         res.put("overlayMode", prefs.getString(PetOverlayService.PREF_OVERLAY_MODE, "live2d") ?: "live2d")
@@ -122,31 +99,34 @@ class PetBackgroundPlugin : Plugin() {
     @PluginMethod
     fun syncConfig(call: PluginCall) {
         val prefs = context.getSharedPreferences(PetBackgroundWorker.PREFS_NAME, Context.MODE_PRIVATE)
+        val normalizedStage = PetStageRules.normalizeStage(call.getString("bondStage", "shy"))
         prefs.edit()
             .putString("petName", call.getString("petName", "Aibo") ?: "Aibo")
             .putString("ownerName", call.getString("ownerName", "你") ?: "你")
-            .putString("bondStage", call.getString("bondStage", "shy") ?: "shy")
-            .putInt("bondLevel", call.getInt("bondLevel", 1) ?: 1)
+            .putString("bondStage", normalizedStage.wireId)
+            .putInt("bondLevel", call.getInt("bondLevel", normalizedStage.level) ?: normalizedStage.level)
             .putString("provider", call.getString("provider", "gemini") ?: "gemini")
-            .putString("apiKey", call.getString("apiKey", "") ?: "")
             .putString("model", call.getString("model", "gemini-2.5-flash-lite") ?: "gemini-2.5-flash-lite")
             .putString("baseUrl", call.getString("baseUrl", "https://generativelanguage.googleapis.com") ?: "https://generativelanguage.googleapis.com")
             .putString("weatherHint", call.getString("weatherHint", "") ?: "")
             .putString("sleepHint", call.getString("sleepHint", "") ?: "")
             .apply()
 
-        if (PetOverlayService.isRunning) {
-            try {
-                val intent = Intent(context, PetOverlayService::class.java).apply {
-                    action = PetOverlayService.ACTION_UPDATE_PREFS
-                }
-                context.startService(intent)
-            } catch (_: Exception) {
-                // ignore
-            }
-        }
-
+        PetSecretStore.saveApiKey(context, call.getString("apiKey", "") ?: "")
+        notifyOverlayPrefsChanged()
         call.resolve(JSObject().put("synced", true))
+    }
+
+    private fun notifyOverlayPrefsChanged() {
+        if (!PetOverlayService.isRunning) return
+        try {
+            val intent = Intent(context, PetOverlayService::class.java).apply {
+                action = PetOverlayService.ACTION_UPDATE_PREFS
+            }
+            context.startService(intent)
+        } catch (_: Exception) {
+            // ignore
+        }
     }
 
     @PluginMethod
@@ -338,232 +318,37 @@ class PetBackgroundPlugin : Plugin() {
         call.resolve(JSObject().put("cancelled", true))
     }
 
-    private fun hasAnyLocationPermission(): Boolean {
-        val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        return fine || coarse
-    }
-
     @PluginMethod
     fun getCurrentLocation(call: PluginCall) {
-        if (!hasAnyLocationPermission() && getPermissionState("location") != PermissionState.GRANTED) {
+        if (!PetLocationHelper.hasAnyLocationPermission(context) &&
+            getPermissionState("location") != PermissionState.GRANTED
+        ) {
             requestPermissionForAlias("location", call, "locationPermissionCallback")
             return
         }
-        resolveCurrentLocation(call)
+        PetLocationHelper.resolveCurrentLocation(context, call)
     }
 
     @PermissionCallback
     private fun locationPermissionCallback(call: PluginCall) {
-        if (hasAnyLocationPermission()) {
-            resolveCurrentLocation(call)
+        if (PetLocationHelper.hasAnyLocationPermission(context)) {
+            PetLocationHelper.resolveCurrentLocation(context, call)
         } else {
             call.reject("尚未允許定位權限")
         }
     }
 
-    @SuppressLint("MissingPermission")
-    private fun resolveCurrentLocation(call: PluginCall) {
-        try {
-            val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
-            val providers = listOf(
-                LocationManager.GPS_PROVIDER,
-                LocationManager.NETWORK_PROVIDER,
-                LocationManager.PASSIVE_PROVIDER
-            )
-            var bestLast: Location? = null
-            for (p in providers) {
-                try {
-                    val loc = lm.getLastKnownLocation(p) ?: continue
-                    if (bestLast == null || loc.time > bestLast.time) {
-                        bestLast = loc
-                    }
-                } catch (_: Exception) {
-                    // ignore unavailable provider
-                }
-            }
-
-            val now = System.currentTimeMillis()
-            if (bestLast != null && (now - bestLast.time) < 15 * 60 * 1000L && bestLast.accuracy <= 1000f) {
-                call.resolve(
-                    JSObject()
-                        .put("lat", bestLast.latitude)
-                        .put("lon", bestLast.longitude)
-                        .put("accuracy", bestLast.accuracy.toDouble())
-                )
-                return
-            }
-
-            val activeProvider = when {
-                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
-                lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
-                else -> null
-            }
-
-            if (activeProvider == null) {
-                if (bestLast != null) {
-                    call.resolve(
-                        JSObject()
-                            .put("lat", bestLast.latitude)
-                            .put("lon", bestLast.longitude)
-                            .put("accuracy", bestLast.accuracy.toDouble())
-                    )
-                } else {
-                    call.reject("裝置尚未開啟定位服務")
-                }
-                return
-            }
-
-            val settled = AtomicBoolean(false)
-            val mainHandler = Handler(Looper.getMainLooper())
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val cancelSignal = CancellationSignal()
-                mainHandler.postDelayed({
-                    if (settled.compareAndSet(false, true)) {
-                        cancelSignal.cancel()
-                        if (bestLast != null) {
-                            call.resolve(
-                                JSObject()
-                                    .put("lat", bestLast.latitude)
-                                    .put("lon", bestLast.longitude)
-                                    .put("accuracy", bestLast.accuracy.toDouble())
-                            )
-                        } else {
-                            call.reject("取得 GPS 定位逾時")
-                        }
-                    }
-                }, 8000L)
-
-                lm.getCurrentLocation(activeProvider, cancelSignal, context.mainExecutor) { loc ->
-                    if (settled.compareAndSet(false, true)) {
-                        val picked = loc ?: bestLast
-                        if (picked != null) {
-                            call.resolve(
-                                JSObject()
-                                    .put("lat", picked.latitude)
-                                    .put("lon", picked.longitude)
-                                    .put("accuracy", picked.accuracy.toDouble())
-                            )
-                        } else {
-                            call.reject("暫時無法取得定位")
-                        }
-                    }
-                }
-            } else {
-                val listener = object : LocationListener {
-                    override fun onLocationChanged(loc: Location) {
-                        if (settled.compareAndSet(false, true)) {
-                            call.resolve(
-                                JSObject()
-                                    .put("lat", loc.latitude)
-                                    .put("lon", loc.longitude)
-                                    .put("accuracy", loc.accuracy.toDouble())
-                            )
-                        }
-                    }
-                    @Deprecated("Deprecated in Java")
-                    override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
-                }
-                mainHandler.postDelayed({
-                    if (settled.compareAndSet(false, true)) {
-                        try {
-                            lm.removeUpdates(listener)
-                        } catch (_: Exception) {}
-                        if (bestLast != null) {
-                            call.resolve(
-                                JSObject()
-                                    .put("lat", bestLast.latitude)
-                                    .put("lon", bestLast.longitude)
-                                    .put("accuracy", bestLast.accuracy.toDouble())
-                            )
-                        } else {
-                            call.reject("取得 GPS 定位逾時")
-                        }
-                    }
-                }, 8000L)
-                @Suppress("DEPRECATION")
-                lm.requestSingleUpdate(activeProvider, listener, Looper.getMainLooper())
-            }
-        } catch (e: Exception) {
-            call.reject("定位失敗：${e.message}")
-        }
-    }
-
     @PluginMethod
     fun exportImageFile(call: PluginCall) {
-        val rawName = (call.getString("filename") ?: "aibo-postcard.jpg").trim()
-        val safeName = rawName.replace(Regex("[^a-zA-Z0-9._\\-\\u4e00-\\u9fff]"), "_")
-            .ifBlank { "aibo-postcard.jpg" }
-        val base64 = (call.getString("base64") ?: "").substringAfter("base64,").trim()
-        val shouldShare = call.getBoolean("share", true) ?: true
-        if (base64.isEmpty()) {
-            call.reject("圖片內容為空")
-            return
-        }
         try {
-            val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
-            var savedLabel = ""
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val values = ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, safeName)
-                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/AiboPet")
-                    put(MediaStore.Images.Media.IS_PENDING, 1)
-                }
-                val resolver = context.contentResolver
-                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                if (uri != null) {
-                    resolver.openOutputStream(uri)?.use { out ->
-                        out.write(bytes)
-                        out.flush()
-                    }
-                    values.clear()
-                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
-                    resolver.update(uri, values, null, null)
-                    savedLabel = "相簿 / Pictures / AiboPet / $safeName"
-                }
-            } else {
-                val dir = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
-                if (dir != null) {
-                    if (!dir.exists()) dir.mkdirs()
-                    val outFile = File(dir, safeName)
-                    outFile.writeBytes(bytes)
-                    savedLabel = outFile.absolutePath
-                }
-            }
-
-            var didShare = false
-            if (shouldShare) {
-                val exportDir = File(context.cacheDir, "exports")
-                if (!exportDir.exists()) exportDir.mkdirs()
-                val shareFile = File(exportDir, safeName)
-                shareFile.writeBytes(bytes)
-                val shareUri = FileProvider.getUriForFile(
-                    context,
-                    "${context.packageName}.fileprovider",
-                    shareFile
-                )
-                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "image/jpeg"
-                    putExtra(Intent.EXTRA_STREAM, shareUri)
-                    clipData = ClipData.newRawUri(safeName, shareUri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                val chooser = Intent.createChooser(shareIntent, "儲存或分享明信片").apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                val hostActivity = activity
-                if (hostActivity != null) hostActivity.startActivity(chooser) else context.startActivity(chooser)
-                didShare = true
-            }
-
-            call.resolve(
-                JSObject()
-                    .put("savedPath", savedLabel.ifBlank { safeName })
-                    .put("shared", didShare)
+            val res = PetExportHelper.exportImageFile(
+                context = context,
+                activity = activity,
+                rawName = call.getString("filename"),
+                rawBase64 = call.getString("base64") ?: "",
+                shouldShare = call.getBoolean("share", true) ?: true
             )
+            call.resolve(res)
         } catch (e: Exception) {
             call.reject("儲存明信片失敗：${e.message}")
         }
@@ -571,207 +356,39 @@ class PetBackgroundPlugin : Plugin() {
 
     @PluginMethod
     fun exportTextFile(call: PluginCall) {
-        val rawName = (call.getString("filename") ?: "aibo-pet-backup.json").trim()
-        val safeName = rawName.replace(Regex("[^a-zA-Z0-9._\\-\\u4e00-\\u9fff]"), "_")
-            .ifBlank { "aibo-pet-backup.json" }
-        val content = call.getString("content") ?: ""
-        val mimeType = (call.getString("mimeType") ?: "application/json")
-            .substringBefore(';')
-            .trim()
-            .ifBlank { "application/json" }
-        val shouldShare = call.getBoolean("share", true) ?: true
-
         try {
-            val bytes = content.toByteArray(StandardCharsets.UTF_8)
-            var savedLabel = ""
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val values = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, safeName)
-                    put(MediaStore.Downloads.MIME_TYPE, mimeType)
-                    put(
-                        MediaStore.Downloads.RELATIVE_PATH,
-                        Environment.DIRECTORY_DOWNLOADS + "/AiboPet"
-                    )
-                    put(MediaStore.Downloads.IS_PENDING, 1)
-                }
-                val resolver = context.contentResolver
-                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                if (uri != null) {
-                    resolver.openOutputStream(uri)?.use { out ->
-                        out.write(bytes)
-                        out.flush()
-                    }
-                    values.clear()
-                    values.put(MediaStore.Downloads.IS_PENDING, 0)
-                    resolver.update(uri, values, null, null)
-                    savedLabel = "下載 / AiboPet / $safeName"
-                }
-            } else {
-                val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-                if (dir != null) {
-                    if (!dir.exists()) dir.mkdirs()
-                    val outFile = File(dir, safeName)
-                    outFile.writeBytes(bytes)
-                    savedLabel = outFile.absolutePath
-                }
-            }
-
-            var didShare = false
-            if (shouldShare) {
-                val exportDir = File(context.cacheDir, "exports")
-                if (!exportDir.exists()) exportDir.mkdirs()
-                val shareFile = File(exportDir, safeName)
-                shareFile.writeBytes(bytes)
-                val shareUri = FileProvider.getUriForFile(
-                    context,
-                    "${context.packageName}.fileprovider",
-                    shareFile
-                )
-                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = mimeType
-                    putExtra(Intent.EXTRA_STREAM, shareUri)
-                    putExtra(Intent.EXTRA_SUBJECT, safeName)
-                    clipData = ClipData.newRawUri(safeName, shareUri)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                val chooser = Intent.createChooser(shareIntent, "儲存或分享 $safeName").apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                }
-                val hostActivity = activity
-                if (hostActivity != null) {
-                    hostActivity.startActivity(chooser)
-                } else {
-                    context.startActivity(chooser)
-                }
-                didShare = true
-            }
-
-            call.resolve(
-                JSObject()
-                    .put("savedPath", savedLabel.ifBlank { safeName })
-                    .put("shared", didShare)
+            val res = PetExportHelper.exportTextFile(
+                context = context,
+                activity = activity,
+                rawName = call.getString("filename"),
+                content = call.getString("content") ?: "",
+                rawMimeType = call.getString("mimeType"),
+                shouldShare = call.getBoolean("share", true) ?: true
             )
+            call.resolve(res)
         } catch (e: Exception) {
             call.reject("匯出備份失敗：${e.message}")
         }
     }
 
-    private fun ensureTts() {
-        if (tts != null) return
-        try {
-            val engine = TextToSpeech(context.applicationContext) { status ->
-                if (status == TextToSpeech.SUCCESS) {
-                    val instance = tts ?: return@TextToSpeech
-                    val candidates = listOf(
-                        Locale.TAIWAN,
-                        Locale.TRADITIONAL_CHINESE,
-                        Locale.CHINESE
-                    )
-                    for (loc in candidates) {
-                        val res = instance.setLanguage(loc)
-                        if (res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED) {
-                            break
-                        }
-                    }
-                    instance.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                        override fun onStart(utteranceId: String?) {
-                            notifyListeners("ttsState", JSObject().put("speaking", true))
-                        }
-
-                        override fun onDone(utteranceId: String?) {
-                            notifyListeners("ttsState", JSObject().put("speaking", false))
-                        }
-
-                        @Deprecated("Deprecated in Java")
-                        override fun onError(utteranceId: String?) {
-                            notifyListeners("ttsState", JSObject().put("speaking", false))
-                        }
-
-                        override fun onError(utteranceId: String?, errorCode: Int) {
-                            notifyListeners("ttsState", JSObject().put("speaking", false))
-                        }
-                    })
-                    ttsReady = true
-                    val queued = pendingTtsSpeech
-                    pendingTtsSpeech = null
-                    if (queued != null) {
-                        performSpeak(instance, queued.first, queued.second, queued.third)
-                    }
-                } else {
-                    ttsReady = false
-                    pendingTtsSpeech = null
-                    notifyListeners("ttsState", JSObject().put("speaking", false))
-                }
-            }
-            tts = engine
-        } catch (_: Exception) {
-            ttsReady = false
-            pendingTtsSpeech = null
-        }
-    }
-
-    private fun performSpeak(engine: TextToSpeech, text: String, rate: Float, pitch: Float) {
-        try {
-            engine.setSpeechRate(rate.coerceIn(0.75f, 1.5f))
-            engine.setPitch(pitch.coerceIn(0.75f, 1.5f))
-            val utteranceId = "aibo_pet_tts_${System.currentTimeMillis()}"
-            engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-        } catch (_: Exception) {
-            notifyListeners("ttsState", JSObject().put("speaking", false))
-        }
-    }
-
     @PluginMethod
     fun speakTts(call: PluginCall) {
-        val text = (call.getString("text") ?: "").trim()
-        if (text.isEmpty()) {
-            call.resolve(JSObject().put("ok", false))
-            return
-        }
+        val text = call.getString("text") ?: ""
         val rate = call.getFloat("rate", 1.04f) ?: 1.04f
         val pitch = call.getFloat("pitch", 1.10f) ?: 1.10f
-
-        if (!ttsReady) {
-            pendingTtsSpeech = Triple(text, rate, pitch)
-        }
-        ensureTts()
-        val instance = tts
-        if (instance == null) {
-            pendingTtsSpeech = null
-            call.resolve(JSObject().put("ok", false))
-            return
-        }
-        if (ttsReady) {
-            pendingTtsSpeech = null
-            performSpeak(instance, text, rate, pitch)
-        }
-        call.resolve(JSObject().put("ok", true))
+        val ok = getOrCreateTts().speak(text, rate, pitch)
+        call.resolve(JSObject().put("ok", ok))
     }
 
     @PluginMethod
     fun stopTts(call: PluginCall) {
-        pendingTtsSpeech = null
-        try {
-            tts?.stop()
-        } catch (_: Exception) {
-            // ignore
-        }
-        notifyListeners("ttsState", JSObject().put("speaking", false))
+        ttsHelper?.stop()
         call.resolve(JSObject().put("stopped", true))
     }
 
     override fun handleOnDestroy() {
-        pendingTtsSpeech = null
-        ttsReady = false
-        try {
-            tts?.stop()
-            tts?.shutdown()
-        } catch (_: Exception) {
-            // ignore
-        }
-        tts = null
+        ttsHelper?.shutdown()
+        ttsHelper = null
         super.handleOnDestroy()
     }
 

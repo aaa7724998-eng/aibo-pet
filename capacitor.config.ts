@@ -5,7 +5,7 @@ const config: CapacitorConfig = {
   appName: 'Aibo',
   webDir: 'dist',
   android: {
-    allowMixedContent: true,
+    allowMixedContent: false,
     backgroundColor: '#FAF6F0',
   },
   server: {
