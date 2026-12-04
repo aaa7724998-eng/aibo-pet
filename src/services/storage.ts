@@ -34,6 +34,7 @@ export function createInitialPetState(now = Date.now()): PetAppState {
       bond: 0,
       firstMetAt: now,
       lastInteractionAt: now,
+      lastChatAt: now,
       totalChats: 0,
       totalPets: 0,
       totalSnacks: 0,
@@ -159,6 +160,12 @@ export function mergeWithDefaults(raw: Partial<PetAppState> | null | undefined):
     pet: {
       ...base.pet,
       ...(raw.pet ?? {}),
+      lastChatAt:
+        typeof raw.pet?.lastChatAt === 'number'
+          ? raw.pet.lastChatAt
+          : typeof raw.pet?.lastInteractionAt === 'number'
+            ? raw.pet.lastInteractionAt
+            : base.pet.lastChatAt,
       pendingTouchHint: raw.pet?.pendingTouchHint ?? null,
     },
     memories: Array.isArray(raw.memories) ? raw.memories : [],

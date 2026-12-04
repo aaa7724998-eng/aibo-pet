@@ -120,7 +120,7 @@ export function usePetChat({
       const todayKey = getDateKeyForTimestamp(now)
       setState((prev) => ({
         ...prev,
-        pet: { ...prev.pet, pendingTouchHint: null, lastInteractionAt: now },
+        pet: { ...prev.pet, pendingTouchHint: null, lastInteractionAt: now, lastChatAt: now },
         turns: [...prev.turns, userTurn, assistantPlaceholder],
         dailyLogs: updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
           ...cur,
@@ -139,8 +139,8 @@ export function usePetChat({
           recalledLimit: 3,
         })
 
-        const weatherHint = getMinimalWeatherHint(snap.weather, text)
-        const sleepHint = getMinimalSleepHint(snap.sleep, text, now)
+        const weatherHint = getMinimalWeatherHint(snap.weather, text, snap.turns, now)
+        const sleepHint = getMinimalSleepHint(snap.sleep, text, now, snap.turns)
         const likedVoicePairs = extractLikedVoicePairs(snap.turns, 2)
         const userStyleHint = inferUserStyleHint(turnsForModel)
 
@@ -193,24 +193,33 @@ export function usePetChat({
           const isLast = i === bubbles.length - 1
           const visibleBubbles = bubbles.slice(0, i + 1)
 
-          setState((prev) => ({
-            ...prev,
-            pet: {
-              ...prev.pet,
-              activeExpression: expr,
-              ...(isLast ? { totalChats: prev.pet.totalChats + 1, lastInteractionAt: Date.now() } : {}),
-            },
-            turns: prev.turns.map((t) =>
-              t.id === assistantId
-                ? {
-                    ...t,
-                    bubbles: visibleBubbles,
-                    isPending: !isLast,
-                    createdAt: Date.now(),
-                  }
-                : t
-            ),
-          }))
+          setState((prev) => {
+            const finishedAt = Date.now()
+            return {
+              ...prev,
+              pet: {
+                ...prev.pet,
+                activeExpression: expr,
+                ...(isLast
+                  ? {
+                      totalChats: prev.pet.totalChats + 1,
+                      lastInteractionAt: finishedAt,
+                      lastChatAt: finishedAt,
+                    }
+                  : {}),
+              },
+              turns: prev.turns.map((t) =>
+                t.id === assistantId
+                  ? {
+                      ...t,
+                      bubbles: visibleBubbles,
+                      isPending: !isLast,
+                      createdAt: finishedAt,
+                    }
+                  : t
+              ),
+            }
+          })
         }
 
         const latestSettings = stateRef.current.settings

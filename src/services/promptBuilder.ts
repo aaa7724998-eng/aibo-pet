@@ -150,7 +150,7 @@ export function buildPetSystemPrompt(params: {
   } = params
 
   const stage = getBondStage(pet.bond)
-  const timeNote = describeTimeContext(now, pet.lastInteractionAt)
+  const timeNote = describeTimeContext(now, pet.lastChatAt ?? pet.lastInteractionAt)
   const ownerLine = pet.ownerName.trim()
     ? `對方叫「${pet.ownerName.trim()}」（平常直接叫「你」或偶爾叫名字都很自然）。`
     : '你還不知道對方叫什麼，先自然叫「你」就好。'

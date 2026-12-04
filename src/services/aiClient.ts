@@ -56,9 +56,46 @@ class HttpStatusError extends Error {
 }
 
 /**
+ * Produces a tiny LINE-style time divider when two consecutive chat turns are separated
+ * by several hours or cross calendar days, preventing the model from blending yesterday's
+ * half-finished topic into today's new message. Never attached to assistant turns.
+ */
+export function formatHistoryTimeGap(prevMs: number, currMs: number): string {
+  if (!Number.isFinite(prevMs) || !Number.isFinite(currMs) || prevMs <= 0 || currMs <= prevMs) {
+    return ''
+  }
+  const gapHours = (currMs - prevMs) / 3_600_000
+  const prevDate = new Date(prevMs)
+  const currDate = new Date(currMs)
+  const prevMidnight = new Date(
+    prevDate.getFullYear(),
+    prevDate.getMonth(),
+    prevDate.getDate()
+  ).getTime()
+  const currMidnight = new Date(
+    currDate.getFullYear(),
+    currDate.getMonth(),
+    currDate.getDate()
+  ).getTime()
+  const dayDiff = Math.round((currMidnight - prevMidnight) / 86_400_000)
+
+  if (dayDiff >= 2) {
+    return `--- 隔了 ${dayDiff} 天 ---`
+  }
+  if (dayDiff === 1 && gapHours >= 2) {
+    return '--- 隔天 ---'
+  }
+  if (gapHours >= 4) {
+    return `--- 隔了 ${Math.round(gapHours)} 小時 ---`
+  }
+  return ''
+}
+
+/**
  * Formats recent chat turns into clean alternating user/assistant messages.
  * Keeps `|||` ONLY on the most recent 2 assistant turns so Aibo remembers multi-bubble syntax
  * without falling into a self-reinforcing "100% 2-bubble every turn" echoing loop.
+ * Injects tiny `--- 隔天 ---` / `--- 隔了 X 小時 ---` dividers on user turns across long gaps.
  * Only attaches images on the latest user turn to conserve tokens and free-tier quota.
  */
 export function buildConversationHistory(turns: ChatTurn[], maxTurns = 16): TurnMessage[] {
@@ -82,21 +119,33 @@ export function buildConversationHistory(turns: ChatTurn[], maxTurns = 16): Turn
   }
 
   const merged: TurnMessage[] = []
+  let prevCreatedAt = 0
+
   for (let i = 0; i < clean.length; i++) {
     const turn = clean[i]
     const joiner = turn.role === 'assistant' && recentAssistantIndices.has(i) ? ' ||| ' : ' '
-    const text = turn.bubbles
+    const rawText = turn.bubbles
       .map((b) => b.trim())
       .filter(Boolean)
       .join(joiner)
     const attachImages = i === latestUserIdx && turn.images?.length ? turn.images : undefined
 
-    if (!text && !attachImages) continue
+    if (!rawText && !attachImages) continue
+
+    const gapLabel =
+      turn.role === 'user' && prevCreatedAt > 0
+        ? formatHistoryTimeGap(prevCreatedAt, turn.createdAt)
+        : ''
+    prevCreatedAt = turn.createdAt
+
+    const baseText = rawText || '（傳了一張照片給你看）'
+    const text = gapLabel ? `${gapLabel}\n${baseText}` : baseText
+
     const prev = merged[merged.length - 1]
     if (prev && prev.role === turn.role && !attachImages) {
       prev.text = prev.text ? `${prev.text}\n${text}` : text
     } else {
-      merged.push({ role: turn.role, text: text || '（傳了一張照片給你看）', images: attachImages })
+      merged.push({ role: turn.role, text, images: attachImages })
     }
   }
 
