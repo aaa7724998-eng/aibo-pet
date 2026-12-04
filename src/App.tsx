@@ -1,16 +1,19 @@
-import { BookHeart, Settings, Sparkles } from 'lucide-react'
+import { BookHeart, Download, Settings, Sparkles } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChatRoom, type SheetSnap } from './components/ChatRoom'
-import { CompanionDrawer } from './components/CompanionDrawer'
-import { NotebookDrawer } from './components/NotebookDrawer'
+import { CompanionDrawer, type CareTab } from './components/CompanionDrawer'
+import { NotebookDrawer, type NotebookTab } from './components/NotebookDrawer'
 import { PetStage } from './components/PetStage'
 import { SettingsModal } from './components/SettingsModal'
 import { SleepSanctuary } from './components/SleepSanctuary'
 import { GEMINI_BASE_URL, getActiveModelId, hasConfiguredKey, SNACKS } from './config/models'
 import { generatePetReply } from './services/aiClient'
 import {
+  cancelTripReturnNotification,
   consumePendingOverlayInteractions,
   exportBackupNativeOrWeb,
+  exportPostcardImageNativeOrWeb,
+  scheduleTripReturnNotification,
   syncNativePetConfig,
 } from './services/backgroundBridge'
 import { getBondStage, getSnackReaction, pickPetReaction } from './services/bondStages'
@@ -44,6 +47,11 @@ import {
   scheduleDailyPetNotifications,
   syncNativeStatusBar,
 } from './services/nativeBridge'
+import {
+  buildActiveTrip,
+  completeSoloTrip,
+  createPhotoOutingPostcard,
+} from './services/outingService'
 import { extractLikedVoicePairs } from './services/promptBuilder'
 import { inferExpressionFromReply } from './services/replyParser'
 import { runSearchSidecar, shouldRunSearchSidecar } from './services/searchSidecar'
@@ -73,6 +81,7 @@ import type {
   MemoryNote,
   PetAppState,
   PetSettings,
+  PostcardItem,
   SnackId,
   SoundscapeId,
   WeatherState,
@@ -91,13 +100,18 @@ export default function App() {
   const [isRefreshingWeather, setIsRefreshingWeather] = useState(false)
   const [isSyncingHealth, setIsSyncingHealth] = useState(false)
   const [isWritingDiary, setIsWritingDiary] = useState(false)
+  const [isCreatingPostcard, setIsCreatingPostcard] = useState(false)
   const [whisper, setWhisper] = useState('')
   const [toast, setToast] = useState('')
   const [notebookOpen, setNotebookOpen] = useState(false)
-  const [notebookInitialTab, setNotebookInitialTab] = useState<'memory' | 'diary'>('memory')
+  const [notebookInitialTab, setNotebookInitialTab] = useState<NotebookTab>('memory')
   const [companionOpen, setCompanionOpen] = useState(false)
+  const [companionInitialTab, setCompanionInitialTab] = useState<CareTab>('sleep')
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [arrivalPostcard, setArrivalPostcard] = useState<PostcardItem | null>(null)
+  const [tripSecondsLeft, setTripSecondsLeft] = useState(0)
   const autoDiaryLockRef = useRef(false)
+  const tripCompleteLockRef = useRef(false)
   const [sheetSnap, setSheetSnap] = useState<SheetSnap>('half')
   const [levelUpPulse, setLevelUpPulse] = useState(false)
   const [speakingTurnId, setSpeakingTurnId] = useState<string | null>(null)
@@ -738,6 +752,201 @@ export default function App() {
     [showToast]
   )
 
+  const finishActiveTrip = useCallback(
+    async (recalledEarly: boolean) => {
+      if (tripCompleteLockRef.current) return
+      const snap = stateRef.current
+      const trip = snap.outing.activeTrip
+      if (!trip) return
+      tripCompleteLockRef.current = true
+      try {
+        void cancelTripReturnNotification()
+        const result = await completeSoloTrip({ state: snap, trip, recalledEarly })
+        const todayKey = getDateKeyForTimestamp(Date.now())
+        void hapticSuccess()
+        showWhisper(result.postcard.caption)
+        showToast(
+          `🎒 ${snap.pet.name} 從「${trip.spotName}」回來了，帶回 ${result.souvenir.emoji} ${result.souvenir.name}！`
+        )
+        setState((prev) => {
+          const hasSouvenir = prev.outing.souvenirs.some((s) => s.id === result.souvenir.id)
+          const nextSouvenirs = hasSouvenir
+            ? prev.outing.souvenirs
+            : [result.souvenir, ...prev.outing.souvenirs].slice(0, 60)
+          const nextVisited = prev.outing.visitedSpotIds.includes(trip.spotId)
+            ? prev.outing.visitedSpotIds
+            : [...prev.outing.visitedSpotIds, trip.spotId]
+          return {
+            ...prev,
+            pet: {
+              ...prev.pet,
+              bond: prev.pet.bond + 3,
+              activeExpression: '3clever',
+              pendingTouchHint: result.touchHint,
+              lastInteractionAt: Date.now(),
+            },
+            outing: {
+              activeTrip: null,
+              postcards: [result.postcard, ...prev.outing.postcards].slice(0, 24),
+              souvenirs: nextSouvenirs,
+              visitedSpotIds: nextVisited,
+            },
+            dailyLogs: updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
+              ...cur,
+              outingsToday: [...(cur.outingsToday ?? []), result.diaryNote].slice(-6),
+            })),
+          }
+        })
+        setArrivalPostcard(result.postcard)
+      } finally {
+        tripCompleteLockRef.current = false
+      }
+    },
+    [showToast, showWhisper]
+  )
+
+  // Track solo-trip return countdown and auto-complete upon arrival
+  useEffect(() => {
+    if (!hydratedFromIdb) return
+    const trip = state.outing.activeTrip
+    if (!trip) return
+
+    const tick = () => {
+      const remaining = Math.max(0, Math.ceil((trip.returnAt - Date.now()) / 1000))
+      setTripSecondsLeft(remaining)
+      if (remaining <= 0) {
+        void finishActiveTrip(false)
+      }
+    }
+    tick()
+    const id = window.setInterval(tick, 1000)
+    return () => window.clearInterval(id)
+  }, [hydratedFromIdb, state.outing.activeTrip, finishActiveTrip])
+
+  const handleStartSoloTrip = useCallback(
+    (snackId: SnackId, durationMin: number) => {
+      const snap = stateRef.current
+      const trip = buildActiveTrip({
+        bond: snap.pet.bond,
+        snackId,
+        durationMin,
+        visitedSpotIds: snap.outing.visitedSpotIds,
+      })
+      void hapticLight()
+      setTripSecondsLeft(durationMin * 60)
+      setState((prev) => ({
+        ...prev,
+        outing: {
+          ...prev.outing,
+          activeTrip: trip,
+        },
+        pet: {
+          ...prev.pet,
+          activeExpression: '3clever',
+          lastInteractionAt: Date.now(),
+        },
+      }))
+      showWhisper(`我去「${trip.spotName}」繞一下喔，等等帶小東西回來！`)
+      showToast(`🎒 ${snap.pet.name} 背小背包出發去「${trip.spotName}」囉（約 ${durationMin} 分鐘）`)
+      if (snap.settings.notificationsEnabled) {
+        void scheduleTripReturnNotification(
+          `🐾 ${snap.pet.name} 散步回來了`,
+          `我剛去「${trip.spotName}」逛了一圈，帶了明信片和小紀念品回來給你看！`,
+          durationMin * 60_000
+        )
+      }
+    },
+    [showToast, showWhisper]
+  )
+
+  const handleCreatePhotoOuting = useCallback(
+    async (image: ChatImage, placeLabel: string) => {
+      if (isCreatingPostcard) return
+      setIsCreatingPostcard(true)
+      try {
+        const snap = stateRef.current
+        const result = await createPhotoOutingPostcard({
+          state: snap,
+          image,
+          placeLabel,
+        })
+        const todayKey = getDateKeyForTimestamp(Date.now())
+        void hapticSuccess()
+        showWhisper(result.postcard.caption)
+        showToast(`📷 已沖洗好「${result.postcard.placeLabel}」拍立得合照（熟度 +3）`)
+        setState((prev) => ({
+          ...prev,
+          pet: {
+            ...prev.pet,
+            bond: prev.pet.bond + 3,
+            activeExpression: '4OAO',
+            pendingTouchHint: result.touchHint,
+            lastInteractionAt: Date.now(),
+          },
+          outing: {
+            ...prev.outing,
+            postcards: [result.postcard, ...prev.outing.postcards].slice(0, 24),
+          },
+          dailyLogs: updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
+            ...cur,
+            photosShared: cur.photosShared + 1,
+            outingsToday: [...(cur.outingsToday ?? []), result.diaryNote].slice(-6),
+          })),
+        }))
+        setCompanionOpen(false)
+        setArrivalPostcard(result.postcard)
+      } finally {
+        setIsCreatingPostcard(false)
+      }
+    },
+    [isCreatingPostcard, showToast, showWhisper]
+  )
+
+  const handleSavePostcard = useCallback(
+    async (card: PostcardItem) => {
+      if (!card.imageDataUrl) {
+        showToast('這張明信片沒有可匯出的圖片')
+        return
+      }
+      try {
+        const safePlace = card.placeLabel.replace(/\s+/g, '_')
+        const msg = await exportPostcardImageNativeOrWeb(
+          `aibo-postcard-${safePlace}.jpg`,
+          card.imageDataUrl
+        )
+        showToast(`🖼️ ${msg}`)
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '儲存明信片失敗')
+      }
+    },
+    [showToast]
+  )
+
+  const handleDeletePostcard = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      outing: {
+        ...prev.outing,
+        postcards: prev.outing.postcards.filter((c) => c.id !== id),
+      },
+    }))
+  }, [])
+
+  const handleMarkPostcardsRead = useCallback(() => {
+    setState((prev) => {
+      if (!prev.outing.postcards.some((c) => c.read === false)) return prev
+      return {
+        ...prev,
+        outing: {
+          ...prev.outing,
+          postcards: prev.outing.postcards.map((c) =>
+            c.read === false ? { ...c, read: true } : c
+          ),
+        },
+      }
+    })
+  }, [])
+
   const handleToggleLikeTurn = useCallback(
     (turnId: string) => {
       setState((prev) => {
@@ -874,9 +1083,17 @@ export default function App() {
           }
         }
 
+        const petForTurn =
+          snap.outing.activeTrip && !snap.pet.pendingTouchHint
+            ? {
+                ...snap.pet,
+                pendingTouchHint: `你正背小背包在「${snap.outing.activeTrip.spotName}」散步，邊走邊回對方`,
+              }
+            : snap.pet
+
         const replyRes = await generatePetReply({
           settings: snap.settings,
-          pet: snap.pet,
+          pet: petForTurn,
           memories: snap.memories,
           coreMemories: recall.core,
           recalledMemories: recall.recalled,
@@ -1070,11 +1287,16 @@ export default function App() {
 
   const stage = getBondStage(state.pet.bond)
   const hasKey = hasConfiguredKey(state.settings)
-  const anySheetOpen = notebookOpen || companionOpen || settingsOpen
+  const anySheetOpen = notebookOpen || companionOpen || settingsOpen || Boolean(arrivalPostcard)
   const unreadDiaryCount = useMemo(
     () => state.diary.filter((d) => d.read === false).length,
     [state.diary]
   )
+  const unreadPostcardCount = useMemo(
+    () => state.outing.postcards.filter((c) => c.read === false).length,
+    [state.outing.postcards]
+  )
+  const totalUnreadCollections = unreadDiaryCount + unreadPostcardCount
   const likedTurns = useMemo(
     () => state.turns.filter((t) => t.role === 'assistant' && t.liked && !t.isError),
     [state.turns]
@@ -1097,7 +1319,10 @@ export default function App() {
           <button
             type="button"
             className="icon-pill-btn"
-            onClick={() => setCompanionOpen(true)}
+            onClick={() => {
+              setCompanionInitialTab('sleep')
+              setCompanionOpen(true)
+            }}
             aria-label="開啟小窩陪伴"
           >
             <Sparkles size={15} />
@@ -1108,7 +1333,10 @@ export default function App() {
             type="button"
             className="icon-pill-btn"
             onClick={() => {
-              if (unreadDiaryCount > 0) {
+              if (unreadPostcardCount > 0) {
+                setNotebookInitialTab('album')
+                handleMarkPostcardsRead()
+              } else if (unreadDiaryCount > 0) {
                 setNotebookInitialTab('diary')
                 handleMarkDiariesRead()
               } else {
@@ -1116,14 +1344,14 @@ export default function App() {
               }
               setNotebookOpen(true)
             }}
-            aria-label="開啟小本本與小手帳"
+            aria-label="開啟小本本與收藏"
           >
             <BookHeart size={15} />
             <span className="btn-label">小本本</span>
             {state.memories.length > 0 && (
               <span className="badge-count">{state.memories.length}</span>
             )}
-            {unreadDiaryCount > 0 && <span className="unread-dot" aria-label="有未讀小手帳" />}
+            {totalUnreadCollections > 0 && <span className="unread-dot" aria-label="有未讀小手帳或明信片" />}
           </button>
 
           <button
@@ -1145,12 +1373,22 @@ export default function App() {
           weather={state.weather}
           pomoRunning={pomoRunning}
           pomoSecondsLeft={pomoSecondsLeft}
+          activeTrip={state.outing.activeTrip}
+          tripSecondsLeft={tripSecondsLeft}
           whisper={whisper}
           sheetSnap={sheetSnap}
           levelUpPulse={levelUpPulse}
           onPetTap={handlePetTap}
           onGiveSnack={handleGiveSnack}
-          onOpenCompanion={() => setCompanionOpen(true)}
+          onOpenCompanion={() => {
+            setCompanionInitialTab('sleep')
+            setCompanionOpen(true)
+          }}
+          onOpenOuting={() => {
+            setCompanionInitialTab('outing')
+            setCompanionOpen(true)
+          }}
+          onRecallTrip={() => void finishActiveTrip(true)}
           onExpandStage={() => setSheetSnap('half')}
         />
 
@@ -1186,7 +1424,9 @@ export default function App() {
       )}
 
       <CompanionDrawer
+        key={`care-${companionOpen ? companionInitialTab : 'closed'}`}
         open={companionOpen}
+        initialTab={companionInitialTab}
         onClose={() => setCompanionOpen(false)}
         petName={state.pet.name}
         bond={state.pet.bond}
@@ -1216,6 +1456,19 @@ export default function App() {
         onChangeSoundVolume={handleChangeSoundVolume}
         onGomokuReact={handleGomokuReact}
         onGomokuComplete={handleGomokuComplete}
+        activeTrip={state.outing.activeTrip}
+        tripSecondsLeft={tripSecondsLeft}
+        visitedSpotCount={state.outing.visitedSpotIds.length}
+        souvenirCount={state.outing.souvenirs.length}
+        isCreatingPostcard={isCreatingPostcard}
+        onCreatePhotoOuting={handleCreatePhotoOuting}
+        onStartSoloTrip={handleStartSoloTrip}
+        onRecallTrip={() => void finishActiveTrip(true)}
+        onOpenAlbum={() => {
+          setNotebookInitialTab('album')
+          handleMarkPostcardsRead()
+          setNotebookOpen(true)
+        }}
       />
 
       <NotebookDrawer
@@ -1227,6 +1480,9 @@ export default function App() {
         diary={state.diary}
         unreadDiaryCount={unreadDiaryCount}
         autoDiaryEnabled={state.settings.autoDiaryEnabled}
+        postcards={state.outing.postcards}
+        souvenirs={state.outing.souvenirs}
+        unreadPostcardCount={unreadPostcardCount}
         likedTurns={likedTurns}
         isWritingDiary={isWritingDiary}
         onClose={() => setNotebookOpen(false)}
@@ -1248,6 +1504,13 @@ export default function App() {
         onDeleteDiary={handleDeleteDiary}
         onReplyDiary={handleReplyDiary}
         onMarkDiariesRead={handleMarkDiariesRead}
+        onMarkPostcardsRead={handleMarkPostcardsRead}
+        onSavePostcard={(card) => void handleSavePostcard(card)}
+        onDeletePostcard={handleDeletePostcard}
+        onOpenOuting={() => {
+          setCompanionInitialTab('outing')
+          setCompanionOpen(true)
+        }}
       />
 
       <SettingsModal
@@ -1263,6 +1526,56 @@ export default function App() {
         onResetAll={handleResetAll}
         onToast={showToast}
       />
+
+      {arrivalPostcard && (
+        <div
+          className="postcard-lightbox"
+          onClick={() => {
+            handleMarkPostcardsRead()
+            setArrivalPostcard(null)
+          }}
+        >
+          <div className="postcard-lightbox-card" onClick={(e) => e.stopPropagation()}>
+            <div style={{ fontSize: 15, fontWeight: 700, textAlign: 'center', marginBottom: 8 }}>
+              {arrivalPostcard.kind === 'photo_outing'
+                ? `📷 跟 ${state.pet.name} 一起看到了「${arrivalPostcard.placeLabel}」`
+                : `🎒 ${state.pet.name} 從「${arrivalPostcard.placeLabel}」回來囉！`}
+            </div>
+            {arrivalPostcard.imageDataUrl && (
+              <img
+                src={arrivalPostcard.imageDataUrl}
+                alt={arrivalPostcard.placeLabel}
+                className="postcard-lightbox-img"
+              />
+            )}
+            {arrivalPostcard.souvenir && (
+              <div className="postcard-souvenir-banner">
+                🎁 路邊帶回紀念品：{arrivalPostcard.souvenir.emoji} {arrivalPostcard.souvenir.name}
+              </div>
+            )}
+            <div className="postcard-lightbox-actions">
+              <button
+                type="button"
+                className="btn-primary"
+                style={{ flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+                onClick={() => void handleSavePostcard(arrivalPostcard)}
+              >
+                <Download size={14} /> 儲存／分享
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => {
+                  handleMarkPostcardsRead()
+                  setArrivalPostcard(null)
+                }}
+              >
+                收進相簿
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {toast && (
         <div className="toast-bar" role="status">

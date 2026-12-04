@@ -1,7 +1,10 @@
 import {
+  Camera,
   CloudSun,
+  Compass,
   Droplets,
   Gamepad2,
+  Image as ImageIcon,
   Moon,
   Pause,
   Play,
@@ -12,22 +15,31 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { SNACKS } from '../config/models'
 import { formatMMSS } from '../services/companionCare'
+import { getUnlockedSpots, OUTING_SPOTS } from '../services/outingService'
 import { formatSleepDuration } from '../services/sleepService'
 import { TAIWAN_CITIES } from '../services/weatherService'
 import type {
+  ActiveTrip,
+  ChatImage,
   ExpressionId,
   HydrationState,
   PomodoroState,
   SleepState,
+  SnackId,
   SoundscapeId,
   WeatherState,
 } from '../types/pet'
+import { compressImageFile } from '../utils/image'
 import { GomokuBoard } from './GomokuBoard'
+
+export type CareTab = 'outing' | 'sleep' | 'focus' | 'water' | 'weather' | 'gomoku'
 
 interface CompanionDrawerProps {
   open: boolean
+  initialTab?: CareTab
   onClose: () => void
   petName: string
   bond: number
@@ -57,9 +69,16 @@ interface CompanionDrawerProps {
   onChangeSoundVolume: (vol: number) => void
   onGomokuReact: (banter: string, expression: ExpressionId) => void
   onGomokuComplete: (winner: 'user' | 'aibo' | 'draw') => void
+  activeTrip: ActiveTrip | null
+  tripSecondsLeft: number
+  visitedSpotCount: number
+  souvenirCount: number
+  isCreatingPostcard: boolean
+  onCreatePhotoOuting: (image: ChatImage, placeLabel: string) => Promise<void>
+  onStartSoloTrip: (snackId: SnackId, durationMin: number) => void
+  onRecallTrip: () => void
+  onOpenAlbum: () => void
 }
-
-type CareTab = 'sleep' | 'focus' | 'water' | 'weather' | 'gomoku'
 
 function formatDayShort(ms: number): string {
   const d = new Date(ms)
@@ -68,6 +87,7 @@ function formatDayShort(ms: number): string {
 
 export function CompanionDrawer({
   open,
+  initialTab = 'sleep',
   onClose,
   petName,
   bond,
@@ -97,13 +117,43 @@ export function CompanionDrawer({
   onChangeSoundVolume,
   onGomokuReact,
   onGomokuComplete,
+  activeTrip,
+  tripSecondsLeft,
+  visitedSpotCount,
+  souvenirCount,
+  isCreatingPostcard,
+  onCreatePhotoOuting,
+  onStartSoloTrip,
+  onRecallTrip,
+  onOpenAlbum,
 }: CompanionDrawerProps) {
-  const [tab, setTab] = useState<CareTab>('sleep')
+  const [tab, setTab] = useState<CareTab>(initialTab)
   const [showManualSleep, setShowManualSleep] = useState(false)
   const [manualHours, setManualHours] = useState(7.5)
   const [manualBedHour, setManualBedHour] = useState(23)
+  const [placeInput, setPlaceInput] = useState('')
+  const [selectedSnack, setSelectedSnack] = useState<SnackId>('daifuku')
+  const [selectedDuration, setSelectedDuration] = useState<number>(20)
+  const cameraRef = useRef<HTMLInputElement>(null)
+  const albumRef = useRef<HTMLInputElement>(null)
 
   if (!open) return null
+
+  const unlockedSpots = getUnlockedSpots(bond)
+
+  const handlePickedPhoto = async (file: File | null) => {
+    if (!file) return
+    try {
+      const compressed = await compressImageFile(file)
+      if (!compressed) return
+      const label = placeInput.trim() || weather.current?.city || '外面某個角落'
+      await onCreatePhotoOuting(compressed, label)
+      setPlaceInput('')
+    } finally {
+      if (cameraRef.current) cameraRef.current.value = ''
+      if (albumRef.current) albumRef.current.value = ''
+    }
+  }
 
   const waterPct = Math.min(100, Math.round((hydration.todayMl / Math.max(1, hydration.goalMl)) * 100))
   const recent7 = sleep.sessions.slice(0, 7).reverse()
@@ -126,7 +176,14 @@ export function CompanionDrawer({
           </button>
         </div>
 
-        <div className="care-tabs five-cols">
+        <div className="care-tabs six-cols">
+          <button
+            type="button"
+            className={`care-tab-btn ${tab === 'outing' ? 'active' : ''}`}
+            onClick={() => setTab('outing')}
+          >
+            <Compass size={13} /> 外出
+          </button>
           <button
             type="button"
             className={`care-tab-btn ${tab === 'sleep' ? 'active' : ''}`}
@@ -165,6 +222,180 @@ export function CompanionDrawer({
         </div>
 
         <div className="panel-body">
+          {tab === 'outing' && (
+            <div className="care-section">
+              {/* Mode A: Take Aibo Outside with real camera */}
+              <div className="pomo-clock-card" style={{ textAlign: 'left' }}>
+                <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 4 }}>
+                  📷 帶 {petName} 看真實的外面
+                </div>
+                <div className="field-hint">
+                  拍下眼前的天空、街道、咖啡廳或海邊，她會仔細看照片並合成一張屬於你們的拍立得合照！
+                </div>
+
+                <div className="field-group" style={{ marginTop: 10 }}>
+                  <input
+                    className="text-input"
+                    value={placeInput}
+                    onChange={(e) => setPlaceInput(e.target.value)}
+                    placeholder={
+                      weather.current?.city
+                        ? `地點小標籤（留白預設：${weather.current.city}）`
+                        : '地點小標籤，例如：淡水河邊、家附近公園'
+                    }
+                    maxLength={24}
+                  />
+                </div>
+
+                <input
+                  ref={cameraRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  style={{ display: 'none' }}
+                  onChange={(e) => void handlePickedPhoto(e.target.files?.[0] ?? null)}
+                />
+                <input
+                  ref={albumRef}
+                  type="file"
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  onChange={(e) => void handlePickedPhoto(e.target.files?.[0] ?? null)}
+                />
+
+                <div style={{ display: 'flex', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+                    disabled={isCreatingPostcard}
+                    onClick={() => cameraRef.current?.click()}
+                  >
+                    <Camera size={15} />
+                    {isCreatingPostcard ? '正在沖洗拍立得…' : '現場拍一張'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                    disabled={isCreatingPostcard}
+                    onClick={() => albumRef.current?.click()}
+                  >
+                    <ImageIcon size={14} /> 選相簿
+                  </button>
+                </div>
+              </div>
+
+              {/* Mode B: Pack Aibo's little backpack for a solo walk */}
+              <div className="pomo-clock-card" style={{ textAlign: 'left' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: 15, fontWeight: 700 }}>🎒 幫她裝小背包自己去散步</span>
+                  <span className="field-hint">
+                    已解鎖 {unlockedSpots.length}/{OUTING_SPOTS.length} 處
+                  </span>
+                </div>
+                <div className="field-hint" style={{ marginTop: 4 }}>
+                  熟度越高她敢走得越遠（家門口 → 城市 → 海邊山間 → 夢幻遠方），回家會帶回風景明信片與路邊小紀念品。
+                </div>
+
+                {activeTrip ? (
+                  <div className="quota-card" style={{ marginTop: 12 }}>
+                    <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+                      🐾 正在「{activeTrip.spotName}」散步中
+                    </div>
+                    <div className="field-hint" style={{ marginTop: 4 }}>
+                      預計還有 {formatMMSS(tripSecondsLeft)} 回家；期間一樣可以照常聊天喔！
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ marginTop: 10, fontSize: 12.5 }}
+                      onClick={onRecallTrip}
+                    >
+                      🏡 提早叫她回家
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="field-group" style={{ marginTop: 10 }}>
+                      <span className="field-label">塞進背包的點心</span>
+                      <div className="chip-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+                        {SNACKS.map((s) => (
+                          <button
+                            key={s.id}
+                            type="button"
+                            className={`chip-opt ${selectedSnack === s.id ? 'selected' : ''}`}
+                            onClick={() => setSelectedSnack(s.id)}
+                          >
+                            {s.emoji} {s.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="field-group" style={{ marginTop: 8 }}>
+                      <span className="field-label">這次想讓她去多久</span>
+                      <div className="chip-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+                        {[
+                          { min: 5, label: '5 分小繞' },
+                          { min: 20, label: '20 分附近' },
+                          { min: 60, label: '60 分遠足' },
+                        ].map((opt) => (
+                          <button
+                            key={opt.min}
+                            type="button"
+                            className={`chip-opt ${selectedDuration === opt.min ? 'selected' : ''}`}
+                            onClick={() => setSelectedDuration(opt.min)}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      style={{ marginTop: 12, width: '100%' }}
+                      onClick={() => {
+                        onStartSoloTrip(selectedSnack, selectedDuration)
+                        onClose()
+                      }}
+                    >
+                      🎒 讓 {petName} 背小背包出發
+                    </button>
+                  </>
+                )}
+
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    marginTop: 12,
+                    paddingTop: 10,
+                    borderTop: '1px solid var(--border)',
+                  }}
+                >
+                  <span className="field-hint">
+                    已去過 {visitedSpotCount} 處 · 紀念品 {souvenirCount}/{OUTING_SPOTS.length}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ fontSize: 12, padding: '5px 10px' }}
+                    onClick={() => {
+                      onClose()
+                      onOpenAlbum()
+                    }}
+                  >
+                    🖼️ 看明信片相簿
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           {tab === 'sleep' && (
             <div className="care-section">
               <div className="pomo-clock-card">

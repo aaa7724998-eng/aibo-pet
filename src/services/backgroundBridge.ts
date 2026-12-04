@@ -52,6 +52,18 @@ interface PetBackgroundPluginInterface {
     body: string
     delayMs?: number
   }) => Promise<{ scheduled: boolean }>
+  scheduleOneShotNotification: (opts: {
+    id: number
+    title: string
+    body: string
+    delayMs: number
+  }) => Promise<{ scheduled: boolean }>
+  cancelOneShotNotification: (opts: { id: number }) => Promise<{ cancelled: boolean }>
+  exportImageFile: (opts: {
+    filename: string
+    base64: string
+    share?: boolean
+  }) => Promise<{ savedPath: string; shared: boolean }>
   exportTextFile: (opts: {
     filename: string
     content: string
@@ -253,4 +265,51 @@ export async function exportBackupNativeOrWeb(filename: string, content: string)
   a.click()
   URL.revokeObjectURL(url)
   return '已下載備份檔（不含 API Key）'
+}
+
+export async function scheduleTripReturnNotification(
+  title: string,
+  body: string,
+  delayMs: number
+): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return
+  try {
+    await PetBackground.scheduleOneShotNotification({
+      id: 8201,
+      title,
+      body,
+      delayMs: Math.max(5000, Math.round(delayMs)),
+    })
+  } catch {
+    // ignore
+  }
+}
+
+export async function cancelTripReturnNotification(): Promise<void> {
+  if (!Capacitor.isNativePlatform()) return
+  try {
+    await PetBackground.cancelOneShotNotification({ id: 8201 })
+  } catch {
+    // ignore
+  }
+}
+
+export async function exportPostcardImageNativeOrWeb(
+  filename: string,
+  dataUrl: string
+): Promise<string> {
+  if (Capacitor.isNativePlatform()) {
+    const res = await PetBackground.exportImageFile({
+      filename,
+      base64: dataUrl,
+      share: true,
+    })
+    return `已儲存至 ${res.savedPath}`
+  }
+
+  const a = document.createElement('a')
+  a.href = dataUrl
+  a.download = filename
+  a.click()
+  return '已下載明信片圖片'
 }

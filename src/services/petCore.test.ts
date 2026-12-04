@@ -395,4 +395,53 @@ describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, Gomok
     state.settings.autoDiaryEnabled = false
     expect(decideAutoDiaryTarget(state, 'open', nowMs)).toBeNull()
   })
+
+  it('unlocks 24 outside-world spots across 4 bond stages, completes solo trips with souvenirs, and feeds diary without bloating chat prompt', async () => {
+    const { buildActiveTrip, completeSoloTrip, getUnlockedSpots, OUTING_SPOTS, pickTripSpot } =
+      await import('./outingService')
+    const { buildDiaryTopicBrief, getDateKeyForTimestamp, updateDailyLogMap } = await import('./diaryService')
+
+    expect(OUTING_SPOTS).toHaveLength(24)
+    expect(getUnlockedSpots(0)).toHaveLength(6)
+    expect(getUnlockedSpots(30)).toHaveLength(12)
+    expect(getUnlockedSpots(70)).toHaveLength(18)
+    expect(getUnlockedSpots(130)).toHaveLength(24)
+
+    // Prioritize unvisited unlocked spots
+    const lv1Ids = getUnlockedSpots(0).map((s) => s.id)
+    const remaining = pickTripSpot(0, lv1Ids.slice(0, 5))
+    expect(remaining.id).toBe(lv1Ids[5])
+
+    const state = createInitialPetState()
+    state.pet.bond = 70
+    const trip = buildActiveTrip({
+      bond: state.pet.bond,
+      snackId: 'daifuku',
+      durationMin: 20,
+      visitedSpotIds: [],
+    })
+    expect(trip.returnAt - trip.startedAt).toBe(20 * 60_000)
+
+    const result = await completeSoloTrip({ state, trip })
+    expect(result.postcard.kind).toBe('solo_trip')
+    expect(result.postcard.caption.length).toBeGreaterThan(8)
+    expect(result.postcard.caption).not.toMatch(/大肥魚|魚片|白飯|體重|本鯨/)
+    expect(result.souvenir.name.length).toBeGreaterThan(2)
+
+    // Diary picks up today's outing cleanly
+    const todayKey = getDateKeyForTimestamp(Date.now())
+    state.dailyLogs = updateDailyLogMap(state.dailyLogs, todayKey, (cur) => ({
+      ...cur,
+      outingsToday: [result.diaryNote],
+    }))
+    const brief = buildDiaryTopicBrief(state, todayKey)
+    expect(brief.topics).toContain('🌿 外面看看')
+
+    // Naturalness Firewall: permanent System Prompt stays < 700 chars with zero album/souvenir bloat
+    state.outing.postcards = [result.postcard]
+    state.outing.souvenirs = [result.souvenir]
+    const prompt = buildPetSystemPrompt({ pet: state.pet, memories: [] })
+    expect(prompt.length).toBeLessThan(700)
+    expect(prompt).not.toContain(result.souvenir.name)
+  })
 })

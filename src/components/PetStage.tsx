@@ -1,4 +1,4 @@
-import { Heart, Sparkles } from 'lucide-react'
+import { Compass, Heart, Sparkles } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { SNACKS } from '../config/models'
 import { getBondProgressPct, getBondStage } from '../services/bondStages'
@@ -6,7 +6,7 @@ import { formatMMSS } from '../services/companionCare'
 import { hapticLight, hapticMedium } from '../services/nativeBridge'
 import { subscribeLipSync } from '../services/ttsService'
 import { resolveWeatherAccessory } from '../services/weatherService'
-import type { ExpressionId, PetProfile, SnackId, WeatherState } from '../types/pet'
+import type { ActiveTrip, ExpressionId, PetProfile, SnackId, WeatherState } from '../types/pet'
 import { daysTogether } from '../utils/id'
 
 interface PetStageProps {
@@ -15,12 +15,16 @@ interface PetStageProps {
   weather: WeatherState
   pomoRunning: boolean
   pomoSecondsLeft: number
+  activeTrip: ActiveTrip | null
+  tripSecondsLeft: number
   whisper: string
   sheetSnap: 'peek' | 'half' | 'full'
   levelUpPulse: boolean
   onPetTap: () => void
   onGiveSnack: (snackId: SnackId) => void
   onOpenCompanion: () => void
+  onOpenOuting: () => void
+  onRecallTrip: () => void
   onExpandStage: () => void
 }
 
@@ -87,12 +91,16 @@ export function PetStage({
   weather,
   pomoRunning,
   pomoSecondsLeft,
+  activeTrip,
+  tripSecondsLeft,
   whisper,
   sheetSnap,
   levelUpPulse,
   onPetTap,
   onGiveSnack,
   onOpenCompanion,
+  onOpenOuting,
+  onRecallTrip,
   onExpandStage,
 }: PetStageProps) {
   const hostRef = useRef<HTMLDivElement>(null)
@@ -326,7 +334,17 @@ export function PetStage({
           Lv.{stage.level} {stage.title}
         </span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          {pomoRunning && (
+          {activeTrip && (
+            <button
+              type="button"
+              className="ambient-pill"
+              onClick={onOpenOuting}
+              title="查看她的外出進度"
+            >
+              🎒 {formatMMSS(tripSecondsLeft)}
+            </button>
+          )}
+          {!activeTrip && pomoRunning && (
             <button
               type="button"
               className="ambient-pill"
@@ -336,7 +354,7 @@ export function PetStage({
               🍅 {formatMMSS(pomoSecondsLeft)}
             </button>
           )}
-          {!pomoRunning && weather.current && (
+          {!activeTrip && !pomoRunning && weather.current && (
             <button
               type="button"
               className="ambient-pill"
@@ -352,13 +370,16 @@ export function PetStage({
 
       <div
         className="pet-canvas-area"
-        onClick={handleTap}
-        onPointerDown={() => setIsPressed(true)}
+        onClick={activeTrip ? undefined : handleTap}
+        onPointerDown={() => {
+          if (!activeTrip) setIsPressed(true)
+        }}
         onPointerUp={() => setIsPressed(false)}
         onPointerLeave={() => setIsPressed(false)}
         role="button"
         tabIndex={0}
         onKeyDown={(e) => {
+          if (activeTrip) return
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault()
             void hapticLight()
@@ -367,13 +388,13 @@ export function PetStage({
             onPetTap()
           }
         }}
-        title="輕輕點一下摸摸她的頭"
+        title={activeTrip ? `${pet.name} 正在外面散步` : '輕輕點一下摸摸她的頭'}
       >
         {levelUpPulse && <div className="levelup-halo" aria-hidden="true" />}
 
         {whisper && <div className="whisper-bubble">{whisper}</div>}
 
-        {accessory !== 'none' && (
+        {!activeTrip && accessory !== 'none' && (
           <div className="stage-accessory-badge" aria-hidden="true">
             {accessory === 'umbrella' ? '☂️ 撐透明小傘' : '🕶️ 戴小墨鏡'}
           </div>
@@ -402,16 +423,40 @@ export function PetStage({
         <div
           ref={hostRef}
           className={`live2d-mount ${isPettingAnim ? 'petting' : ''} ${isPressed ? 'pressed' : ''}`}
-          style={{ display: !live2dEnabled || modelState === 'fallback' ? 'none' : 'flex' }}
+          style={{
+            display: activeTrip || !live2dEnabled || modelState === 'fallback' ? 'none' : 'flex',
+          }}
         />
 
-        {(!live2dEnabled || modelState === 'fallback') && (
-          <div
-            className={`pet-fallback ${isPettingAnim ? 'petting' : ''} ${isPressed ? 'pressed' : ''}`}
-          >
-            <img src="./models/ug/icon.png" alt={pet.name} className="pet-fallback-img" />
-            <span className="pet-tap-hint">輕點摸摸 {pet.name}</span>
+        {activeTrip ? (
+          <div className="away-trip-card" onClick={(e) => e.stopPropagation()}>
+            <div className="away-trip-emoji">🎒</div>
+            <div className="away-trip-title">
+              我背小背包去「{activeTrip.spotName}」看看囉
+            </div>
+            <div className="away-trip-sub">
+              預計還有 <strong>{formatMMSS(tripSecondsLeft)}</strong> 回家，帶點東西給你～
+              <br />
+              想我就直接傳訊息，我會在外面回你喔！
+            </div>
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ marginTop: 10, fontSize: 12.5, padding: '6px 14px' }}
+              onClick={onRecallTrip}
+            >
+              🏡 叫她提早回家
+            </button>
           </div>
+        ) : (
+          (!live2dEnabled || modelState === 'fallback') && (
+            <div
+              className={`pet-fallback ${isPettingAnim ? 'petting' : ''} ${isPressed ? 'pressed' : ''}`}
+            >
+              <img src="./models/ug/icon.png" alt={pet.name} className="pet-fallback-img" />
+              <span className="pet-tap-hint">輕點摸摸 {pet.name}</span>
+            </div>
+          )
         )}
       </div>
 
@@ -438,6 +483,7 @@ export function PetStage({
           <button
             type="button"
             className="care-btn"
+            disabled={Boolean(activeTrip)}
             onClick={() => {
               void hapticLight()
               triggerBounce()
@@ -452,6 +498,7 @@ export function PetStage({
               key={snack.id}
               type="button"
               className="care-btn"
+              disabled={Boolean(activeTrip)}
               onClick={() => handleSnack(snack.id, snack.emoji)}
             >
               <span>{snack.emoji}</span> {snack.label}
@@ -462,11 +509,22 @@ export function PetStage({
             className="care-btn care-btn-accent"
             onClick={() => {
               void hapticLight()
+              onOpenOuting()
+            }}
+            title="拍外面給她看，或幫她裝小背包去散步"
+          >
+            <Compass size={14} /> 外面看看
+          </button>
+          <button
+            type="button"
+            className="care-btn"
+            onClick={() => {
+              void hapticLight()
               onOpenCompanion()
             }}
             title="睡眠、番茄鐘、喝水、天氣與五子棋"
           >
-            <Sparkles size={14} /> 小窩陪伴
+            <Sparkles size={14} /> 陪伴
           </button>
         </div>
       </div>

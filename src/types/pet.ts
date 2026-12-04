@@ -142,7 +142,46 @@ export interface DailyActivityLog {
   gomokuPetWins: number
   stageUpTo?: 2 | 3 | 4
   weatherSummary?: string
+  outingsToday?: string[]
   openedAt?: number
+}
+
+export interface SouvenirItem {
+  id: string
+  emoji: string
+  name: string
+  spotName: string
+  obtainedAt: number
+}
+
+export interface PostcardItem {
+  id: string
+  kind: 'photo_outing' | 'solo_trip'
+  spotId?: string
+  placeLabel: string
+  weatherLabel: string
+  caption: string
+  imageDataUrl: string
+  souvenir?: SouvenirItem
+  createdAt: number
+  read?: boolean
+}
+
+export interface ActiveTrip {
+  id: string
+  spotId: string
+  spotName: string
+  regionLabel: string
+  snackId: SnackId
+  startedAt: number
+  returnAt: number
+}
+
+export interface OutingState {
+  activeTrip: ActiveTrip | null
+  postcards: PostcardItem[]
+  souvenirs: SouvenirItem[]
+  visitedSpotIds: string[]
 }
 
 export interface DiaryEntry {
@@ -185,4 +224,5 @@ export interface PetAppState {
   sleep: SleepState
   diary: DiaryEntry[]
   dailyLogs: Record<string, DailyActivityLog>
+  outing: OutingState
 }

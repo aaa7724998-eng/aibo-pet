@@ -154,16 +154,21 @@ class PetDailyNotificationReceiver : BroadcastReceiver() {
                     // ignore
                 }
             }
-            val flags = PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
             for (id in ids) {
-                val intent = Intent(context, PetDailyNotificationReceiver::class.java).apply {
-                    action = ACTION_FIRE_DAILY
-                }
-                val pi = PendingIntent.getBroadcast(context, id, intent, flags)
-                if (pi != null) {
-                    alarmManager.cancel(pi)
-                    pi.cancel()
-                }
+                cancelById(context, id)
+            }
+        }
+
+        fun cancelById(context: Context, id: Int) {
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val flags = PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            val intent = Intent(context, PetDailyNotificationReceiver::class.java).apply {
+                action = ACTION_FIRE_DAILY
+            }
+            val pi = PendingIntent.getBroadcast(context, id, intent, flags)
+            if (pi != null) {
+                alarmManager.cancel(pi)
+                pi.cancel()
             }
         }
     }

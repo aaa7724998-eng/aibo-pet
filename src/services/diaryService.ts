@@ -93,6 +93,12 @@ export function buildDiaryTopicBrief(
     addTopic(`✨ 變熟 Lv.${log.stageUpTo}`)
   }
 
+  // 1b. Outings & outside world moments
+  if (log?.outingsToday && log.outingsToday.length > 0) {
+    clues.push(`這天去了外面看看：${log.outingsToday.slice(-2).join('；')}`)
+    addTopic('🌿 外面看看')
+  }
+
   // 2. Chat highlights from targetDateKey (prefer photos, starred turns, expressive messages)
   const dayTurns = state.turns.filter(
     (t) => !t.isPending && !t.isError && getDateKeyForTimestamp(t.createdAt) === targetDateKey

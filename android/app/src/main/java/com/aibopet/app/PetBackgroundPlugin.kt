@@ -291,6 +291,107 @@ class PetBackgroundPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun scheduleOneShotNotification(call: PluginCall) {
+        val id = call.getInt("id", 8201) ?: 8201
+        val title = call.getString("title") ?: "Aibo"
+        val body = call.getString("body") ?: ""
+        val delayMs = (call.getInt("delayMs", 60000) ?: 60000).toLong()
+        if (body.isBlank()) {
+            call.resolve(JSObject().put("scheduled", false))
+            return
+        }
+        PetDailyNotificationReceiver.cancelById(context, id)
+        PetDailyNotificationReceiver.scheduleTest(context, id, title, body, delayMs)
+        call.resolve(JSObject().put("scheduled", true))
+    }
+
+    @PluginMethod
+    fun cancelOneShotNotification(call: PluginCall) {
+        val id = call.getInt("id", 8201) ?: 8201
+        PetDailyNotificationReceiver.cancelById(context, id)
+        call.resolve(JSObject().put("cancelled", true))
+    }
+
+    @PluginMethod
+    fun exportImageFile(call: PluginCall) {
+        val rawName = (call.getString("filename") ?: "aibo-postcard.jpg").trim()
+        val safeName = rawName.replace(Regex("[^a-zA-Z0-9._\\-\\u4e00-\\u9fff]"), "_")
+            .ifBlank { "aibo-postcard.jpg" }
+        val base64 = (call.getString("base64") ?: "").substringAfter("base64,").trim()
+        val shouldShare = call.getBoolean("share", true) ?: true
+        if (base64.isEmpty()) {
+            call.reject("圖片內容為空")
+            return
+        }
+        try {
+            val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
+            var savedLabel = ""
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, safeName)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/AiboPet")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                if (uri != null) {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        out.write(bytes)
+                        out.flush()
+                    }
+                    values.clear()
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                    savedLabel = "相簿 / Pictures / AiboPet / $safeName"
+                }
+            } else {
+                val dir = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+                if (dir != null) {
+                    if (!dir.exists()) dir.mkdirs()
+                    val outFile = File(dir, safeName)
+                    outFile.writeBytes(bytes)
+                    savedLabel = outFile.absolutePath
+                }
+            }
+
+            var didShare = false
+            if (shouldShare) {
+                val exportDir = File(context.cacheDir, "exports")
+                if (!exportDir.exists()) exportDir.mkdirs()
+                val shareFile = File(exportDir, safeName)
+                shareFile.writeBytes(bytes)
+                val shareUri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    shareFile
+                )
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "image/jpeg"
+                    putExtra(Intent.EXTRA_STREAM, shareUri)
+                    clipData = ClipData.newRawUri(safeName, shareUri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val chooser = Intent.createChooser(shareIntent, "儲存或分享明信片").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val hostActivity = activity
+                if (hostActivity != null) hostActivity.startActivity(chooser) else context.startActivity(chooser)
+                didShare = true
+            }
+
+            call.resolve(
+                JSObject()
+                    .put("savedPath", savedLabel.ifBlank { safeName })
+                    .put("shared", didShare)
+            )
+        } catch (e: Exception) {
+            call.reject("儲存明信片失敗：${e.message}")
+        }
+    }
+
+    @PluginMethod
     fun exportTextFile(call: PluginCall) {
         val rawName = (call.getString("filename") ?: "aibo-pet-backup.json").trim()
         val safeName = rawName.replace(Regex("[^a-zA-Z0-9._\\-\\u4e00-\\u9fff]"), "_")

@@ -58,6 +58,12 @@ export function createInitialPetState(now = Date.now()): PetAppState {
     },
     diary: [],
     dailyLogs: {},
+    outing: {
+      activeTrip: null,
+      postcards: [],
+      souvenirs: [],
+      visitedSpotIds: [],
+    },
   }
 }
 
@@ -86,6 +92,7 @@ export function pruneDailyLogs(
       gomokuPetWins: Number(item.gomokuPetWins) || 0,
       stageUpTo: item.stageUpTo,
       weatherSummary: typeof item.weatherSummary === 'string' ? item.weatherSummary : undefined,
+      outingsToday: Array.isArray(item.outingsToday) ? item.outingsToday.slice(-6) : undefined,
       openedAt: typeof item.openedAt === 'number' ? item.openedAt : undefined,
     }
   }
@@ -123,6 +130,17 @@ export function mergeWithDefaults(raw: Partial<PetAppState> | null | undefined):
         }
       : base.sleep
 
+  const rawOuting = raw.outing
+  const outing =
+    rawOuting && typeof rawOuting === 'object'
+      ? {
+          activeTrip: rawOuting.activeTrip ?? null,
+          postcards: Array.isArray(rawOuting.postcards) ? rawOuting.postcards.slice(0, 24) : [],
+          souvenirs: Array.isArray(rawOuting.souvenirs) ? rawOuting.souvenirs.slice(0, 60) : [],
+          visitedSpotIds: Array.isArray(rawOuting.visitedSpotIds) ? rawOuting.visitedSpotIds : [],
+        }
+      : base.outing
+
   return {
     version: CURRENT_VERSION,
     settings: {
@@ -147,6 +165,7 @@ export function mergeWithDefaults(raw: Partial<PetAppState> | null | undefined):
     sleep,
     diary: Array.isArray(raw.diary) ? raw.diary.slice(0, 30) : [],
     dailyLogs: pruneDailyLogs(raw.dailyLogs),
+    outing,
   }
 }
 
@@ -210,6 +229,11 @@ export async function savePetStateAsync(state: PetAppState): Promise<void> {
     },
     diary: state.diary.slice(0, 30),
     dailyLogs: pruneDailyLogs(state.dailyLogs),
+    outing: {
+      ...state.outing,
+      postcards: state.outing.postcards.slice(0, 24),
+      souvenirs: state.outing.souvenirs.slice(0, 60),
+    },
   }
 
   const db = await openDb()
@@ -232,6 +256,10 @@ export async function savePetStateAsync(state: PetAppState): Promise<void> {
       const compactFallback: PetAppState = {
         ...cleanState,
         turns: cleanState.turns.slice(-60).map((t) => ({ ...t, images: undefined })),
+        outing: {
+          ...cleanState.outing,
+          postcards: cleanState.outing.postcards.slice(0, 6),
+        },
       }
       window.localStorage.setItem(LEGACY_LS_KEY, JSON.stringify(compactFallback))
     } catch {
