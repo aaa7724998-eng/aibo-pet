@@ -15,7 +15,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { getBondStage } from '../services/bondStages'
 import { hapticLight } from '../services/nativeBridge'
 import type { ActiveTrip, ChatImage, ChatTurn, PetProfile } from '../types/pet'
@@ -62,7 +62,7 @@ function formatDividerLabel(ts: number): string {
   return `${d.getMonth() + 1}/${d.getDate()} ${timeStr}`
 }
 
-export function ChatRoom({
+export const ChatRoom = memo(function ChatRoom({
   pet,
   turns,
   activeTrip,
@@ -263,7 +263,13 @@ export function ChatRoom({
                             onClick={() => setPreviewPhotoUrl(img.previewUrl)}
                             aria-label="放大檢視照片"
                           >
-                            <img src={img.previewUrl} alt="分享的照片" className="turn-photo" />
+                            <img
+                              src={img.previewUrl}
+                              alt="分享的照片"
+                              className="turn-photo"
+                              loading="lazy"
+                              decoding="async"
+                            />
                           </button>
                         ))}
                       </div>
@@ -518,4 +524,4 @@ export function ChatRoom({
       )}
     </section>
   )
-}
+})

@@ -1,5 +1,5 @@
 import { Compass, Cookie, Heart, MessageCircle, Settings, Sparkles } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { SNACKS } from '../config/models'
 import { getBondProgressPct, getBondStage } from '../services/bondStages'
 import { formatMMSS } from '../services/companionCare'
@@ -12,6 +12,7 @@ import { CozyRoomBackdrop } from './CozyRoomBackdrop'
 import type { CareTab } from './CompanionDrawer'
 
 interface PetStageProps {
+  isVisible: boolean
   pet: PetProfile
   live2dEnabled: boolean
   weather: WeatherState
@@ -39,14 +40,19 @@ interface FloatingParticle {
   kind: 'heart' | 'snack' | 'ripple'
 }
 
+interface PixiAppInstance {
+  view: HTMLCanvasElement
+  stage: { addChild: (child: unknown) => void }
+  renderer: { resize: (w: number, h: number) => void }
+  ticker?: { start: () => void; stop: () => void }
+  start?: () => void
+  stop?: () => void
+  destroy: (removeView?: boolean, stageOptions?: boolean) => void
+}
+
 interface PixiWindow {
   PIXI?: {
-    Application: new (opts: Record<string, unknown>) => {
-      view: HTMLCanvasElement
-      stage: { addChild: (child: unknown) => void }
-      renderer: { resize: (w: number, h: number) => void }
-      destroy: (removeView?: boolean, stageOptions?: boolean) => void
-    }
+    Application: new (opts: Record<string, unknown>) => PixiAppInstance
     live2d?: {
       Live2DModel: {
         from: (
@@ -78,17 +84,20 @@ type Live2DInstance = Awaited<
   ReturnType<NonNullable<NonNullable<PixiWindow['PIXI']>['live2d']>['Live2DModel']['from']>
 >
 
-function getAtmosphereKind(weather: WeatherState): 'morning' | 'day' | 'dusk' | 'rain' | 'night' {
+function getAtmosphereKind(
+  weather: WeatherState,
+  hour: number
+): 'morning' | 'day' | 'dusk' | 'rain' | 'night' {
   const acc = resolveWeatherAccessory(weather)
   if (acc === 'umbrella') return 'rain'
-  const hour = new Date().getHours()
   if (hour >= 5 && hour < 10) return 'morning'
   if (hour >= 10 && hour < 17) return 'day'
   if (hour >= 17 && hour < 21) return 'dusk'
   return 'night'
 }
 
-export function PetStage({
+export const PetStage = memo(function PetStage({
+  isVisible,
   pet,
   live2dEnabled,
   weather,
@@ -108,7 +117,11 @@ export function PetStage({
   onRecallTrip,
 }: PetStageProps) {
   const hostRef = useRef<HTMLDivElement>(null)
+  const pixiAppRef = useRef<PixiAppInstance | null>(null)
   const modelRef = useRef<Live2DInstance | null>(null)
+  const fitModelRef = useRef<(() => void) | null>(null)
+  const gazeRafRef = useRef<number>(0)
+  const visibleRef = useRef(isVisible)
   const gazeTargetRef = useRef({ x: 0, y: 0 })
   const gazeCurrentRef = useRef({ x: 0, y: 0 })
   const mouthOpenRef = useRef(0)
@@ -119,12 +132,21 @@ export function PetStage({
   const [isPressed, setIsPressed] = useState(false)
   const [snackTrayOpen, setSnackTrayOpen] = useState(false)
   const [particles, setParticles] = useState<FloatingParticle[]>([])
+  const [currentHour, setCurrentHour] = useState(() => new Date().getHours())
+
+  // Refresh hour once every 5 minutes so atmosphere stays accurate without impure render calls
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setCurrentHour(new Date().getHours())
+    }, 5 * 60_000)
+    return () => window.clearInterval(id)
+  }, [])
 
   const stage = getBondStage(pet.bond)
   const progressPct = getBondProgressPct(pet.bond)
   const days = daysTogether(pet.firstMetAt)
   const accessory = resolveWeatherAccessory(weather)
-  const atmosKind = getAtmosphereKind(weather)
+  const atmosKind = getAtmosphereKind(weather, currentHour)
 
   useEffect(() => {
     return subscribeLipSync((mouthOpen) => {
@@ -132,12 +154,12 @@ export function PetStage({
     })
   }, [])
 
+  // Initialize PixiJS + Live2D ONCE and keep alive across tab switches
   useEffect(() => {
     if (!live2dEnabled) return
 
     let cancelled = false
-    let pixiApp: InstanceType<NonNullable<PixiWindow['PIXI']>['Application']> | null = null
-    let rafId = 0
+    let pixiApp: PixiAppInstance | null = null
     let resizeObserver: ResizeObserver | null = null
 
     const waitRuntime = async () => {
@@ -165,15 +187,18 @@ export function PetStage({
         const height = Math.max(220, Math.round(rect.height))
 
         pixiApp = new PIXI.Application({
-          autoStart: true,
+          autoStart: visibleRef.current && !document.hidden,
           backgroundAlpha: 0,
           antialias: true,
-          resolution: Math.min(window.devicePixelRatio || 1, 2),
+          powerPreference: 'high-performance',
+          // Cap resolution at 1.5x to cut ~44% WebGL fill-rate on 3x DPR mobile GPUs
+          resolution: Math.min(window.devicePixelRatio || 1, 1.5),
           autoDensity: true,
           width,
           height,
         })
 
+        pixiAppRef.current = pixiApp
         host.innerHTML = ''
         host.appendChild(pixiApp.view)
 
@@ -204,8 +229,10 @@ export function PetStage({
           modelRef.current.x = r.width / 2
           modelRef.current.y = r.height * 0.57
         }
+        fitModelRef.current = fitModel
 
         const scheduleFit = () => {
+          if (!visibleRef.current) return
           if (fitRaf) window.cancelAnimationFrame(fitRaf)
           fitRaf = window.requestAnimationFrame(() => {
             fitRaf = 0
@@ -217,25 +244,10 @@ export function PetStage({
         resizeObserver = new ResizeObserver(scheduleFit)
         resizeObserver.observe(host)
 
-        const tick = () => {
-          if (cancelled) return
-          const cur = gazeCurrentRef.current
-          const tgt = gazeTargetRef.current
-          cur.x += (tgt.x - cur.x) * 0.08
-          cur.y += (tgt.y - cur.y) * 0.08
-          const core = modelRef.current?.internalModel?.coreModel
-          if (core) {
-            core.setParameterValueById('ParamAngleX', cur.x * 22)
-            core.setParameterValueById('ParamAngleY', -cur.y * 16)
-            core.setParameterValueById('ParamEyeBallX', cur.x * 0.75)
-            core.setParameterValueById('ParamEyeBallY', -cur.y * 0.65)
-            if (mouthOpenRef.current > 0.01) {
-              core.setParameterValueById('ParamMouthOpenY', mouthOpenRef.current)
-            }
-          }
-          rafId = window.requestAnimationFrame(tick)
+        if (!visibleRef.current || document.hidden) {
+          pixiApp.stop?.()
+          pixiApp.ticker?.stop()
         }
-        rafId = window.requestAnimationFrame(tick)
 
         setModelState('ready')
       } catch {
@@ -245,6 +257,70 @@ export function PetStage({
 
     void init()
 
+    return () => {
+      cancelled = true
+      if (gazeRafRef.current) {
+        window.cancelAnimationFrame(gazeRafRef.current)
+        gazeRafRef.current = 0
+      }
+      resizeObserver?.disconnect()
+      fitModelRef.current = null
+      modelRef.current = null
+      pixiAppRef.current = null
+      try {
+        pixiApp?.destroy(true, true)
+      } catch {
+        // ignore
+      }
+    }
+  }, [live2dEnabled])
+
+  // Pause/Resume PixiJS ticker, gaze RAF, and pointermove listener based on tab & app visibility
+  useEffect(() => {
+    visibleRef.current = isVisible
+    if (!live2dEnabled) return
+
+    const stopLoops = () => {
+      if (gazeRafRef.current) {
+        window.cancelAnimationFrame(gazeRafRef.current)
+        gazeRafRef.current = 0
+      }
+      pixiAppRef.current?.stop?.()
+      pixiAppRef.current?.ticker?.stop()
+    }
+
+    const runGazeTick = () => {
+      if (!visibleRef.current || document.hidden) {
+        gazeRafRef.current = 0
+        return
+      }
+      const cur = gazeCurrentRef.current
+      const tgt = gazeTargetRef.current
+      cur.x += (tgt.x - cur.x) * 0.08
+      cur.y += (tgt.y - cur.y) * 0.08
+      const core = modelRef.current?.internalModel?.coreModel
+      if (core) {
+        core.setParameterValueById('ParamAngleX', cur.x * 22)
+        core.setParameterValueById('ParamAngleY', -cur.y * 16)
+        core.setParameterValueById('ParamEyeBallX', cur.x * 0.75)
+        core.setParameterValueById('ParamEyeBallY', -cur.y * 0.65)
+        if (mouthOpenRef.current > 0.01) {
+          core.setParameterValueById('ParamMouthOpenY', mouthOpenRef.current)
+        }
+      }
+      gazeRafRef.current = window.requestAnimationFrame(runGazeTick)
+    }
+
+    const startLoops = () => {
+      if (!visibleRef.current || document.hidden) return
+      pixiAppRef.current?.start?.()
+      pixiAppRef.current?.ticker?.start()
+      fitModelRef.current?.()
+      if (!gazeRafRef.current) {
+        gazeRafRef.current = window.requestAnimationFrame(runGazeTick)
+      }
+    }
+
     const handlePointerMove = (e: PointerEvent) => {
       const nx = (e.clientX / Math.max(1, window.innerWidth)) * 2 - 1
       const ny = (e.clientY / Math.max(1, window.innerHeight)) * 2 - 1
@@ -253,21 +329,29 @@ export function PetStage({
         y: Math.max(-1, Math.min(1, ny)),
       }
     }
-    window.addEventListener('pointermove', handlePointerMove, { passive: true })
+
+    const handleDocVis = () => {
+      if (document.hidden || !visibleRef.current) stopLoops()
+      else startLoops()
+    }
+
+    if (isVisible) {
+      startLoops()
+      window.addEventListener('pointermove', handlePointerMove, { passive: true })
+      document.addEventListener('visibilitychange', handleDocVis)
+    } else {
+      stopLoops()
+    }
 
     return () => {
-      cancelled = true
       window.removeEventListener('pointermove', handlePointerMove)
-      if (rafId) window.cancelAnimationFrame(rafId)
-      resizeObserver?.disconnect()
-      modelRef.current = null
-      try {
-        pixiApp?.destroy(true, true)
-      } catch {
-        // ignore
+      document.removeEventListener('visibilitychange', handleDocVis)
+      if (gazeRafRef.current) {
+        window.cancelAnimationFrame(gazeRafRef.current)
+        gazeRafRef.current = 0
       }
     }
-  }, [live2dEnabled])
+  }, [isVisible, live2dEnabled, modelState])
 
   useEffect(() => {
     const model = modelRef.current
@@ -336,7 +420,7 @@ export function PetStage({
   return (
     <section className={`home-room-view atmos-${atmosKind}`} aria-label="Aibo 的日系小窩">
       {/* Layered Illustrated Japanese Cozy Room Backdrop */}
-      <CozyRoomBackdrop atmosphere={atmosKind} />
+      <CozyRoomBackdrop atmosphere={atmosKind} paused={!isVisible} />
 
       {/* Minimal Floating Top HUD */}
       <header className="room-floating-hud">
@@ -610,4 +694,4 @@ export function PetStage({
       </div>
     </section>
   )
-}
+})

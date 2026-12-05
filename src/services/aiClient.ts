@@ -21,6 +21,7 @@ export interface GeneratePetReplyOptions {
   userStyleHint?: string
   weatherHint?: string
   sleepHint?: string
+  extraContext?: string
   searchFact?: string
   turns: ChatTurn[]
   signal?: AbortSignal
@@ -478,6 +479,7 @@ export async function generatePetReply(
     userStyleHint,
     weatherHint,
     sleepHint,
+    extraContext,
     searchFact,
     turns,
     signal,
@@ -497,6 +499,7 @@ export async function generatePetReply(
     userStyleHint,
     weatherHint,
     sleepHint,
+    extraContext,
     searchFact,
   })
   const history = buildConversationHistory(turns, 16)

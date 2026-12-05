@@ -77,10 +77,29 @@ export function usePetStore() {
   useEffect(() => {
     stateRef.current = state
     if (!hydratedFromIdb) return
+    let idleId: number | null = null
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+      cancelIdleCallback?: (id: number) => void
+    }
     const timer = window.setTimeout(() => {
-      void savePetStateAsync(stateRef.current)
-    }, 250)
-    return () => window.clearTimeout(timer)
+      if (typeof win.requestIdleCallback === 'function') {
+        idleId = win.requestIdleCallback(
+          () => {
+            void savePetStateAsync(stateRef.current)
+          },
+          { timeout: 1500 }
+        )
+      } else {
+        void savePetStateAsync(stateRef.current)
+      }
+    }, 600)
+    return () => {
+      window.clearTimeout(timer)
+      if (idleId !== null && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(idleId)
+      }
+    }
   }, [state, hydratedFromIdb])
 
   const applyBondGain = useCallback(

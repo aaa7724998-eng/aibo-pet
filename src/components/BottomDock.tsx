@@ -1,4 +1,5 @@
 import { BookHeart, Home, MessageCircle, Settings, Sparkles } from 'lucide-react'
+import { memo } from 'react'
 import { hapticLight } from '../services/nativeBridge'
 
 export type MainAppTab = 'home' | 'chat' | 'life' | 'journal'
@@ -19,7 +20,7 @@ const TABS: Array<{ id: MainAppTab; label: string; icon: typeof Home }> = [
   { id: 'journal', label: '收藏', icon: BookHeart },
 ]
 
-export function BottomDock({
+export const BottomDock = memo(function BottomDock({
   activeTab,
   petName,
   unreadJournalCount,
@@ -99,4 +100,4 @@ export function BottomDock({
       </button>
     </nav>
   )
-}
+})

@@ -9,6 +9,7 @@ import {
 } from 'react'
 import { generatePetReply } from '../services/aiClient'
 import { getBondStage } from '../services/bondStages'
+import { assembleAmbientContext } from '../services/contextAssembler'
 import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
 import { detectMentionedMemoryIds, selectMemoriesForTurn } from '../services/hippocampus'
 import {
@@ -24,9 +25,7 @@ import {
 } from '../services/promptBuilder'
 import { inferExpressionFromReply } from '../services/replyParser'
 import { runSearchSidecar, shouldRunSearchSidecar } from '../services/searchSidecar'
-import { getMinimalSleepHint } from '../services/sleepService'
 import { speakPetText, stopPetSpeech, subscribeLipSync } from '../services/ttsService'
-import { getMinimalWeatherHint } from '../services/weatherService'
 import type { ChatImage, ChatTurn, MemoryNote, PetAppState } from '../types/pet'
 import { uid } from '../utils/id'
 import type { PetPatchInput } from './usePetStore'
@@ -173,8 +172,11 @@ export function usePetChat({
           recalledLimit: 2,
         })
 
-        const weatherHint = getMinimalWeatherHint(snap.weather, text, snap.turns, now)
-        const sleepHint = getMinimalSleepHint(snap.sleep, text, now, snap.turns)
+        const ambient = assembleAmbientContext({
+          state: snap,
+          userText: text,
+          nowMs: now,
+        })
         const likedVoicePairs = extractLikedVoicePairs(snap.turns, 2)
         const userStyleHint = inferUserStyleHint(turnsForModel)
 
@@ -182,7 +184,10 @@ export function usePetChat({
         if (text && shouldRunSearchSidecar(text, forceSearch)) {
           setIsSearching(true)
           try {
-            const fact = await runSearchSidecar(text, snap.settings)
+            const fact = await runSearchSidecar(text, snap.settings, {
+              city: snap.weather.current?.city || snap.weather.manualCity || undefined,
+              now: new Date(now),
+            })
             if (fact) searchFact = fact
           } finally {
             setIsSearching(false)
@@ -208,8 +213,9 @@ export function usePetChat({
           recalledMemories: recall.recalled,
           likedVoicePairs,
           userStyleHint,
-          weatherHint,
-          sleepHint,
+          weatherHint: ambient.weatherHint,
+          sleepHint: ambient.sleepHint,
+          extraContext: ambient.extraContext,
           searchFact,
           turns: turnsForModel,
         })

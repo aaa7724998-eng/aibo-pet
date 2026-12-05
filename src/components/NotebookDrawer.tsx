@@ -14,7 +14,7 @@ import {
   Star,
   Trash2,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { memo, startTransition, useMemo, useState } from 'react'
 import { BOND_STAGES, getBondStage } from '../services/bondStages'
 import {
   buildMemoriesMarkdown,
@@ -98,7 +98,7 @@ function formatDiaryDate(entry: DiaryEntry): string {
   ).padStart(2, '0')}`
 }
 
-export function NotebookDrawer({
+export const NotebookDrawer = memo(function NotebookDrawer({
   open,
   activeTab: tab,
   onChangeTab: setTab,
@@ -182,12 +182,12 @@ export function NotebookDrawer({
   }
 
   const handleSwitchTab = (next: NotebookTab) => {
-    setTab(next)
+    startTransition(() => setTab(next))
     if (next === 'diary' && unreadDiaryCount > 0) {
-      onMarkDiariesRead()
+      window.setTimeout(onMarkDiariesRead, 350)
     }
     if (next === 'album' && unreadPostcardCount > 0) {
-      onMarkPostcardsRead()
+      window.setTimeout(onMarkPostcardsRead, 350)
     }
   }
 
@@ -741,6 +741,8 @@ export function NotebookDrawer({
                           src={card.imageDataUrl}
                           alt={card.placeLabel}
                           className="postcard-thumb-img"
+                          loading="lazy"
+                          decoding="async"
                         />
                       )}
                       <div className="postcard-thumb-meta">
@@ -910,4 +912,4 @@ export function NotebookDrawer({
       )}
     </section>
   )
-}
+})

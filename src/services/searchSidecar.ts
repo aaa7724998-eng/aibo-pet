@@ -3,10 +3,42 @@ import type { PetSettings } from '../types/pet'
 import { recordApiUsage } from './usageTracker'
 
 const EXPLICIT_SEARCH_RE = /幫我查|查一下|查查|幫我找一下|搜尋一下|google一下|上網查/i
+const TIMELY_LOCAL_QUERY_RE =
+  /(明天|後天|這週|週末).*(天氣|會不會下雨|降雨|幾度|氣溫)|(這)?附近.*(有什麼好吃|推薦.*(吃|餐廳|咖啡|拉麵|小吃|店)|開到幾點)|(今天|昨天|最新).*(新聞|比賽|戰績|股價|台股|匯率|上映|票房)/i
+
+export interface SearchSidecarContext {
+  city?: string
+  now?: Date
+}
 
 export function shouldRunSearchSidecar(userText: string, manualToggle: boolean): boolean {
-  if (manualToggle) return userText.trim().length >= 2
-  return EXPLICIT_SEARCH_RE.test(userText)
+  const clean = userText.trim()
+  if (manualToggle) return clean.length >= 2
+  return EXPLICIT_SEARCH_RE.test(clean) || TIMELY_LOCAL_QUERY_RE.test(clean)
+}
+
+export function buildEnrichedSearchQuery(
+  userText: string,
+  context?: SearchSidecarContext
+): string {
+  const clean = userText.trim()
+  const now = context?.now ?? new Date()
+  const dateStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')}`
+  const city = context?.city?.trim() || ''
+
+  const metaParts: string[] = [`今天日期：${dateStr}`]
+  if (
+    city &&
+    /附近|這邊|這區|這帶|明天|後天|這週|週末|天氣|下雨|氣溫|好吃|餐廳|咖啡|拉麵|展覽|開到幾點/.test(
+      clean
+    )
+  ) {
+    metaParts.push(`使用者所在地：${city}`)
+  }
+
+  return `${clean}（${metaParts.join('；')}）`
 }
 
 async function fetchJsonTimeout<T>(
@@ -60,7 +92,7 @@ async function searchViaGeminiGrounding(
             role: 'user',
             parts: [
               {
-                text: `請用 Google 搜尋並用繁體中文精簡回答重點事實（限 180 字以內、純文字無條列編號，只留具體店名／日期／數字／關鍵資訊）：${query}`,
+                text: `請用 Google 搜尋並用繁體中文精簡回答重點事實（限 160 字以內、純文字無條列編號，只留具體店名／日期／數字／關鍵資訊）：${query}`,
               },
             ],
           },
@@ -68,7 +100,7 @@ async function searchViaGeminiGrounding(
         tools: [{ google_search: {} }],
         generationConfig: {
           temperature: 0.2,
-          maxOutputTokens: 260,
+          maxOutputTokens: 240,
           ...(model.includes('gemini-2.5') ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
         },
       }),
@@ -97,7 +129,7 @@ async function searchViaGeminiGrounding(
       .join(' ')
       .trim()
 
-    if (text) return text.slice(0, 220)
+    if (text) return text.slice(0, 200)
   }
   return null
 }
@@ -125,16 +157,18 @@ async function searchViaWikipediaFallback(query: string): Promise<string | null>
 
 /**
  * Isolated pre-chat search sidecar.
- * Keeps the main pet chat prompt 100% tool-free while still letting Aibo look up real facts when asked.
+ * Keeps the main pet chat prompt 100% tool-free while still letting Aibo look up real local & timely facts.
  */
 export async function runSearchSidecar(
   userText: string,
-  settings: PetSettings
+  settings: PetSettings,
+  context?: SearchSidecarContext
 ): Promise<string | null> {
   const clean = userText.trim()
   if (clean.length < 2) return null
 
-  const geminiHit = await searchViaGeminiGrounding(clean, settings)
+  const enriched = buildEnrichedSearchQuery(clean, context)
+  const geminiHit = await searchViaGeminiGrounding(enriched, settings)
   if (geminiHit) return geminiHit
 
   return searchViaWikipediaFallback(clean)

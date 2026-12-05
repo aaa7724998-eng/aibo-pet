@@ -1002,3 +1002,119 @@ describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, Gomok
   })
 })
 
+describe('Naturalness-First Context Engine (Time, Location, Weather, Care, Sidecar)', () => {
+  it('formats compact weekday/date/holiday time anchor and keeps casual prompts strictly < 700 chars', async () => {
+    const { describeRichTimeContext } = await import('./contextAssembler')
+    const xmas = new Date('2026-12-25T20:15:00')
+    const xmasLabel = describeRichTimeContext(xmas, xmas.getTime() - 10 * 60_000)
+    expect(xmasLabel).toContain('12/25')
+    expect(xmasLabel).toContain('週五')
+    expect(xmasLabel).toContain('聖誕節')
+
+    const friNight = new Date('2026-12-04T19:30:00')
+    expect(describeRichTimeContext(friNight, friNight.getTime())).toContain('週五晚')
+
+    const initial = createInitialPetState(friNight.getTime())
+    const prompt = buildPetSystemPrompt({ pet: initial.pet, memories: [], now: friNight })
+    expect(prompt.length).toBeLessThan(700)
+  })
+
+  it('unlocks rich weather, district location, 4-stage sleep, hydration, focus & wish capsules ONLY on matching intents with <= 75 char budget', async () => {
+    const { assembleAmbientContext } = await import('./contextAssembler')
+    const now = new Date('2026-12-04T15:00:00').getTime()
+    const base = createInitialPetState(now)
+    const state = {
+      ...base,
+      weather: {
+        current: {
+          city: '台北市大安區',
+          temperatureC: 21,
+          apparentC: 18,
+          humidityPct: 80,
+          condition: 'cloudy' as const,
+          conditionLabel: '多雲',
+          emoji: '⛅',
+          isDay: true,
+          precipProbPct: 60,
+          updatedAt: now,
+        },
+        manualCity: '',
+        accessoryMode: 'auto' as const,
+      },
+      hydration: { ...base.hydration, todayMl: 500, goalMl: 2000 },
+      pomodoro: { ...base.pomodoro, todaySessions: 2, todayMinutes: 50 },
+      sleep: {
+        isSleeping: false,
+        sleepStartedAt: null,
+        sessions: [
+          {
+            id: 's1',
+            startTimeMs: now - 14 * 3_600_000,
+            endTimeMs: now - 7.5 * 3_600_000,
+            durationMin: 390,
+            deepMin: 38,
+            remMin: 95,
+            lightMin: 245,
+            awakeMin: 12,
+            score: 74,
+            source: 'health_connect' as const,
+          },
+        ],
+      },
+      wishlist: [
+        { id: 'w1', text: '想去看一次夜景', owner: 'aibo' as const, done: false, createdAt: now },
+      ],
+    }
+
+    // Ordinary casual turn -> ZERO weather/location/care leakage
+    const casual = assembleAmbientContext({ state, userText: '剛吃完午餐好想發呆', nowMs: now })
+    expect(casual.weatherHint).toBe('')
+    expect(casual.sleepHint).toBe('')
+    expect(casual.extraContext).toBe('')
+
+    // Apparel / weather turn -> city + temp + apparent + humidity + precip prob
+    const apparel = assembleAmbientContext({ state, userText: '等一下出門穿什麼外套好', nowMs: now })
+    expect(apparel.weatherHint).toContain('台北市大安區')
+    expect(apparel.weatherHint).toContain('體感 18°C')
+    expect(apparel.weatherHint).toContain('濕度 80%')
+    expect(apparel.weatherHint).toContain('降雨率 60%')
+
+    // Local food / nearby intent -> unlocks district location cleanly
+    const nearby = assembleAmbientContext({ state, userText: '這附近有什麼好吃的拉麵', nowMs: now })
+    expect(nearby.extraContext).toContain('台北市大安區')
+
+    // Fatigue / dream turn -> unlocks colloquial Deep/REM sleep breakdown + focus stats
+    const tired = assembleAmbientContext({
+      state,
+      userText: '昨晚一直做夢好累，剛忙完工作',
+      nowMs: now,
+    })
+    expect(tired.sleepHint).toContain('深眠偏少 38m')
+    expect(tired.sleepHint).toContain('REM')
+    expect(tired.extraContext).toContain('已專注 2 輪')
+
+    // Thirst + boredom overlap -> stays strictly within <= 75 char budget
+    const multi = assembleAmbientContext({
+      state,
+      userText: '好渴喔想買飲料，這附近週末無聊可以幹嘛工作剛做完',
+      nowMs: now,
+    })
+    expect(multi.extraContext.length).toBeLessThanOrEqual(75)
+  })
+
+  it('auto-triggers searchSidecar on timely/local queries and enriches with city & date', async () => {
+    const { buildEnrichedSearchQuery } = await import('./searchSidecar')
+    expect(shouldRunSearchSidecar('明天會不會下雨', false)).toBe(true)
+    expect(shouldRunSearchSidecar('這附近推薦好吃的拉麵', false)).toBe(true)
+    expect(shouldRunSearchSidecar('剛吃完午餐好想睡', false)).toBe(false)
+
+    const enriched = buildEnrichedSearchQuery('這附近推薦好吃的拉麵', {
+      city: '台北市大安區',
+      now: new Date('2026-12-05T12:00:00'),
+    })
+    expect(enriched).toContain('2026-12-05')
+    expect(enriched).toContain('台北市大安區')
+  })
+})
+
+

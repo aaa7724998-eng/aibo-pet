@@ -21,7 +21,7 @@ import {
   Trash2,
   Undo2,
 } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { lazy, memo, startTransition, Suspense, useMemo, useRef, useState } from 'react'
 import { SNACKS } from '../config/models'
 import { getBondStage } from '../services/bondStages'
 import {
@@ -60,8 +60,13 @@ import type {
   WeatherState,
 } from '../types/pet'
 import { compressImageFile } from '../utils/image'
-import { ChessBoard } from './ChessBoard'
-import { GomokuBoard } from './GomokuBoard'
+
+const ChessBoard = lazy(() =>
+  import('./ChessBoard').then((m) => ({ default: m.ChessBoard }))
+)
+const GomokuBoard = lazy(() =>
+  import('./GomokuBoard').then((m) => ({ default: m.GomokuBoard }))
+)
 
 export type CareTab = 'outing' | 'sleep' | 'focus' | 'water' | 'weather' | 'gomoku'
 
@@ -205,10 +210,10 @@ function SleepStageBar({ session }: { session: SleepSession }) {
   )
 }
 
-export function CompanionDrawer({
+export const CompanionDrawer = memo(function CompanionDrawer({
   open,
   activeTab: tab,
-  onChangeTab: setTab,
+  onChangeTab,
   hasApiKey,
   onOpenSettings,
   onClose,
@@ -267,6 +272,9 @@ export function CompanionDrawer({
   onRecallTrip,
   onOpenAlbum,
 }: CompanionDrawerProps) {
+  const setTab = (next: CareTab) => {
+    startTransition(() => onChangeTab(next))
+  }
   const [boardGame, setBoardGame] = useState<'gomoku' | 'chess'>('gomoku')
   const [showManualSleep, setShowManualSleep] = useState(false)
   const [manualHours, setManualHours] = useState(7.5)
@@ -1368,30 +1376,38 @@ export function CompanionDrawer({
                 </button>
               </div>
 
-              {boardGame === 'gomoku' ? (
-                <GomokuBoard
-                  petName={petName}
-                  bond={bond}
-                  stats={gomokuStats}
-                  onPetReact={onGomokuReact}
-                  onGameComplete={onGomokuComplete}
-                  onDiscussGame={(msg) => {
-                    onClose()
-                    onDiscussInChat(msg)
-                  }}
-                />
-              ) : (
-                <ChessBoard
-                  petName={petName}
-                  stats={chessStats}
-                  onPetReact={onGomokuReact}
-                  onGameComplete={onChessComplete}
-                  onDiscussGame={(msg) => {
-                    onClose()
-                    onDiscussInChat(msg)
-                  }}
-                />
-              )}
+              <Suspense
+                fallback={
+                  <div className="quota-card" style={{ textAlign: 'center', padding: '24px 12px' }}>
+                    棋盤準備中…
+                  </div>
+                }
+              >
+                {boardGame === 'gomoku' ? (
+                  <GomokuBoard
+                    petName={petName}
+                    bond={bond}
+                    stats={gomokuStats}
+                    onPetReact={onGomokuReact}
+                    onGameComplete={onGomokuComplete}
+                    onDiscussGame={(msg) => {
+                      onClose()
+                      onDiscussInChat(msg)
+                    }}
+                  />
+                ) : (
+                  <ChessBoard
+                    petName={petName}
+                    stats={chessStats}
+                    onPetReact={onGomokuReact}
+                    onGameComplete={onChessComplete}
+                    onDiscussGame={(msg) => {
+                      onClose()
+                      onDiscussInChat(msg)
+                    }}
+                  />
+                )}
+              </Suspense>
             </div>
           )}
           </div>
@@ -1399,4 +1415,4 @@ export function CompanionDrawer({
       </div>
     </section>
   )
-}
+})

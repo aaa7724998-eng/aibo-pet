@@ -1,5 +1,5 @@
 import { Download, X } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { startTransition, useCallback, useEffect, useMemo, useState } from 'react'
 import { BottomDock, type MainAppTab } from './components/BottomDock'
 import { ChatRoom } from './components/ChatRoom'
 import { CompanionDrawer, type CareTab } from './components/CompanionDrawer'
@@ -18,8 +18,12 @@ import { useSleepAndCare } from './hooks/useSleepAndCare'
 import { getBondStage } from './services/bondStages'
 import { isNativeAndroid } from './services/nativeBridge'
 import { canEmbedWithGemini } from './services/vectorMemory'
+import type { ChatImage, PostcardItem } from './types/pet'
 
 export default function App() {
+  // visualTab updates synchronously for 0ms BottomDock pill animation;
+  // activeTab switches inside startTransition so heavy panels never block the tap frame.
+  const [visualTab, setVisualTab] = useState<MainAppTab>('home')
   const [activeTab, setActiveTab] = useState<MainAppTab>('home')
   const [lifeTab, setLifeTab] = useState<CareTab>('outing')
   const [journalTab, setJournalTab] = useState<NotebookTab>('diary')
@@ -55,6 +59,29 @@ export default function App() {
     triggerLevelUpCelebration: store.triggerLevelUpCelebration,
   })
 
+  const switchMainTab = useCallback((next: MainAppTab) => {
+    setVisualTab(next)
+    startTransition(() => {
+      setActiveTab(next)
+    })
+  }, [])
+
+  const goHome = useCallback(() => {
+    switchMainTab('home')
+  }, [switchMainTab])
+
+  const goChat = useCallback(() => {
+    switchMainTab('chat')
+  }, [switchMainTab])
+
+  const openSettings = useCallback(() => {
+    setSettingsOpen(true)
+  }, [])
+
+  const closeSettings = useCallback(() => {
+    setSettingsOpen(false)
+  }, [])
+
   const outing = useOutingAndGps({
     activeTrip: state.outing.activeTrip,
     stateRef,
@@ -63,7 +90,7 @@ export default function App() {
     showWhisper,
     showToast,
     triggerLevelUpCelebration: store.triggerLevelUpCelebration,
-    onPhotoOutingComplete: () => setActiveTab('home'),
+    onPhotoOutingComplete: goHome,
   })
 
   const care = useSleepAndCare({
@@ -88,7 +115,6 @@ export default function App() {
   }, [hydratedFromIdb, stateRef, syncPomoPreset])
 
   const hasKey = hasConfiguredKey(state.settings)
-  const anyOverlayOpen = settingsOpen || Boolean(outing.arrivalPostcard)
   const unreadDiaryCount = useMemo(
     () => state.diary.filter((d) => d.read === false).length,
     [state.diary]
@@ -112,31 +138,168 @@ export default function App() {
     return undefined
   }, [state.turns])
 
-  const openLifeSection = (section?: CareTab) => {
-    if (section) setLifeTab(section)
-    setActiveTab('life')
-  }
+  const openLifeSection = useCallback(
+    (section?: CareTab) => {
+      setVisualTab('life')
+      startTransition(() => {
+        if (section) setLifeTab(section)
+        setActiveTab('life')
+      })
+    },
+    []
+  )
 
-  const openJournalSection = (section?: NotebookTab) => {
-    const target: NotebookTab =
-      section ??
-      (unreadPostcardCount > 0 ? 'album' : unreadDiaryCount > 0 ? 'diary' : journalTab)
-    setJournalTab(target)
-    if (target === 'album' && unreadPostcardCount > 0) outing.handleMarkPostcardsRead()
-    if (target === 'diary' && unreadDiaryCount > 0) diary.handleMarkDiariesRead()
-    setActiveTab('journal')
-  }
+  const openOutingSection = useCallback(() => {
+    openLifeSection('outing')
+  }, [openLifeSection])
 
-  const handleSelectMainTab = (tab: MainAppTab) => {
-    if (tab === 'journal') {
-      openJournalSection()
-      return
-    }
-    setActiveTab(tab)
-  }
+  const { handleMarkPostcardsRead, finishActiveTrip, handleSavePostcard } = outing
+  const { handleMarkDiariesRead, handleWriteDiary } = diary
+  const { handleSend } = chat
+  const { handleLogWater, handleRefreshWeatherGps, handleSelectCity, handleSyncHealthSleep } = care
+  const { handleBackfillVectors, handleExportMarkdown, handleCopyText } = store
+
+  const openJournalSection = useCallback(
+    (section?: NotebookTab) => {
+      const target: NotebookTab =
+        section ??
+        (unreadPostcardCount > 0 ? 'album' : unreadDiaryCount > 0 ? 'diary' : journalTab)
+      setVisualTab('journal')
+      startTransition(() => {
+        setJournalTab(target)
+        setActiveTab('journal')
+      })
+      // Defer unread-to-read state mutation so frame 1 of tab transition never triggers IDB writes
+      if (target === 'album' && unreadPostcardCount > 0) {
+        window.setTimeout(handleMarkPostcardsRead, 360)
+      }
+      if (target === 'diary' && unreadDiaryCount > 0) {
+        window.setTimeout(handleMarkDiariesRead, 360)
+      }
+    },
+    [
+      handleMarkDiariesRead,
+      handleMarkPostcardsRead,
+      journalTab,
+      unreadDiaryCount,
+      unreadPostcardCount,
+    ]
+  )
+
+  const openDiarySection = useCallback(() => {
+    openJournalSection('diary')
+  }, [openJournalSection])
+
+  const openAlbumSection = useCallback(() => {
+    openJournalSection('album')
+  }, [openJournalSection])
+
+  const handleSelectMainTab = useCallback(
+    (tab: MainAppTab) => {
+      if (tab === 'journal') {
+        openJournalSection()
+        return
+      }
+      switchMainTab(tab)
+    },
+    [openJournalSection, switchMainTab]
+  )
+
+  // Stable callbacks to maximize React.memo hits across all 4 main views
+  const onSendChat = useCallback(
+    (text: string, imgs: ChatImage[], search: boolean) => {
+      void handleSend(text, imgs, search)
+    },
+    [handleSend]
+  )
+
+  const onQuickWater = useCallback(() => {
+    handleLogWater(250, '一杯開水')
+  }, [handleLogWater])
+
+  const onRecallTrip = useCallback(() => {
+    void finishActiveTrip(true)
+  }, [finishActiveTrip])
+
+  const onRefreshWeatherGps = useCallback(() => {
+    void handleRefreshWeatherGps()
+  }, [handleRefreshWeatherGps])
+
+  const onSelectCity = useCallback(
+    (city: string, coords?: { lat: number; lon: number }) => {
+      void handleSelectCity(city, coords)
+    },
+    [handleSelectCity]
+  )
+
+  const onSyncHealthSleep = useCallback(() => {
+    void handleSyncHealthSleep()
+  }, [handleSyncHealthSleep])
+
+  const onDiscussInChat = useCallback(
+    (msg: string) => {
+      switchMainTab('chat')
+      void handleSend(msg, [], false)
+    },
+    [handleSend, switchMainTab]
+  )
+
+  const onUpdateOwnerName = useCallback(
+    (ownerName: string) => {
+      setState((prev) => ({ ...prev, pet: { ...prev.pet, ownerName } }))
+    },
+    [setState]
+  )
+
+  const onUpdatePetName = useCallback(
+    (name: string) => {
+      setState((prev) => ({ ...prev, pet: { ...prev.pet, name: name || 'Aibo' } }))
+    },
+    [setState]
+  )
+
+  const onSetBond = useCallback(
+    (bond: number) => {
+      setState((prev) => ({ ...prev, pet: { ...prev.pet, bond } }))
+      const nextStage = getBondStage(bond)
+      showToast(`已切換到「Lv.${nextStage.level} ${nextStage.title}」體驗`)
+    },
+    [setState, showToast]
+  )
+
+  const onBackfillVectors = useCallback(() => {
+    void handleBackfillVectors()
+  }, [handleBackfillVectors])
+
+  const onExportMarkdown = useCallback(
+    (fn: string, md: string) => {
+      void handleExportMarkdown(fn, md)
+    },
+    [handleExportMarkdown]
+  )
+
+  const onCopyText = useCallback(
+    (txt: string, lbl: string) => {
+      void handleCopyText(txt, lbl)
+    },
+    [handleCopyText]
+  )
+
+  const onWriteDiary = useCallback(() => {
+    void handleWriteDiary()
+  }, [handleWriteDiary])
+
+  const onSavePostcard = useCallback(
+    (card: PostcardItem) => {
+      void handleSavePostcard(card)
+    },
+    [handleSavePostcard]
+  )
+
+  const isHomeVisible = activeTab === 'home'
 
   return (
-    <div className={`app-shell-v2 tab-${activeTab} ${anyOverlayOpen ? 'overlay-depth-open' : ''}`}>
+    <div className={`app-shell-v2 tab-${activeTab}`}>
       {updater.updateInfo && !updater.dismissed && (
         <div className="update-banner" role="status">
           <span className="update-banner-text">
@@ -171,29 +334,32 @@ export default function App() {
       )}
 
       <main className="app-stage-viewport">
-        {activeTab === 'home' && (
-          <div key="view-home" className="app-view-frame">
-            <PetStage
-              pet={state.pet}
-              live2dEnabled={state.settings.live2dEnabled}
-              weather={state.weather}
-              pomoRunning={care.pomoRunning}
-              pomoSecondsLeft={care.pomoSecondsLeft}
-              activeTrip={state.outing.activeTrip}
-              tripSecondsLeft={outing.tripSecondsLeft}
-              whisper={store.whisper}
-              lastChatSnippet={lastChatSnippet}
-              levelUpPulse={store.levelUpPulse}
-              hasApiKey={hasKey}
-              onPetTap={care.handlePetTap}
-              onGiveSnack={care.handleGiveSnack}
-              onOpenLife={openLifeSection}
-              onOpenChat={() => setActiveTab('chat')}
-              onOpenSettings={() => setSettingsOpen(true)}
-              onRecallTrip={() => void outing.finishActiveTrip(true)}
-            />
-          </div>
-        )}
+        {/* Keep-Alive Home Room Layer: Live2D mounts ONCE & pauses ticker when hidden (0ms return!) */}
+        <div
+          className={`home-layer-persistent ${isHomeVisible ? 'is-visible' : 'is-hidden'}`}
+          aria-hidden={!isHomeVisible}
+        >
+          <PetStage
+            isVisible={isHomeVisible}
+            pet={state.pet}
+            live2dEnabled={state.settings.live2dEnabled}
+            weather={state.weather}
+            pomoRunning={care.pomoRunning}
+            pomoSecondsLeft={isHomeVisible ? care.pomoSecondsLeft : 0}
+            activeTrip={state.outing.activeTrip}
+            tripSecondsLeft={isHomeVisible ? outing.tripSecondsLeft : 0}
+            whisper={isHomeVisible ? store.whisper : ''}
+            lastChatSnippet={lastChatSnippet}
+            levelUpPulse={store.levelUpPulse}
+            hasApiKey={hasKey}
+            onPetTap={care.handlePetTap}
+            onGiveSnack={care.handleGiveSnack}
+            onOpenLife={openLifeSection}
+            onOpenChat={goChat}
+            onOpenSettings={openSettings}
+            onRecallTrip={onRecallTrip}
+          />
+        </div>
 
         {activeTab === 'chat' && (
           <div key="view-chat" className="app-view-frame">
@@ -206,16 +372,16 @@ export default function App() {
               hasApiKey={hasKey}
               ttsEnabled={state.settings.ttsEnabled}
               speakingTurnId={chat.speakingTurnId}
-              onSend={(text, imgs, search) => void chat.handleSend(text, imgs, search)}
+              onSend={onSendChat}
               onSpeakTurn={chat.handleSpeakTurn}
               onStopSpeech={chat.stopPetSpeech}
               onToggleLikeTurn={chat.handleToggleLikeTurn}
-              onBackHome={() => setActiveTab('home')}
-              onOpenSettings={() => setSettingsOpen(true)}
-              onQuickWater={() => care.handleLogWater(250, '一杯開水')}
+              onBackHome={goHome}
+              onOpenSettings={openSettings}
+              onQuickWater={onQuickWater}
               onQuickSleep={care.handleStartSleep}
-              onOpenOuting={() => openLifeSection('outing')}
-              onOpenDiary={() => openJournalSection('diary')}
+              onOpenOuting={openOutingSection}
+              onOpenDiary={openDiarySection}
             />
           </div>
         )}
@@ -227,14 +393,14 @@ export default function App() {
               activeTab={lifeTab}
               onChangeTab={setLifeTab}
               hasApiKey={hasKey}
-              onOpenSettings={() => setSettingsOpen(true)}
-              onClose={() => setActiveTab('home')}
+              onOpenSettings={openSettings}
+              onClose={goHome}
               petName={state.pet.name}
               bond={state.pet.bond}
               weather={state.weather}
               isRefreshingWeather={care.isRefreshingWeather}
-              onRefreshWeatherGps={() => void care.handleRefreshWeatherGps()}
-              onSelectCity={(city, coords) => void care.handleSelectCity(city, coords)}
+              onRefreshWeatherGps={onRefreshWeatherGps}
+              onSelectCity={onSelectCity}
               onChangeAccessoryMode={care.handleChangeAccessoryMode}
               hydration={state.hydration}
               onLogWater={care.handleLogWater}
@@ -259,7 +425,7 @@ export default function App() {
               onDeleteSleepSession={care.handleDeleteSleepSession}
               isNativeAndroid={isNative}
               isSyncingHealth={care.isSyncingHealth}
-              onSyncHealthSleep={() => void care.handleSyncHealthSleep()}
+              onSyncHealthSleep={onSyncHealthSleep}
               onOpenHealthSettings={care.handleOpenHealthSettings}
               activeSound={care.activeSound}
               soundVolume={care.soundVolume}
@@ -270,10 +436,7 @@ export default function App() {
               onGomokuReact={care.handleGomokuReact}
               onGomokuComplete={care.handleGomokuComplete}
               onChessComplete={care.handleChessComplete}
-              onDiscussInChat={(msg) => {
-                setActiveTab('chat')
-                void chat.handleSend(msg, [], false)
-              }}
+              onDiscussInChat={onDiscussInChat}
               activeTrip={state.outing.activeTrip}
               tripSecondsLeft={outing.tripSecondsLeft}
               visitedSpotCount={state.outing.visitedSpotIds.length}
@@ -284,8 +447,8 @@ export default function App() {
               onCreatePhotoOuting={outing.handleCreatePhotoOuting}
               onStartSoloTrip={outing.handleStartSoloTrip}
               onScanNearbyPois={outing.handleScanNearbyPois}
-              onRecallTrip={() => void outing.finishActiveTrip(true)}
-              onOpenAlbum={() => openJournalSection('album')}
+              onRecallTrip={onRecallTrip}
+              onOpenAlbum={openAlbumSection}
             />
           </div>
         )}
@@ -297,7 +460,7 @@ export default function App() {
               activeTab={journalTab}
               onChangeTab={setJournalTab}
               hasApiKey={hasKey}
-              onOpenSettings={() => setSettingsOpen(true)}
+              onOpenSettings={openSettings}
               pet={state.pet}
               memories={state.memories}
               diary={state.diary}
@@ -311,48 +474,40 @@ export default function App() {
               isWritingDiary={diary.isWritingDiary}
               isBackfillingVectors={store.isBackfillingVectors}
               canUseVectorEmbed={canEmbedWithGemini(state.settings)}
-              onClose={() => setActiveTab('home')}
-              onUpdateOwnerName={(ownerName) =>
-                setState((prev) => ({ ...prev, pet: { ...prev.pet, ownerName } }))
-              }
-              onUpdatePetName={(name) =>
-                setState((prev) => ({ ...prev, pet: { ...prev.pet, name: name || 'Aibo' } }))
-              }
-              onSetBond={(bond) => {
-                setState((prev) => ({ ...prev, pet: { ...prev.pet, bond } }))
-                const nextStage = getBondStage(bond)
-                showToast(`已切換到「Lv.${nextStage.level} ${nextStage.title}」體驗`)
-              }}
+              onClose={goHome}
+              onUpdateOwnerName={onUpdateOwnerName}
+              onUpdatePetName={onUpdatePetName}
+              onSetBond={onSetBond}
               onAddMemory={store.handleAddMemory}
               onDeleteMemory={store.handleDeleteMemory}
               onToggleMemoryTier={store.handleToggleMemoryTier}
-              onBackfillVectors={() => void store.handleBackfillVectors()}
-              onExportMarkdown={(fn, md) => void store.handleExportMarkdown(fn, md)}
-              onCopyText={(txt, lbl) => void store.handleCopyText(txt, lbl)}
+              onBackfillVectors={onBackfillVectors}
+              onExportMarkdown={onExportMarkdown}
+              onCopyText={onCopyText}
               onAddWish={store.handleAddWish}
               onToggleWishDone={store.handleToggleWishDone}
               onDeleteWish={store.handleDeleteWish}
               onToggleLikeTurn={chat.handleToggleLikeTurn}
-              onWriteDiary={() => void diary.handleWriteDiary()}
+              onWriteDiary={onWriteDiary}
               onDeleteDiary={diary.handleDeleteDiary}
               onReplyDiary={diary.handleReplyDiary}
               onMarkDiariesRead={diary.handleMarkDiariesRead}
               onMarkPostcardsRead={outing.handleMarkPostcardsRead}
-              onSavePostcard={(card) => void outing.handleSavePostcard(card)}
+              onSavePostcard={onSavePostcard}
               onDeletePostcard={outing.handleDeletePostcard}
-              onOpenOuting={() => openLifeSection('outing')}
+              onOpenOuting={openOutingSection}
             />
           </div>
         )}
       </main>
 
       <BottomDock
-        activeTab={activeTab}
+        activeTab={visualTab}
         petName={state.pet.name}
         unreadJournalCount={totalUnreadJournal}
         hasActiveActivity={care.pomoRunning || Boolean(state.outing.activeTrip)}
         onSelectTab={handleSelectMainTab}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={openSettings}
       />
 
       {state.sleep.isSleeping && state.sleep.sleepStartedAt && (
@@ -373,15 +528,15 @@ export default function App() {
         settings={state.settings}
         pet={state.pet}
         memories={state.memories}
-        onClose={() => setSettingsOpen(false)}
+        onClose={closeSettings}
         onUpdateSettings={store.handleUpdateSettings}
         onExportBackup={() => void store.handleExportBackup()}
-        onImportBackup={(raw) => store.handleImportBackup(raw, () => setSettingsOpen(false))}
-        onClearChat={() => store.handleClearChat(() => setSettingsOpen(false))}
+        onImportBackup={(raw) => store.handleImportBackup(raw, closeSettings)}
+        onClearChat={() => store.handleClearChat(closeSettings)}
         onResetAll={() =>
           store.handleResetAll((fresh) => {
             syncPomoPreset(fresh.pomodoro.focusPresetMin)
-            setSettingsOpen(false)
+            closeSettings()
           })
         }
         onToast={showToast}

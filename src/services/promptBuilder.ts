@@ -1,5 +1,6 @@
 import type { ChatTurn, MemoryNote, PetProfile } from '../types/pet'
 import { type FewShotPair, getBondStage } from './bondStages'
+import { describeRichTimeContext } from './contextAssembler'
 
 /**
  * Converts an AI-perspective `pendingTouchHint` (where 對方 = user, 你 = pet)
@@ -90,37 +91,11 @@ export function extractLikedVoicePairs(turns: ChatTurn[], maxCount = 2): FewShot
   return pairs.reverse()
 }
 
-function describeTimeContext(now: Date, lastInteractionAt: number): string {
-  const hour = now.getHours()
-  const hh = String(hour).padStart(2, '0')
-  const mm = String(now.getMinutes()).padStart(2, '0')
-
-  let period = '白天'
-  if (hour >= 5 && hour < 9) period = '一大早'
-  else if (hour >= 9 && hour < 12) period = '上午'
-  else if (hour >= 12 && hour < 14) period = '中午'
-  else if (hour >= 14 && hour < 18) period = '下午'
-  else if (hour >= 18 && hour < 22) period = '晚上'
-  else if (hour >= 22 || hour < 2) period = '深夜'
-  else period = '凌晨'
-
-  const gapHours = Math.max(0, (now.getTime() - lastInteractionAt) / 3_600_000)
-  let gapNote = ''
-  if (gapHours >= 24) {
-    const days = Math.floor(gapHours / 24)
-    gapNote = `，已經隔了 ${days} 天沒聊天`
-  } else if (gapHours >= 6) {
-    gapNote = `，距離上次說話過了大概 ${Math.round(gapHours)} 小時`
-  }
-
-  return `${period} ${hh}:${mm}${gapNote}`
-}
-
 /**
  * Naturalness-Firewall System Prompt for Gemini Flash / Flash-Lite / Gemma:
  * - Zero numerical trait sliders, zero forced [OS], zero tool schemas.
  * - Normal casual turns strictly stay compact (< 700 chars) with <= 6 core + <= 3 recalled memories.
- * - Optional `weatherHint` (<= 22 chars), `sleepHint` (<= 26 chars), `userStyleHint` (<= 38 chars),
+ * - Optional `weatherHint`, `sleepHint`, `extraContext` (<= 75 chars), `userStyleHint`,
  *   and `searchFact` (turn-only) are injected ONLY when relevant.
  * - `likedVoicePairs` (up to 2) REPLACE trailing default examples so prompt size never bloats!
  */
@@ -133,6 +108,7 @@ export function buildPetSystemPrompt(params: {
   userStyleHint?: string
   weatherHint?: string
   sleepHint?: string
+  extraContext?: string
   searchFact?: string
   now?: Date
 }): string {
@@ -145,12 +121,13 @@ export function buildPetSystemPrompt(params: {
     userStyleHint = '',
     weatherHint = '',
     sleepHint = '',
+    extraContext = '',
     searchFact = '',
     now = new Date(),
   } = params
 
   const stage = getBondStage(pet.bond)
-  const timeNote = describeTimeContext(now, pet.lastChatAt ?? pet.lastInteractionAt)
+  const timeNote = describeRichTimeContext(now, pet.lastChatAt ?? pet.lastInteractionAt)
   const ownerLine = pet.ownerName.trim()
     ? `對方叫「${pet.ownerName.trim()}」（平常直接叫「你」或偶爾叫名字都很自然）。`
     : '你還不知道對方叫什麼，先自然叫「你」就好。'
@@ -170,8 +147,9 @@ export function buildPetSystemPrompt(params: {
     }
   }
 
-  const ambientBits = [weatherHint.trim(), sleepHint.trim()].filter(Boolean)
-  const ambientSuffix = ambientBits.length > 0 ? `，${ambientBits.join('，')}` : ''
+  const ambientBits = [weatherHint.trim(), sleepHint.trim(), extraContext.trim()].filter(Boolean)
+  const ambientSuffix =
+    ambientBits.length > 0 ? `，${ambientBits.join('，')}（沒聊到就不用刻意提）` : ''
   const touchLine = pet.pendingTouchHint ? `\n剛剛發生的小互動：${pet.pendingTouchHint}` : ''
   const styleLine = userStyleHint.trim() ? `\n- ${userStyleHint.trim()}` : ''
   const searchBlock = searchFact.trim()

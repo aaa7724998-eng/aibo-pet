@@ -1,5 +1,8 @@
+import { memo } from 'react'
+
 interface CozyRoomBackdropProps {
   atmosphere: 'morning' | 'day' | 'dusk' | 'rain' | 'night'
+  paused?: boolean
 }
 
 /**
@@ -8,7 +11,10 @@ interface CozyRoomBackdropProps {
  * potted sill plant, warm teacup, streaming sunbeams, and woven floor rug
  * purely in crisp lightweight SVG + CSS (0 network cost, 100% offline).
  */
-export function CozyRoomBackdrop({ atmosphere }: CozyRoomBackdropProps) {
+export const CozyRoomBackdrop = memo(function CozyRoomBackdrop({
+  atmosphere,
+  paused = false,
+}: CozyRoomBackdropProps) {
   const isNight = atmosphere === 'night'
   const isRain = atmosphere === 'rain'
   const isDusk = atmosphere === 'dusk'
@@ -43,7 +49,7 @@ export function CozyRoomBackdrop({ atmosphere }: CozyRoomBackdropProps) {
           : '#eef7fc'
 
   return (
-    <div className={`cozy-room-backdrop is-${atmosphere}`} aria-hidden="true">
+    <div className={`cozy-room-backdrop is-${atmosphere} ${paused ? 'is-paused' : ''}`} aria-hidden="true">
       {/* Subtle architectural upper wall + wooden wainscoting */}
       <div className="room-wall-upper" />
       <div className="room-wall-wainscot" />
@@ -174,4 +180,4 @@ export function CozyRoomBackdrop({ atmosphere }: CozyRoomBackdropProps) {
       <div className="room-woven-rug" />
     </div>
   )
-}
+})
