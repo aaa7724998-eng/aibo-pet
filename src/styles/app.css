@@ -579,3 +579,112 @@
   background: var(--accent);
   border-color: var(--accent);
 }
+
+
+/* =========================================================
+   UI Craft, Scrollable Tab Bar & Micro-Delight Polish
+   ========================================================= */
+.care-tabs.care-tabs-scroll {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  padding: 10px 14px 8px;
+}
+
+.care-tabs.care-tabs-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.care-tabs.care-tabs-scroll .care-tab-btn {
+  flex: 0 0 auto;
+  scroll-snap-align: center;
+  min-height: 36px;
+  padding: 7px 13px;
+  border-radius: var(--radius-pill);
+  white-space: nowrap;
+  transition:
+    transform 0.2s var(--spring-bouncy),
+    background 0.18s var(--ease-effects),
+    color 0.18s var(--ease-effects),
+    box-shadow 0.18s var(--ease-effects);
+}
+
+.care-tabs.care-tabs-scroll .care-tab-btn:active {
+  transform: scale(0.94);
+}
+
+/* Tactile spring on care action buttons & chips */
+.care-btn,
+.chip-opt {
+  transition:
+    transform 0.2s var(--spring-bouncy),
+    background 0.16s var(--ease-effects),
+    border-color 0.16s var(--ease-effects),
+    box-shadow 0.18s var(--ease-effects);
+}
+
+.care-btn:active:not(:disabled),
+.chip-opt:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+/* Warm Paper Notebook Aesthetic for Diary Cards */
+.diary-card {
+  position: relative;
+  border-left: 3px solid color-mix(in srgb, var(--accent) 55%, var(--border-soft));
+  box-shadow: var(--shadow-sm), var(--highlight-inner);
+  transition: transform 0.22s var(--spring-bouncy), box-shadow 0.2s var(--ease-effects);
+}
+
+.diary-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-md), var(--highlight-inner);
+}
+
+/* Sleep 4-Stage Bar Smooth Left-to-Right Reveal */
+.sleep-stage-bar {
+  transform-origin: left center;
+  animation: stageBarExpand 0.52s var(--spring-spatial);
+}
+
+@keyframes stageBarExpand {
+  from {
+    opacity: 0.4;
+    transform: scaleX(0.15);
+  }
+  to {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+.hc-status-card,
+.sleep-spotlight-card {
+  box-shadow: var(--shadow-sm), var(--highlight-inner);
+}
+
+/* Wish Checked Celebration Pop */
+.wish-check-btn.checked {
+  animation: wishPop 0.34s var(--spring-bouncy);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+
+@keyframes wishPop {
+  0% { transform: scale(0.75); }
+  55% { transform: scale(1.22); }
+  100% { transform: scale(1); }
+}
+
+/* Respect Reduced Motion Preferences */
+@media (prefers-reduced-motion: reduce) {
+  .pet-stage-card.atmos-rain::after,
+  .pet-stage-card.atmos-night::after,
+  .water-wave,
+  .unread-dot,
+  .inline-unread-dot {
+    animation: none !important;
+  }
+}

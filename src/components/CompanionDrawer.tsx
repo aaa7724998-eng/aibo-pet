@@ -350,9 +350,11 @@ export function CompanionDrawer({
           </button>
         </div>
 
-        <div className="care-tabs six-cols">
+        <div className="care-tabs care-tabs-scroll" role="tablist" aria-label="陪伴工具分頁">
           <button
             type="button"
+            role="tab"
+            aria-selected={tab === 'outing'}
             className={`care-tab-btn ${tab === 'outing' ? 'active' : ''}`}
             onClick={() => setTab('outing')}
           >
@@ -360,6 +362,8 @@ export function CompanionDrawer({
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={tab === 'sleep'}
             className={`care-tab-btn ${tab === 'sleep' ? 'active' : ''}`}
             onClick={() => setTab('sleep')}
           >
@@ -367,6 +371,8 @@ export function CompanionDrawer({
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={tab === 'focus'}
             className={`care-tab-btn ${tab === 'focus' ? 'active' : ''}`}
             onClick={() => setTab('focus')}
           >
@@ -374,6 +380,8 @@ export function CompanionDrawer({
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={tab === 'water'}
             className={`care-tab-btn ${tab === 'water' ? 'active' : ''}`}
             onClick={() => setTab('water')}
           >
@@ -381,6 +389,8 @@ export function CompanionDrawer({
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={tab === 'weather'}
             className={`care-tab-btn ${tab === 'weather' ? 'active' : ''}`}
             onClick={() => setTab('weather')}
           >
@@ -388,6 +398,8 @@ export function CompanionDrawer({
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={tab === 'gomoku'}
             className={`care-tab-btn ${tab === 'gomoku' ? 'active' : ''}`}
             onClick={() => setTab('gomoku')}
           >
@@ -396,6 +408,7 @@ export function CompanionDrawer({
         </div>
 
         <div className="panel-body">
+          <div key={tab} className="tab-pane-enter">
           {tab === 'outing' && (
             <div className="care-section">
               <div className="pomo-clock-card" style={{ textAlign: 'left' }}>
@@ -1317,6 +1330,7 @@ export function CompanionDrawer({
               )}
             </div>
           )}
+          </div>
         </div>
       </aside>
     </div>

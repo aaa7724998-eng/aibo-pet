@@ -243,6 +243,7 @@ export function NotebookDrawer({
         </div>
 
         <div className="panel-body">
+          <div key={tab} className="tab-pane-enter">
           {tab === 'memory' && (
             <>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
@@ -821,6 +822,7 @@ export function NotebookDrawer({
               )}
             </div>
           )}
+          </div>
         </div>
       </aside>
 

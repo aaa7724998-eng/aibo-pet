@@ -245,6 +245,17 @@ export default function App() {
           onStopSpeech={chat.stopPetSpeech}
           onToggleLikeTurn={chat.handleToggleLikeTurn}
           onOpenSettings={() => setSettingsOpen(true)}
+          onQuickWater={() => care.handleLogWater(250, '一杯開水')}
+          onQuickSleep={care.handleStartSleep}
+          onOpenOuting={() => {
+            setCompanionInitialTab('outing')
+            setCompanionOpen(true)
+          }}
+          onOpenDiary={() => {
+            setNotebookInitialTab('diary')
+            diary.handleMarkDiariesRead()
+            setNotebookOpen(true)
+          }}
         />
       </main>
 

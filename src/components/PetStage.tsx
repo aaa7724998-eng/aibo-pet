@@ -188,6 +188,7 @@ export function PetStage({
         const baseW = model.internalModel?.originalWidth || model.width || 2048
         const baseH = model.internalModel?.originalHeight || model.height || 2048
 
+        let fitRaf = 0
         const fitModel = () => {
           if (!hostRef.current || !pixiApp || !modelRef.current) return
           const r = hostRef.current.getBoundingClientRect()
@@ -199,8 +200,16 @@ export function PetStage({
           modelRef.current.y = r.height * 0.54
         }
 
+        const scheduleFit = () => {
+          if (fitRaf) window.cancelAnimationFrame(fitRaf)
+          fitRaf = window.requestAnimationFrame(() => {
+            fitRaf = 0
+            fitModel()
+          })
+        }
+
         fitModel()
-        resizeObserver = new ResizeObserver(fitModel)
+        resizeObserver = new ResizeObserver(scheduleFit)
         resizeObserver.observe(host)
 
         const tick = () => {
@@ -274,15 +283,19 @@ export function PetStage({
     clientY?: number
   ) => {
     const area = hostRef.current?.parentElement
-    let x = 50
+    const jitterX = kind === 'heart' ? (Math.random() - 0.5) * 14 : 0
+    let x = 50 + jitterX
     let y = kind === 'snack' ? 76 : 44
     if (area && clientX !== undefined && clientY !== undefined) {
       const rect = area.getBoundingClientRect()
-      x = Math.max(16, Math.min(84, ((clientX - rect.left) / Math.max(1, rect.width)) * 100))
+      x = Math.max(
+        16,
+        Math.min(84, ((clientX - rect.left) / Math.max(1, rect.width)) * 100 + jitterX * 0.45)
+      )
       y = Math.max(18, Math.min(76, ((clientY - rect.top) / Math.max(1, rect.height)) * 100))
     }
     const id = ++particleIdRef.current
-    setParticles((prev) => [...prev.slice(-6), { id, x, y, symbol, kind }])
+    setParticles((prev) => [...prev.slice(-7), { id, x, y, symbol, kind }])
     window.setTimeout(() => {
       setParticles((prev) => prev.filter((p) => p.id !== id))
     }, 960)
@@ -293,11 +306,16 @@ export function PetStage({
     window.setTimeout(() => setIsPettingAnim(false), 320)
   }
 
+  const pickTapSymbol = () => {
+    const pool = stage.level >= 3 ? ['🧡', '✨', '🤍', '🐾'] : ['✨', '🤍', '🐾']
+    return pool[particleIdRef.current % pool.length]
+  }
+
   const handleTap = (e: React.MouseEvent<HTMLDivElement>) => {
     void hapticLight()
     triggerBounce()
     spawnParticle('', 'ripple', e.clientX, e.clientY)
-    spawnParticle(stage.level >= 3 ? '🧡' : '✨', 'heart', e.clientX, e.clientY)
+    spawnParticle(pickTapSymbol(), 'heart', e.clientX, e.clientY)
     onPetTap()
   }
 
@@ -419,6 +437,8 @@ export function PetStage({
             </span>
           )
         )}
+
+        {!activeTrip && <div className="pet-ground-shadow" aria-hidden="true" />}
 
         <div
           ref={hostRef}

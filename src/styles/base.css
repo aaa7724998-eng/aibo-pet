@@ -17,7 +17,9 @@ body {
   background: var(--bg-page);
   color: var(--ink-primary);
   -webkit-font-smoothing: antialiased;
-  line-height: 1.55;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  line-height: 1.56;
   overflow: hidden;
 }
 
@@ -31,6 +33,24 @@ select {
 
 button {
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Prevent countdowns, clocks & counters from horizontally jittering */
+.pomo-time,
+.sanctuary-clock,
+.sanctuary-elapsed,
+.water-sphere-pct,
+.water-sphere-ml,
+.ambient-pill,
+.sleep-bar-val,
+.badge-count,
+.stage-days,
+.bond-stage-sub,
+.turn-time,
+.game-score-pill {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Main App Shell */
@@ -69,6 +89,11 @@ button {
   border: 2px solid var(--bg-card);
   box-shadow: var(--shadow-sm);
   background: var(--accent-soft);
+  transition: transform 0.28s var(--spring-bouncy);
+}
+
+.brand-group:active .brand-avatar {
+  transform: scale(0.92);
 }
 
 .brand-title-wrap {
@@ -104,21 +129,32 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-height: 36px;
   border: 1px solid var(--border-soft);
-  background: var(--bg-card);
+  background: var(--surface-glass-strong);
   color: var(--ink-secondary);
   border-radius: var(--radius-pill);
   padding: 7px 13px;
   font-size: 13px;
-  font-weight: 500;
-  box-shadow: var(--shadow-sm);
-  transition: transform 0.16s ease, border-color 0.16s ease, color 0.16s ease, background 0.16s ease;
+  font-weight: 600;
+  box-shadow: var(--shadow-sm), var(--highlight-inner);
+  transition:
+    transform 0.22s var(--spring-bouncy),
+    border-color 0.16s var(--ease-effects),
+    color 0.16s var(--ease-effects),
+    background 0.16s var(--ease-effects),
+    box-shadow 0.2s var(--ease-effects);
 }
 
 .icon-pill-btn:hover {
   border-color: var(--border-strong);
   color: var(--ink-primary);
   transform: translateY(-1px);
+  box-shadow: var(--shadow-md), var(--highlight-inner);
+}
+
+.icon-pill-btn:active {
+  transform: scale(0.94);
 }
 
 .icon-pill-btn.attention {
@@ -129,7 +165,7 @@ button {
 
 .badge-count {
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
   padding: 1px 6px;
   border-radius: var(--radius-pill);
   background: var(--bg-subtle);
@@ -144,4 +180,3 @@ button {
   grid-template-columns: minmax(300px, 410px) minmax(0, 1fr);
   gap: 16px;
 }
-
