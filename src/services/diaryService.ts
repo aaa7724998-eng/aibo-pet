@@ -196,14 +196,27 @@ export function buildDiaryTopicBrief(
     (s) => getDateKeyForTimestamp(s.endTimeMs) === targetDateKey
   )
   if (daySleep) {
+    const deep = daySleep.deepMin ?? 0
+    const rem = daySleep.remMin ?? 0
+    const stageNote =
+      deep > 0 || rem > 0
+        ? deep < 45
+          ? `（深眠偏少只有 ${deep} 分，好像睡得不太沉）`
+          : `（深眠 ${deep} 分、REM ${rem} 分，睡得蠻扎實）`
+        : ''
     const sleepDesc =
       daySleep.durationMin >= 420
-        ? `睡了 ${formatSleepDuration(daySleep.durationMin)}，看起來有睡飽`
+        ? `睡了 ${formatSleepDuration(daySleep.durationMin)}，看起來有睡飽${stageNote}`
         : daySleep.durationMin < 330
-          ? `只睡了 ${formatSleepDuration(daySleep.durationMin)}，有點少`
-          : `睡了 ${formatSleepDuration(daySleep.durationMin)}`
+          ? `只睡了 ${formatSleepDuration(daySleep.durationMin)}，有點少${stageNote}`
+          : `睡了 ${formatSleepDuration(daySleep.durationMin)}${stageNote}`
     clues.push(`對方的睡眠紀錄：${sleepDesc}`)
     addTopic('🌙 陪睡')
+  }
+
+  if (log?.wishesDoneToday && log.wishesDoneToday.length > 0) {
+    clues.push(`今天實現了願望瓶裡的心願：「${log.wishesDoneToday.slice(-2).join('」、「')}」`)
+    addTopic('🌠 願望達成')
   }
 
   if (state.hydration.dateKey === targetDateKey && state.hydration.todayMl >= 800) {

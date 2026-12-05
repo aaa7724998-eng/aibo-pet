@@ -16,7 +16,7 @@ export type SnackId = 'cookie' | 'milk' | 'daifuku'
 
 export type WeatherCondition = 'sunny' | 'cloudy' | 'rainy' | 'storm' | 'clear_night' | 'snowy'
 
-export type SoundscapeId = 'off' | 'rain' | 'ocean' | 'cozy'
+export type SoundscapeId = 'off' | 'rain' | 'ocean' | 'cozy' | 'fireplace'
 
 export interface ModelOption {
   id: string
@@ -73,6 +73,8 @@ export interface ChatTurn {
 export type MemoryTier = 'core' | 'archival'
 export type MemoryKind = 'profile' | 'episode'
 
+export type MemoryCategory = 'identity' | 'preference' | 'habit' | 'goal' | 'event' | 'dislike'
+
 export interface MemoryNote {
   id: string
   text: string
@@ -80,6 +82,7 @@ export interface MemoryNote {
   source: 'auto' | 'manual'
   tier?: MemoryTier
   kind?: MemoryKind
+  category?: MemoryCategory
   lastMentionedAt?: number
   mentionCount?: number
   embedding?: number[]
@@ -89,11 +92,14 @@ export interface MemoryNote {
 export interface WeatherSnapshot {
   city: string
   temperatureC: number
+  apparentC?: number
+  humidityPct?: number
   condition: WeatherCondition
   conditionLabel: string
   emoji: string
   isDay: boolean
   precipProbPct: number
+  source?: 'gps' | 'ip' | 'manual'
   updatedAt: number
 }
 
@@ -103,12 +109,30 @@ export interface WeatherState {
   accessoryMode: 'auto' | 'umbrella' | 'sunglasses' | 'none'
 }
 
+export interface HydrationLogEntry {
+  id: string
+  ml: number
+  label: string
+  timestamp: number
+}
+
 export interface HydrationState {
   dateKey: string
   todayMl: number
   goalMl: number
   cupsToday: number
   lastDrinkAt: number | null
+  logs?: HydrationLogEntry[]
+  history?: Record<string, number>
+  streakDays?: number
+  lastGoalDate?: string
+}
+
+export interface PomodoroLogEntry {
+  id: string
+  label: string
+  minutes: number
+  completedAt: number
 }
 
 export interface PomodoroState {
@@ -116,6 +140,10 @@ export interface PomodoroState {
   todaySessions: number
   todayMinutes: number
   focusPresetMin: number
+  breakPresetMin?: number
+  streakDays?: number
+  lastActiveDate?: string
+  logs?: PomodoroLogEntry[]
 }
 
 export interface SleepSession {
@@ -123,14 +151,34 @@ export interface SleepSession {
   startTimeMs: number
   endTimeMs: number
   durationMin: number
+  deepMin?: number
+  remMin?: number
+  lightMin?: number
+  awakeMin?: number
   score: number
-  source: 'companion' | 'manual'
+  source: 'companion' | 'manual' | 'health_connect'
+  sourceLabel?: string
 }
 
 export interface SleepState {
   isSleeping: boolean
   sleepStartedAt: number | null
   sessions: SleepSession[]
+}
+
+export interface BoardGameStats {
+  userWins: number
+  aiboWins: number
+  draws: number
+}
+
+export interface WishItem {
+  id: string
+  text: string
+  owner: 'aibo' | 'user'
+  done: boolean
+  createdAt: number
+  completedAt?: number
 }
 
 export interface DailyActivityLog {
@@ -147,6 +195,7 @@ export interface DailyActivityLog {
   stageUpTo?: 2 | 3 | 4
   weatherSummary?: string
   outingsToday?: string[]
+  wishesDoneToday?: string[]
   openedAt?: number
 }
 
@@ -251,4 +300,7 @@ export interface PetAppState {
   diary: DiaryEntry[]
   dailyLogs: Record<string, DailyActivityLog>
   outing: OutingState
+  gomokuStats: BoardGameStats
+  chessStats: BoardGameStats
+  wishlist: WishItem[]
 }

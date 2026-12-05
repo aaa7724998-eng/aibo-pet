@@ -895,4 +895,110 @@ describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, Gomok
     expect(quietMidSession.core).toEqual([])
     expect(quietMidSession.recalled).toEqual([])
   })
+
+  it('scores Deep/REM/Light/Awake sleep stages, merges smartwatch stages over bare timers, and preserves Naturalness Firewall', async () => {
+    const { mergeSleepSessions, formatSleepSourceLabel } = await import('./healthConnectBridge')
+    const { buildSleepChatMessage, hasSleepStages } = await import('./sleepService')
+
+    const startMs = new Date('2026-12-03T23:15:00').getTime()
+    const endMs = startMs + 480 * 60_000
+
+    const bareCompanion = createSleepSession({
+      startTimeMs: startMs,
+      endTimeMs: endMs,
+      source: 'companion',
+    })
+    const richWatch = createSleepSession({
+      startTimeMs: startMs + 5 * 60_000,
+      endTimeMs: endMs,
+      source: 'health_connect',
+      sourceLabel: formatSleepSourceLabel('com.mi.health'),
+      deepMin: 95,
+      remMin: 90,
+      lightMin: 275,
+      awakeMin: 15,
+    })
+
+    expect(hasSleepStages(bareCompanion)).toBe(false)
+    expect(hasSleepStages(richWatch)).toBe(true)
+    expect(richWatch.sourceLabel).toBe('小米運動健康')
+    expect(richWatch.score).toBeGreaterThanOrEqual(92)
+
+    // Poor restorative ratio (low deep+REM, high awake) scores noticeably lower
+    const shallowWatch = createSleepSession({
+      startTimeMs: startMs,
+      endTimeMs: endMs,
+      source: 'health_connect',
+      deepMin: 20,
+      remMin: 20,
+      lightMin: 320,
+      awakeMin: 120,
+    })
+    expect(shallowWatch.score).toBeLessThan(richWatch.score)
+
+    // Merging overlapping same-night sessions keeps the richer smartwatch Deep/REM record
+    const merged = mergeSleepSessions([bareCompanion], [richWatch])
+    expect(merged).toHaveLength(1)
+    expect(merged[0].deepMin).toBe(95)
+    expect(merged[0].remMin).toBe(90)
+
+    // Naturalness Firewall: 0 chars leaked on unrelated casual chat >6h after wake
+    const sleepState = { isSleeping: false, sleepStartedAt: null, sessions: merged }
+    expect(getMinimalSleepHint(sleepState, '等一下吃什麼好', endMs + 8 * 3_600_000)).toBe('')
+    // Includes concise stage summary when user explicitly mentions sleep
+    const sleepHint = getMinimalSleepHint(sleepState, '今天覺得有點累是不是昨晚沒睡沉', endMs + 8 * 3_600_000)
+    expect(sleepHint).toContain('深睡1h35m')
+    expect(sleepHint).toContain('REM1h30m')
+
+    expect(buildSleepChatMessage(richWatch)).toContain('深眠 1h35m')
+  })
+
+  it('supports hydration undo, 7-day history, pomodoro task logs, memory categories, and legal Western Chess AI moves', async () => {
+    const {
+      getLast7DaysWater,
+      undoLastWaterIntake,
+      updateWaterGoal,
+    } = await import('./companionCare')
+    const { buildMemoriesMarkdown, inferMemoryCategory } = await import('./memoryObserver')
+    const { chooseChessMove } = await import('./chessEngine')
+    const { Chess } = await import('chess.js')
+
+    const state = createInitialPetState()
+    const w1 = addWaterIntake(state.hydration, 250, '一杯開水')
+    const w2 = addWaterIntake(w1.next, 350, '溫茶')
+    expect(w2.next.todayMl).toBe(600)
+    expect(w2.next.logs).toHaveLength(2)
+
+    const undone = undoLastWaterIntake(w2.next)
+    expect(undone.todayMl).toBe(250)
+    expect(undone.cupsToday).toBe(1)
+
+    const updatedGoal = updateWaterGoal(undone, 2500)
+    expect(updatedGoal.goalMl).toBe(2500)
+    expect(getLast7DaysWater(updatedGoal)).toHaveLength(7)
+
+    const pomo = recordPomodoroComplete(state.pomodoro, 25, '寫程式')
+    expect(pomo.logs?.[0].label).toBe('寫程式')
+    expect(pomo.streakDays).toBe(1)
+
+    // Memory categories & Markdown export
+    expect(inferMemoryCategory('喜歡喝無糖拿鐵')).toBe('preference')
+    expect(inferMemoryCategory('討厭吃香菜')).toBe('dislike')
+    expect(inferMemoryCategory('每天固定晚上十一點睡覺')).toBe('habit')
+    const md = buildMemoriesMarkdown(
+      'Aibo',
+      [{ id: 'm1', text: '喜歡喝無糖拿鐵', createdAt: Date.now(), source: 'manual', tier: 'core' }],
+      []
+    )
+    expect(md).toContain('[喜好] 喜歡喝無糖拿鐵')
+
+    // Chess AI produces legal FIDE move without fish clichés
+    const game = new Chess()
+    game.move('e4')
+    const aiChoice = chooseChessMove(game.fen(), 'standard')
+    expect(aiChoice).not.toBeNull()
+    expect(aiChoice!.banter).not.toMatch(/大肥魚|魚片|白飯|體重|本鯨/)
+    expect(() => game.move(aiChoice!.move)).not.toThrow()
+  })
 })
+

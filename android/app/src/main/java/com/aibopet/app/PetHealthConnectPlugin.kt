@@ -179,11 +179,34 @@ class PetHealthConnectPlugin : Plugin() {
                 val arr = JSArray()
                 for (rec in response.records.sortedByDescending { it.endTime }) {
                     val totalMin = Duration.between(rec.startTime, rec.endTime).toMinutes().coerceAtLeast(1)
+                    var deepMin = 0L
+                    var remMin = 0L
+                    var lightMin = 0L
+                    var awakeMin = 0L
+
+                    for (stage in rec.stages) {
+                        val dur = Duration.between(stage.startTime, stage.endTime).toMinutes().coerceAtLeast(0)
+                        when (stage.stage) {
+                            SleepSessionRecord.STAGE_TYPE_DEEP -> deepMin += dur
+                            SleepSessionRecord.STAGE_TYPE_REM -> remMin += dur
+                            SleepSessionRecord.STAGE_TYPE_LIGHT,
+                            SleepSessionRecord.STAGE_TYPE_SLEEPING -> lightMin += dur
+                            SleepSessionRecord.STAGE_TYPE_AWAKE,
+                            SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED,
+                            SleepSessionRecord.STAGE_TYPE_OUT_OF_BED -> awakeMin += dur
+                        }
+                    }
+
                     val item = JSObject()
                     item.put("id", rec.metadata.id)
                     item.put("startTimeMs", rec.startTime.toEpochMilli())
                     item.put("endTimeMs", rec.endTime.toEpochMilli())
                     item.put("durationMin", totalMin)
+                    item.put("deepMin", deepMin)
+                    item.put("remMin", remMin)
+                    item.put("lightMin", lightMin)
+                    item.put("awakeMin", awakeMin)
+                    item.put("stagesCount", rec.stages.size)
                     item.put("source", rec.metadata.dataOrigin.packageName)
                     item.put("title", rec.title ?: "")
                     arr.put(item)
@@ -228,6 +251,13 @@ class PetHealthConnectPlugin : Plugin() {
                     endZoneOffset = endZone,
                     title = "Aibo 睡眠陪伴",
                     notes = notes,
+                    stages = listOf(
+                        SleepSessionRecord.Stage(
+                            startTime = startInstant,
+                            endTime = endInstant,
+                            stage = SleepSessionRecord.STAGE_TYPE_SLEEPING,
+                        )
+                    ),
                     metadata = Metadata.manualEntry(),
                 )
 

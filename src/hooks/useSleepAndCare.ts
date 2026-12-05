@@ -14,18 +14,22 @@ import {
   getPomodoroPetReaction,
   getWaterPetReaction,
   playSoftBellChime,
+  playWaterDropSfx,
   recordPomodoroComplete,
+  undoLastWaterIntake,
+  updateWaterGoal,
 } from '../services/companionCare'
 import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
 import {
   getHealthConnectStatus,
+  type HealthConnectStatus,
   mergeSleepSessions,
   openHealthConnectApp,
   requestHealthConnectSleep,
   syncHealthConnectSleep,
   writeSleepToHealthConnect,
 } from '../services/healthConnectBridge'
-import { hapticSuccess } from '../services/nativeBridge'
+import { hapticLight, hapticSuccess } from '../services/nativeBridge'
 import { petSleepAudio } from '../services/sleepAudio'
 import {
   createSleepSession,
@@ -43,6 +47,7 @@ interface UseSleepAndCareParams {
   setState: Dispatch<SetStateAction<PetAppState>>
   hydratedFromIdb: boolean
   isNative: boolean
+  companionOpen: boolean
   showWhisper: (text: string) => void
   showToast: (text: string) => void
   applyBondGain: (delta: number, extraPatch?: PetPatchInput) => void
@@ -52,7 +57,8 @@ interface UseSleepAndCareParams {
 
 /**
  * Manages tactile interactions (petting, snacks), weather, hydration, Pomodoro timer,
- * Sleep Sanctuary & Health Connect sync, ambient sleep audio, and Gomoku mini-game callbacks.
+ * Sleep Sanctuary & Health Connect (4-stage Deep/REM/Light/Awake) sync, ambient audio,
+ * and Gomoku + Western Chess mini-game callbacks.
  */
 export function useSleepAndCare({
   initialFocusPresetMin,
@@ -60,6 +66,7 @@ export function useSleepAndCare({
   setState,
   hydratedFromIdb,
   isNative,
+  companionOpen,
   showWhisper,
   showToast,
   applyBondGain,
@@ -68,10 +75,13 @@ export function useSleepAndCare({
 }: UseSleepAndCareParams) {
   const [isRefreshingWeather, setIsRefreshingWeather] = useState(false)
   const [isSyncingHealth, setIsSyncingHealth] = useState(false)
+  const [hcStatus, setHcStatus] = useState<HealthConnectStatus | null>(null)
   const refreshWeatherLockRef = useRef(false)
   const syncHealthLockRef = useRef(false)
 
   const [pomoRunning, setPomoRunning] = useState(false)
+  const [pomoPhase, setPomoPhase] = useState<'focus' | 'break'>('focus')
+  const [pomoTaskLabel, setPomoTaskLabel] = useState('')
   const [pomoSecondsLeft, setPomoSecondsLeft] = useState(() => initialFocusPresetMin * 60)
   const pomoEndAtRef = useRef<number>(0)
 
@@ -85,6 +95,18 @@ export function useSleepAndCare({
       petSleepAudio.stop()
     }
   }, [])
+
+  // Refresh Android Health Connect permission status whenever CompanionDrawer opens
+  useEffect(() => {
+    if (!companionOpen || !isNative) return
+    let cancelled = false
+    void getHealthConnectStatus().then((status) => {
+      if (!cancelled) setHcStatus(status)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [companionOpen, isNative])
 
   // Auto-refresh weather once on mount if stale (> 45 min)
   useEffect(() => {
@@ -114,7 +136,7 @@ export function useSleepAndCare({
     return () => window.clearTimeout(timer)
   }, [hydratedFromIdb, setState, stateRef])
 
-  // Pomodoro wall-clock countdown
+  // Pomodoro wall-clock countdown (focus + break phases)
   useEffect(() => {
     if (!pomoRunning) return
     const tick = () => {
@@ -127,45 +149,56 @@ export function useSleepAndCare({
       playSoftBellChime()
       void hapticSuccess()
       const snap = stateRef.current
-      const mins = snap.pomodoro.focusPresetMin
-      const reaction = getPomodoroPetReaction(snap.pet.bond, 'finish', mins)
-      showWhisper(reaction.text)
-      showToast(`🍅 完成 ${mins} 分鐘專注！`)
-      setState((prev) => {
-        const beforeStage = getBondStage(prev.pet.bond)
-        const nextBond = prev.pet.bond + 2
-        const afterStage = getBondStage(nextBond)
-        const leveledUp = afterStage.level > beforeStage.level
-        if (leveledUp) triggerLevelUpCelebration(prev.pet.name, afterStage.title)
-        const todayKey = getDateKeyForTimestamp(Date.now())
-        return {
-          ...prev,
-          pomodoro: recordPomodoroComplete(prev.pomodoro, mins),
-          pet: {
-            ...prev.pet,
-            bond: nextBond,
-            activeExpression: reaction.expression,
-            pendingTouchHint: `對方剛完成 ${mins} 分鐘專注`,
-            lastInteractionAt: Date.now(),
-          },
-          dailyLogs: leveledUp
-            ? updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
-                ...cur,
-                stageUpTo: afterStage.level as 2 | 3 | 4,
-              }))
-            : prev.dailyLogs,
-        }
-      })
-      setPomoSecondsLeft(mins * 60)
+      if (pomoPhase === 'focus') {
+        const mins = snap.pomodoro.focusPresetMin
+        const breakMin = snap.pomodoro.breakPresetMin ?? 5
+        const reaction = getPomodoroPetReaction(snap.pet.bond, 'finish', mins)
+        showWhisper(reaction.text)
+        showToast(`🍅 完成 ${mins} 分鐘專注！接下來可以休息 ${breakMin} 分鐘`)
+        setState((prev) => {
+          const beforeStage = getBondStage(prev.pet.bond)
+          const nextBond = prev.pet.bond + 2
+          const afterStage = getBondStage(nextBond)
+          const leveledUp = afterStage.level > beforeStage.level
+          if (leveledUp) triggerLevelUpCelebration(prev.pet.name, afterStage.title)
+          const todayKey = getDateKeyForTimestamp(Date.now())
+          return {
+            ...prev,
+            pomodoro: recordPomodoroComplete(prev.pomodoro, mins, pomoTaskLabel || '專注時光'),
+            pet: {
+              ...prev.pet,
+              bond: nextBond,
+              activeExpression: reaction.expression,
+              pendingTouchHint: `對方剛完成 ${mins} 分鐘專注`,
+              lastInteractionAt: Date.now(),
+            },
+            dailyLogs: leveledUp
+              ? updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
+                  ...cur,
+                  stageUpTo: afterStage.level as 2 | 3 | 4,
+                }))
+              : prev.dailyLogs,
+          }
+        })
+        setPomoPhase('break')
+        setPomoSecondsLeft(breakMin * 60)
+      } else {
+        const focusMin = snap.pomodoro.focusPresetMin
+        showWhisper('短休息結束囉，準備好再開始下一段專注吧！')
+        showToast('☕ 短休息完成，回到專注模式')
+        setPomoPhase('focus')
+        setPomoSecondsLeft(focusMin * 60)
+      }
     }
 
     tick()
     const id = window.setInterval(tick, 500)
     return () => window.clearInterval(id)
-  }, [pomoRunning, setState, showToast, showWhisper, stateRef, triggerLevelUpCelebration])
+  }, [pomoPhase, pomoRunning, pomoTaskLabel, setState, showToast, showWhisper, stateRef, triggerLevelUpCelebration])
 
   const syncPomoPreset = useCallback((focusPresetMin: number) => {
     setPomoRunning(false)
+    setPomoPhase('focus')
     pomoEndAtRef.current = 0
     setPomoSecondsLeft(focusPresetMin * 60)
   }, [])
@@ -214,13 +247,15 @@ export function useSleepAndCare({
   )
 
   const handleLogWater = useCallback(
-    (ml: number) => {
+    (ml: number, label = '一杯水') => {
       const snap = stateRef.current
-      const { next, hitGoalNow } = addWaterIntake(snap.hydration, ml)
+      const { next, hitGoalNow } = addWaterIntake(snap.hydration, ml, label)
       const reaction = getWaterPetReaction(snap.pet.bond, hitGoalNow)
+      playWaterDropSfx()
       if (hitGoalNow) void hapticSuccess()
+      else void hapticLight()
       showWhisper(reaction.text)
-      showToast(hitGoalNow ? `💧 今日喝水達標（${next.todayMl} ml）！` : `💧 已喝水 +${ml} ml`)
+      showToast(hitGoalNow ? `💧 今日喝水達標（${next.todayMl} ml）！` : `💧 ${label} +${ml} ml`)
       setState((prev) => {
         const beforeStage = getBondStage(prev.pet.bond)
         const nextBond = prev.pet.bond + (hitGoalNow ? 2 : 1)
@@ -250,6 +285,20 @@ export function useSleepAndCare({
     [setState, showToast, showWhisper, stateRef, triggerLevelUpCelebration]
   )
 
+  const handleUndoWater = useCallback(() => {
+    void hapticLight()
+    setState((prev) => ({ ...prev, hydration: undoLastWaterIntake(prev.hydration) }))
+    showToast('↩ 已撤回上一杯飲水紀錄')
+  }, [setState, showToast])
+
+  const handleChangeWaterGoal = useCallback(
+    (goalMl: number) => {
+      setState((prev) => ({ ...prev, hydration: updateWaterGoal(prev.hydration, goalMl) }))
+      showToast(`💧 每日飲水目標已設為 ${goalMl} ml`)
+    },
+    [setState, showToast]
+  )
+
   const handleStartPausePomo = useCallback(() => {
     if (pomoRunning) {
       const remaining = Math.max(1, Math.ceil((pomoEndAtRef.current - Date.now()) / 1000))
@@ -258,30 +307,103 @@ export function useSleepAndCare({
       return
     }
     const snap = stateRef.current
-    const secs = pomoSecondsLeft > 0 ? pomoSecondsLeft : snap.pomodoro.focusPresetMin * 60
+    const fallbackSecs =
+      (pomoPhase === 'focus' ? snap.pomodoro.focusPresetMin : (snap.pomodoro.breakPresetMin ?? 5)) *
+      60
+    const secs = pomoSecondsLeft > 0 ? pomoSecondsLeft : fallbackSecs
     pomoEndAtRef.current = Date.now() + secs * 1000
     setPomoRunning(true)
-    const reaction = getPomodoroPetReaction(snap.pet.bond, 'start', Math.ceil(secs / 60))
+    const reaction = getPomodoroPetReaction(
+      snap.pet.bond,
+      pomoPhase === 'break' ? 'break' : 'start',
+      Math.ceil(secs / 60)
+    )
     showWhisper(reaction.text)
     setState((prev) => ({
       ...prev,
       pet: { ...prev.pet, activeExpression: reaction.expression },
     }))
-  }, [pomoRunning, pomoSecondsLeft, setState, showWhisper, stateRef])
+  }, [pomoPhase, pomoRunning, pomoSecondsLeft, setState, showWhisper, stateRef])
 
   const handleResetPomo = useCallback(() => {
     setPomoRunning(false)
     pomoEndAtRef.current = 0
-    setPomoSecondsLeft(stateRef.current.pomodoro.focusPresetMin * 60)
+    const snap = stateRef.current
+    const targetMin =
+      pomoPhase === 'focus' ? snap.pomodoro.focusPresetMin : (snap.pomodoro.breakPresetMin ?? 5)
+    setPomoSecondsLeft(targetMin * 60)
     setState((prev) => ({ ...prev, pet: { ...prev.pet, activeExpression: 'default' } }))
-  }, [setState, stateRef])
+  }, [pomoPhase, setState, stateRef])
+
+  const handleEarlyCompletePomo = useCallback(() => {
+    if (!pomoRunning || pomoPhase !== 'focus') return
+    const snap = stateRef.current
+    const totalSec = snap.pomodoro.focusPresetMin * 60
+    const elapsedMin = Math.max(1, Math.round((totalSec - pomoSecondsLeft) / 60))
+    setPomoRunning(false)
+    pomoEndAtRef.current = 0
+    playSoftBellChime()
+    void hapticSuccess()
+    const reaction = getPomodoroPetReaction(snap.pet.bond, 'finish', elapsedMin)
+    showWhisper(reaction.text)
+    showToast(`🍅 提早完工！已記錄 ${elapsedMin} 分鐘專注`)
+    const breakMin = snap.pomodoro.breakPresetMin ?? 5
+    setState((prev) => {
+      const beforeStage = getBondStage(prev.pet.bond)
+      const nextBond = prev.pet.bond + 2
+      const afterStage = getBondStage(nextBond)
+      const leveledUp = afterStage.level > beforeStage.level
+      if (leveledUp) triggerLevelUpCelebration(prev.pet.name, afterStage.title)
+      const todayKey = getDateKeyForTimestamp(Date.now())
+      return {
+        ...prev,
+        pomodoro: recordPomodoroComplete(prev.pomodoro, elapsedMin, pomoTaskLabel || '專注時光'),
+        pet: {
+          ...prev.pet,
+          bond: nextBond,
+          activeExpression: reaction.expression,
+          pendingTouchHint: `對方剛完成 ${elapsedMin} 分鐘專注`,
+          lastInteractionAt: Date.now(),
+        },
+        dailyLogs: leveledUp
+          ? updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
+              ...cur,
+              stageUpTo: afterStage.level as 2 | 3 | 4,
+            }))
+          : prev.dailyLogs,
+      }
+    })
+    setPomoPhase('break')
+    setPomoSecondsLeft(breakMin * 60)
+  }, [pomoPhase, pomoRunning, pomoSecondsLeft, pomoTaskLabel, setState, showToast, showWhisper, stateRef, triggerLevelUpCelebration])
+
+  const handleTogglePomoPhase = useCallback(
+    (phase: 'focus' | 'break') => {
+      setPomoRunning(false)
+      pomoEndAtRef.current = 0
+      setPomoPhase(phase)
+      const snap = stateRef.current
+      setPomoSecondsLeft(
+        (phase === 'focus' ? snap.pomodoro.focusPresetMin : (snap.pomodoro.breakPresetMin ?? 5)) * 60
+      )
+    },
+    [stateRef]
+  )
 
   const handleSelectPomoMinutes = useCallback(
     (min: number) => {
       setState((prev) => ({ ...prev, pomodoro: { ...prev.pomodoro, focusPresetMin: min } }))
-      setPomoSecondsLeft(min * 60)
+      if (pomoPhase === 'focus') setPomoSecondsLeft(min * 60)
     },
-    [setState]
+    [pomoPhase, setState]
+  )
+
+  const handleSelectBreakMinutes = useCallback(
+    (min: number) => {
+      setState((prev) => ({ ...prev, pomodoro: { ...prev.pomodoro, breakPresetMin: min } }))
+      if (pomoPhase === 'break') setPomoSecondsLeft(min * 60)
+    },
+    [pomoPhase, setState]
   )
 
   const handleStartSleep = useCallback(() => {
@@ -380,6 +502,7 @@ export function useSleepAndCare({
     setIsSyncingHealth(true)
     try {
       const status = await getHealthConnectStatus()
+      setHcStatus(status)
       if (!status.available) {
         showToast('此裝置尚未安裝或啟用 Android 健康連線')
         await openHealthConnectApp()
@@ -387,16 +510,19 @@ export function useSleepAndCare({
       }
       if (!status.granted) {
         const perm = await requestHealthConnectSleep()
+        setHcStatus(await getHealthConnectStatus())
         if (!perm.granted) {
           showToast('尚未勾選睡眠讀取權限')
           return
         }
       }
       const sessions = await syncHealthConnectSleep(7)
+      setHcStatus(await getHealthConnectStatus())
       if (sessions.length === 0) {
         showToast('最近 7 天在健康連線裡還沒有睡眠紀錄')
         return
       }
+      const stagedCount = sessions.filter((s) => (s.deepMin ?? 0) + (s.remMin ?? 0) > 0).length
       setState((prev) => ({
         ...prev,
         sleep: {
@@ -404,7 +530,11 @@ export function useSleepAndCare({
           sessions: mergeSleepSessions(prev.sleep.sessions, sessions),
         },
       }))
-      showToast(`✅ 已同步 ${sessions.length} 筆健康睡眠紀錄`)
+      showToast(
+        stagedCount > 0
+          ? `✅ 已同步 ${sessions.length} 筆睡眠（含 ${stagedCount} 筆深眠／REM 階段）`
+          : `✅ 已同步 ${sessions.length} 筆健康睡眠紀錄`
+      )
     } catch (err) {
       showToast(err instanceof Error ? err.message : '同步健康睡眠失敗')
     } finally {
@@ -412,6 +542,10 @@ export function useSleepAndCare({
       setIsSyncingHealth(false)
     }
   }, [setState, showToast])
+
+  const handleOpenHealthSettings = useCallback(() => {
+    void openHealthConnectApp()
+  }, [])
 
   const handleAddManualSleep = useCallback(
     (hours: number, bedHour: number) => {
@@ -465,6 +599,11 @@ export function useSleepAndCare({
       const todayKey = getDateKeyForTimestamp(Date.now())
       setState((prev) => ({
         ...prev,
+        gomokuStats: {
+          userWins: prev.gomokuStats.userWins + (winner === 'user' ? 1 : 0),
+          aiboWins: prev.gomokuStats.aiboWins + (winner === 'aibo' ? 1 : 0),
+          draws: prev.gomokuStats.draws + (winner === 'draw' ? 1 : 0),
+        },
         dailyLogs: updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
           ...cur,
           gomokuPlayed: cur.gomokuPlayed + 1,
@@ -473,6 +612,29 @@ export function useSleepAndCare({
         })),
       }))
       showToast('♟️ 五子棋完局，熟度 +2')
+    },
+    [applyBondGain, setState, showToast]
+  )
+
+  const handleChessComplete = useCallback(
+    (winner: 'user' | 'aibo' | 'draw') => {
+      void hapticSuccess()
+      const note =
+        winner === 'user'
+          ? '對方剛跟你下完一局西洋棋，對方贏了'
+          : winner === 'aibo'
+            ? '對方剛跟你下完一局西洋棋，你贏了'
+            : '對方剛跟你下完一局西洋棋，兩個人和局'
+      applyBondGain(2, { pendingTouchHint: note })
+      setState((prev) => ({
+        ...prev,
+        chessStats: {
+          userWins: prev.chessStats.userWins + (winner === 'user' ? 1 : 0),
+          aiboWins: prev.chessStats.aiboWins + (winner === 'aibo' ? 1 : 0),
+          draws: prev.chessStats.draws + (winner === 'draw' ? 1 : 0),
+        },
+      }))
+      showToast('♚ 西洋棋完局，熟度 +2')
     },
     [applyBondGain, setState, showToast]
   )
@@ -497,12 +659,16 @@ export function useSleepAndCare({
   }, [setState, showToast])
 
   const handleSelectCity = useCallback(
-    async (city: string) => {
+    async (city: string, coords?: { lat: number; lon: number }) => {
       if (refreshWeatherLockRef.current) return
       refreshWeatherLockRef.current = true
       setIsRefreshingWeather(true)
       try {
-        const snap = await fetchLiveWeather({ manualCity: city, preferGps: false })
+        const snap = await fetchLiveWeather({
+          manualCity: city,
+          coords: coords ? { lat: coords.lat, lon: coords.lon, label: city } : undefined,
+          preferGps: false,
+        })
         setState((prev) => ({
           ...prev,
           weather: { ...prev.weather, manualCity: snap.city, current: snap },
@@ -539,7 +705,11 @@ export function useSleepAndCare({
   return {
     isRefreshingWeather,
     isSyncingHealth,
+    hcStatus,
     pomoRunning,
+    pomoPhase,
+    pomoTaskLabel,
+    setPomoTaskLabel,
     pomoSecondsLeft,
     activeSound,
     soundVolume,
@@ -547,16 +717,23 @@ export function useSleepAndCare({
     handlePetTap,
     handleGiveSnack,
     handleLogWater,
+    handleUndoWater,
+    handleChangeWaterGoal,
     handleStartPausePomo,
     handleResetPomo,
+    handleEarlyCompletePomo,
+    handleTogglePomoPhase,
     handleSelectPomoMinutes,
+    handleSelectBreakMinutes,
     handleStartSleep,
     handleWakeUp,
     handleSyncHealthSleep,
+    handleOpenHealthSettings,
     handleAddManualSleep,
     handleDeleteSleepSession,
     handleGomokuReact,
     handleGomokuComplete,
+    handleChessComplete,
     handleRefreshWeatherGps,
     handleSelectCity,
     handleChangeAccessoryMode,

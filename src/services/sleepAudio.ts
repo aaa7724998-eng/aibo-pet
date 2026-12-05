@@ -5,6 +5,8 @@ class PetSleepAudioPlayer {
   private masterGain: GainNode | null = null
   private lfo: OscillatorNode | null = null
   private source: AudioBufferSourceNode | null = null
+  private extraSource: AudioBufferSourceNode | null = null
+  private fadeTimer: number | null = null
   private currentId: SoundscapeId = 'off'
 
   private ensureContext(): AudioContext {
@@ -43,6 +45,23 @@ class PetSleepAudioPlayer {
         b5 = -0.7616 * b5 - white * 0.016898
         out[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.05
         b6 = white * 0.115926
+      }
+    }
+    return buffer
+  }
+
+  private createCrackleBuffer(ctx: AudioContext, seconds = 6): AudioBuffer {
+    const sampleRate = ctx.sampleRate
+    const length = sampleRate * seconds
+    const buffer = ctx.createBuffer(2, length, sampleRate)
+    for (let ch = 0; ch < 2; ch++) {
+      const out = buffer.getChannelData(ch)
+      for (let i = 0; i < length; i++) {
+        if (Math.random() < 0.00055) {
+          out[i] = (Math.random() * 2 - 1) * (0.28 + Math.random() * 0.45)
+        } else {
+          out[i] = 0
+        }
       }
     }
     return buffer
@@ -89,6 +108,27 @@ class PetSleepAudioPlayer {
         filter.Q.value = 0.45
         noise.connect(filter)
         filter.connect(master)
+      } else if (id === 'fireplace') {
+        filter.type = 'lowpass'
+        filter.frequency.value = 175
+        filter.Q.value = 1.1
+        noise.connect(filter)
+        filter.connect(master)
+
+        const crackle = ctx.createBufferSource()
+        crackle.buffer = this.createCrackleBuffer(ctx, 6)
+        crackle.loop = true
+        const crackleFilter = ctx.createBiquadFilter()
+        crackleFilter.type = 'bandpass'
+        crackleFilter.frequency.value = 2100
+        crackleFilter.Q.value = 1.6
+        const crackleGain = ctx.createGain()
+        crackleGain.gain.value = 0.28
+        crackle.connect(crackleFilter)
+        crackleFilter.connect(crackleGain)
+        crackleGain.connect(master)
+        crackle.start()
+        this.extraSource = crackle
       } else {
         filter.type = 'lowpass'
         filter.frequency.value = 220
@@ -113,7 +153,37 @@ class PetSleepAudioPlayer {
     this.masterGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.12)
   }
 
+  fadeOutAndStop(fadeSeconds = 3.0, onDone?: () => void): void {
+    if (this.fadeTimer) {
+      window.clearTimeout(this.fadeTimer)
+      this.fadeTimer = null
+    }
+    if (!this.ctx || !this.masterGain || this.currentId === 'off') {
+      this.stop()
+      onDone?.()
+      return
+    }
+    try {
+      const now = this.ctx.currentTime
+      const curVal = Math.max(0.002, this.masterGain.gain.value)
+      this.masterGain.gain.cancelScheduledValues(now)
+      this.masterGain.gain.setValueAtTime(curVal, now)
+      this.masterGain.gain.exponentialRampToValueAtTime(0.0005, now + fadeSeconds)
+    } catch {
+      // ignore
+    }
+    this.fadeTimer = window.setTimeout(() => {
+      this.fadeTimer = null
+      this.stop()
+      onDone?.()
+    }, Math.round(fadeSeconds * 1000) + 80)
+  }
+
   stop(): void {
+    if (this.fadeTimer) {
+      window.clearTimeout(this.fadeTimer)
+      this.fadeTimer = null
+    }
     try {
       this.lfo?.stop()
       this.lfo?.disconnect()
@@ -127,12 +197,19 @@ class PetSleepAudioPlayer {
       // ignore
     }
     try {
+      this.extraSource?.stop()
+      this.extraSource?.disconnect()
+    } catch {
+      // ignore
+    }
+    try {
       this.masterGain?.disconnect()
     } catch {
       // ignore
     }
     this.lfo = null
     this.source = null
+    this.extraSource = null
     this.masterGain = null
     this.currentId = 'off'
   }

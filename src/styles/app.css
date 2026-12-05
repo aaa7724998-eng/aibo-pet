@@ -5,3 +5,577 @@
 @import './sleep-and-games.css';
 @import './atmosphere-mobile.css';
 @import './outing-and-diary.css';
+
+
+/* =========================================================
+   Feature Parity Upgrade Styles (v1.0.9)
+   ========================================================= */
+.update-banner {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 58px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 45;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: min(92vw, 420px);
+  padding: 8px 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-card) 94%, transparent);
+  backdrop-filter: blur(12px);
+  border: 1.5px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  box-shadow: 0 10px 24px rgba(45, 32, 24, 0.14);
+}
+
+.update-banner-text {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.update-banner-btn {
+  padding: 5px 10px;
+  font-size: 11.5px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+/* Health Connect & 4-Stage Sleep Breakdown */
+.hc-status-card,
+.sleep-spotlight-card {
+  padding: 13px 14px;
+  border-radius: 18px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+}
+
+.hc-status-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.hc-status-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.sleep-score-chip {
+  margin-left: 8px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--accent-soft);
+  padding: 2px 8px;
+  border-radius: 999px;
+  vertical-align: middle;
+}
+
+.sleep-source-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 8px;
+  white-space: nowrap;
+}
+
+.sleep-stage-wrap {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sleep-stage-bar {
+  display: flex;
+  height: 10px;
+  width: 100%;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--border-soft);
+  gap: 1.5px;
+}
+
+.stage-seg.deep {
+  background: #6c5ce7;
+}
+
+.stage-seg.rem {
+  background: #3b82f6;
+}
+
+.stage-seg.light {
+  background: #7dd3fc;
+}
+
+.stage-seg.awake {
+  background: #f59e0b;
+}
+
+.sleep-stage-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+
+.stage-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.stage-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.stage-dot.deep { background: #6c5ce7; }
+.stage-dot.rem { background: #3b82f6; }
+.stage-dot.light { background: #7dd3fc; }
+.stage-dot.awake { background: #f59e0b; }
+
+.spin-icon {
+  animation: iconSpin 1s linear infinite;
+}
+
+@keyframes iconSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* Animated Dual-Wave Liquid Water Sphere */
+.water-sphere {
+  position: relative;
+  width: 150px;
+  height: 150px;
+  margin: 0 auto;
+  border-radius: 50%;
+  overflow: hidden;
+  background: color-mix(in srgb, #38bdf8 10%, var(--bg-card));
+  border: 3px solid color-mix(in srgb, #38bdf8 45%, var(--border));
+  box-shadow: inset 0 6px 18px rgba(56, 189, 248, 0.14);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.water-sphere.splash {
+  transform: scale(1.06);
+}
+
+.water-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: linear-gradient(180deg, rgba(56, 189, 248, 0.72), rgba(14, 165, 233, 0.88));
+  transition: height 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.water-wave {
+  position: absolute;
+  width: 220%;
+  height: 220%;
+  left: -60%;
+  top: -195%;
+  border-radius: 42%;
+  background: rgba(255, 255, 255, 0.22);
+  animation: waveRotate 6.5s linear infinite;
+}
+
+.water-wave.wave2 {
+  top: -192%;
+  border-radius: 38%;
+  background: rgba(255, 255, 255, 0.14);
+  animation-duration: 9.5s;
+  animation-direction: reverse;
+}
+
+@keyframes waveRotate {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.water-sphere-text {
+  position: relative;
+  z-index: 2;
+  text-align: center;
+  text-shadow: 0 1px 6px rgba(255, 255, 255, 0.6);
+}
+
+:root[data-theme='dark'] .water-sphere-text {
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+}
+
+.water-sphere-pct {
+  font-size: 26px;
+  font-weight: 800;
+  color: var(--ink);
+  line-height: 1.1;
+}
+
+.water-sphere-ml {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  margin-top: 2px;
+}
+
+.sleep-bar-fill.water-bar {
+  background: linear-gradient(180deg, #7dd3fc, #38bdf8);
+}
+
+.sleep-bar-fill.water-bar.reached {
+  background: linear-gradient(180deg, #34d399, #0ea5e9);
+}
+
+.streak-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #ea580c;
+  background: rgba(234, 88, 12, 0.12);
+}
+
+/* SVG Circular Pomodoro Ring */
+.pomo-ring-wrap {
+  position: relative;
+  width: 152px;
+  height: 152px;
+  margin: 0 auto;
+}
+
+.pomo-ring-svg {
+  width: 152px;
+  height: 152px;
+  transform: rotate(-90deg);
+}
+
+.pomo-ring-bg {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 8;
+}
+
+.pomo-ring-fg {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 8;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.5s ease, stroke 0.3s ease;
+}
+
+.pomo-ring-fg.is-break {
+  stroke: #10b981;
+}
+
+.pomo-ring-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.pomo-phase-tag {
+  font-size: 11px;
+  color: var(--ink-muted);
+  margin-top: 2px;
+}
+
+/* Weather Metrics & Pet Tip */
+.weather-metrics-row {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+.weather-pet-tip {
+  margin-top: 10px;
+  padding: 8px 11px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent-soft) 50%, var(--bg-card));
+  font-size: 12.5px;
+  color: var(--ink);
+  line-height: 1.45;
+  text-align: left;
+}
+
+.city-hit-btn {
+  width: 100%;
+  cursor: pointer;
+  text-align: left;
+}
+
+/* Board Games: Scoreboard, Gomoku Coordinates & Western Chess */
+.game-scoreboard {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.game-score-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--ink-soft);
+}
+
+.game-score-pill strong {
+  color: var(--ink);
+}
+
+.gomoku-coord-frame {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.gomoku-col-coords {
+  display: grid;
+  grid-template-columns: 16px repeat(15, 1fr);
+  font-size: 9px;
+  color: var(--ink-muted);
+  text-align: center;
+}
+
+.gomoku-board-row {
+  display: grid;
+  grid-template-columns: 16px 1fr;
+  align-items: stretch;
+  gap: 2px;
+}
+
+.gomoku-row-coords {
+  display: grid;
+  grid-template-rows: repeat(15, 1fr);
+  font-size: 9px;
+  color: var(--ink-muted);
+  align-items: center;
+  text-align: right;
+  padding-right: 2px;
+}
+
+.chess-promo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px;
+  border-radius: 14px;
+  background: var(--accent-soft);
+}
+
+.chess-board {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 2px solid var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+.chess-sq {
+  position: relative;
+  border: none;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  user-select: none;
+}
+
+.chess-sq.light {
+  background: #f3e6d3;
+}
+
+.chess-sq.dark {
+  background: #b88b62;
+}
+
+.chess-sq.last {
+  box-shadow: inset 0 0 0 99px rgba(245, 195, 68, 0.34);
+}
+
+.chess-sq.selected {
+  box-shadow: inset 0 0 0 99px rgba(217, 120, 98, 0.42);
+}
+
+.chess-sq.check {
+  box-shadow: inset 0 0 0 99px rgba(220, 38, 38, 0.46);
+}
+
+.chess-piece {
+  font-size: clamp(20px, 6.2vw, 30px);
+  line-height: 1;
+  z-index: 2;
+}
+
+.chess-piece.white {
+  color: #fffdf8;
+  text-shadow: 0 1px 2px rgba(32, 22, 16, 0.72), 0 0 1px rgba(32, 22, 16, 0.85);
+}
+
+.chess-piece.black {
+  color: #241b16;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+.chess-rank-label,
+.chess-file-label {
+  position: absolute;
+  font-size: 9px;
+  font-weight: 700;
+  opacity: 0.65;
+  pointer-events: none;
+  color: #422e1d;
+}
+
+.chess-rank-label { top: 2px; left: 3px; }
+.chess-file-label { bottom: 1px; right: 3px; }
+
+.chess-legal-dot {
+  position: absolute;
+  width: 28%;
+  height: 28%;
+  border-radius: 50%;
+  background: rgba(45, 32, 24, 0.34);
+  z-index: 3;
+}
+
+.chess-capture-ring {
+  position: absolute;
+  inset: 8%;
+  border-radius: 50%;
+  border: 3px solid rgba(217, 74, 56, 0.68);
+  z-index: 3;
+}
+
+/* Memory Categories, Pinning & Wishlist */
+.mem-cat-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+
+.mem-cat-chip {
+  font-size: 11px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+
+.mem-cat-chip.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  font-weight: 700;
+}
+
+.mem-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.mem-badge {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  color: var(--ink-soft);
+}
+
+.mem-tier-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.mem-tier-tag.core {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.mem-tier-tag.archival {
+  background: var(--bg-soft);
+  color: var(--ink-muted);
+}
+
+.mem-vec-tag {
+  font-size: 11px;
+}
+
+.memory-del-btn.pinned {
+  color: var(--accent);
+}
+
+.wish-item {
+  align-items: center;
+  gap: 10px;
+}
+
+.wish-item.done .wish-text {
+  text-decoration: line-through;
+  opacity: 0.65;
+}
+
+.wish-check-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+  background: var(--bg-card);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.18s ease;
+}
+
+.wish-check-btn.checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}

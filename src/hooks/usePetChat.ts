@@ -13,6 +13,7 @@ import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryServ
 import { detectMentionedMemoryIds, selectMemoriesForTurn } from '../services/hippocampus'
 import {
   extractLocalOwnerName,
+  inferMemoryCategory,
   isDuplicateMemory,
   observeTurnInBackground,
 } from '../services/memoryObserver'
@@ -321,6 +322,7 @@ export function usePetChat({
                     // Auto memories rotate newest-first into core slots while manual/pinned stay pinned in core
                     tier: 'archival',
                     kind: item.kind ?? 'profile',
+                    category: item.category ?? inferMemoryCategory(item.text),
                     embedding: item.embedding,
                     embeddingModel: item.embeddingModel,
                   })

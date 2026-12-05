@@ -54,12 +54,18 @@ export function createInitialPetState(now = Date.now()): PetAppState {
       goalMl: 2000,
       cupsToday: 0,
       lastDrinkAt: null,
+      logs: [],
+      history: {},
+      streakDays: 0,
     },
     pomodoro: {
       dateKey: todayKey,
       todaySessions: 0,
       todayMinutes: 0,
       focusPresetMin: 25,
+      breakPresetMin: 5,
+      streakDays: 0,
+      logs: [],
     },
     sleep: {
       isSleeping: false,
@@ -74,6 +80,24 @@ export function createInitialPetState(now = Date.now()): PetAppState {
       souvenirs: [],
       visitedSpotIds: [],
     },
+    gomokuStats: { userWins: 0, aiboWins: 0, draws: 0 },
+    chessStats: { userWins: 0, aiboWins: 0, draws: 0 },
+    wishlist: [
+      {
+        id: 'wish_seed_sunset',
+        text: '想跟你一起看一次海邊的夕陽',
+        owner: 'aibo',
+        done: false,
+        createdAt: now,
+      },
+      {
+        id: 'wish_seed_boardgame',
+        text: '想安安靜靜跟你下完一盤棋',
+        owner: 'aibo',
+        done: false,
+        createdAt: now - 1000,
+      },
+    ],
   }
 }
 
@@ -103,6 +127,9 @@ export function pruneDailyLogs(
       stageUpTo: item.stageUpTo,
       weatherSummary: typeof item.weatherSummary === 'string' ? item.weatherSummary : undefined,
       outingsToday: Array.isArray(item.outingsToday) ? item.outingsToday.slice(-6) : undefined,
+      wishesDoneToday: Array.isArray(item.wishesDoneToday)
+        ? item.wishesDoneToday.slice(-4)
+        : undefined,
       openedAt: typeof item.openedAt === 'number' ? item.openedAt : undefined,
     }
   }
@@ -115,18 +142,48 @@ export function mergeWithDefaults(raw: Partial<PetAppState> | null | undefined):
 
   const todayKey = getLocalDateKey()
   const rawHydration = raw.hydration
+  const preservedHistory: Record<string, number> = {
+    ...(rawHydration?.history && typeof rawHydration.history === 'object'
+      ? rawHydration.history
+      : {}),
+  }
+  if (rawHydration?.dateKey && rawHydration.dateKey !== todayKey && rawHydration.todayMl > 0) {
+    preservedHistory[rawHydration.dateKey] = rawHydration.todayMl
+  }
   const hydration =
     rawHydration && rawHydration.dateKey === todayKey
-      ? { ...base.hydration, ...rawHydration }
-      : { ...base.hydration, goalMl: rawHydration?.goalMl ?? base.hydration.goalMl, dateKey: todayKey }
+      ? {
+          ...base.hydration,
+          ...rawHydration,
+          logs: Array.isArray(rawHydration.logs) ? rawHydration.logs : [],
+          history: preservedHistory,
+          streakDays: Number(rawHydration.streakDays) || 0,
+        }
+      : {
+          ...base.hydration,
+          goalMl: rawHydration?.goalMl ?? base.hydration.goalMl,
+          history: preservedHistory,
+          streakDays: Number(rawHydration?.streakDays) || 0,
+          lastGoalDate: rawHydration?.lastGoalDate,
+          dateKey: todayKey,
+        }
 
   const rawPomodoro = raw.pomodoro
   const pomodoro =
     rawPomodoro && rawPomodoro.dateKey === todayKey
-      ? { ...base.pomodoro, ...rawPomodoro }
+      ? {
+          ...base.pomodoro,
+          ...rawPomodoro,
+          breakPresetMin: rawPomodoro.breakPresetMin ?? base.pomodoro.breakPresetMin,
+          logs: Array.isArray(rawPomodoro.logs) ? rawPomodoro.logs : [],
+          streakDays: Number(rawPomodoro.streakDays) || 0,
+        }
       : {
           ...base.pomodoro,
           focusPresetMin: rawPomodoro?.focusPresetMin ?? base.pomodoro.focusPresetMin,
+          breakPresetMin: rawPomodoro?.breakPresetMin ?? base.pomodoro.breakPresetMin,
+          streakDays: Number(rawPomodoro?.streakDays) || 0,
+          lastActiveDate: rawPomodoro?.lastActiveDate,
           dateKey: todayKey,
         }
 
@@ -150,6 +207,26 @@ export function mergeWithDefaults(raw: Partial<PetAppState> | null | undefined):
           visitedSpotIds: Array.isArray(rawOuting.visitedSpotIds) ? rawOuting.visitedSpotIds : [],
         }
       : base.outing
+
+  const gomokuStats =
+    raw.gomokuStats && typeof raw.gomokuStats === 'object'
+      ? {
+          userWins: Number(raw.gomokuStats.userWins) || 0,
+          aiboWins: Number(raw.gomokuStats.aiboWins) || 0,
+          draws: Number(raw.gomokuStats.draws) || 0,
+        }
+      : base.gomokuStats
+
+  const chessStats =
+    raw.chessStats && typeof raw.chessStats === 'object'
+      ? {
+          userWins: Number(raw.chessStats.userWins) || 0,
+          aiboWins: Number(raw.chessStats.aiboWins) || 0,
+          draws: Number(raw.chessStats.draws) || 0,
+        }
+      : base.chessStats
+
+  const wishlist = Array.isArray(raw.wishlist) ? raw.wishlist.slice(0, 50) : base.wishlist
 
   return {
     version: CURRENT_VERSION,
@@ -182,6 +259,9 @@ export function mergeWithDefaults(raw: Partial<PetAppState> | null | undefined):
     diary: Array.isArray(raw.diary) ? raw.diary.slice(0, 30) : [],
     dailyLogs: pruneDailyLogs(raw.dailyLogs),
     outing,
+    gomokuStats,
+    chessStats,
+    wishlist,
   }
 }
 

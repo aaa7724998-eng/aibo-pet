@@ -1,11 +1,12 @@
 import { hasConfiguredKey } from '../config/models'
-import type { MemoryKind, MemoryNote, PetSettings } from '../types/pet'
+import type { DiaryEntry, MemoryCategory, MemoryKind, MemoryNote, PetSettings } from '../types/pet'
 import { callLightweightText } from './aiClient'
 import { cosineSimilarity, embedTextForMemory } from './vectorMemory'
 
 export interface ExtractedMemory {
   text: string
   kind?: MemoryKind
+  category?: MemoryCategory
   embedding?: number[]
   embeddingModel?: string
 }
@@ -14,6 +15,80 @@ export interface BackgroundObserveResult {
   newMemories: ExtractedMemory[]
   detectedOwnerName?: string
   bondDelta: number
+}
+
+export const MEMORY_CATEGORY_META: Record<
+  MemoryCategory,
+  { label: string; emoji: string }
+> = {
+  identity: { label: '身份', emoji: '🪪' },
+  preference: { label: '喜好', emoji: '💛' },
+  habit: { label: '習慣', emoji: '🕰️' },
+  goal: { label: '目標', emoji: '🎯' },
+  event: { label: '近況', emoji: '📅' },
+  dislike: { label: '地雷', emoji: '🚫' },
+}
+
+const VALID_CATEGORIES = new Set<MemoryCategory>([
+  'identity',
+  'preference',
+  'habit',
+  'goal',
+  'event',
+  'dislike',
+])
+
+export function inferMemoryCategory(text: string): MemoryCategory {
+  if (/不喜歡|討厭|過敏|不敢|怕|地雷|不吃/.test(text)) return 'dislike'
+  if (/喜歡|最愛|愛用|愛喝|愛吃|偏好/.test(text)) return 'preference'
+  if (/習慣|每天|常常|都會|固定|作息|熬夜/.test(text)) return 'habit'
+  if (/目標|想要|計畫|準備|正在學|考|減肥/.test(text)) return 'goal'
+  if (/工作|工程師|學生|住在|生日|職業|貓|狗|家人/.test(text)) return 'identity'
+  return 'event'
+}
+
+export function buildMemoriesMarkdown(
+  petName: string,
+  memories: MemoryNote[],
+  diary: DiaryEntry[]
+): string {
+  const lines: string[] = [
+    `# ${petName} 的小本本備份`,
+    `匯出時間：${new Date().toLocaleString('zh-TW')}`,
+    '',
+    `## 記得關於你的事（共 ${memories.length} 條）`,
+    '',
+  ]
+  const core = memories.filter((m) => m.tier === 'core' || m.source === 'manual')
+  const archival = memories.filter((m) => !core.includes(m))
+
+  if (core.length > 0) {
+    lines.push('### 核心記憶')
+    for (const m of core) {
+      const cat = MEMORY_CATEGORY_META[m.category ?? inferMemoryCategory(m.text)]
+      lines.push(`- [${cat.label}] ${m.text}`)
+    }
+    lines.push('')
+  }
+  if (archival.length > 0) {
+    lines.push('### 海馬迴封存')
+    for (const m of archival) {
+      const cat = MEMORY_CATEGORY_META[m.category ?? inferMemoryCategory(m.text)]
+      lines.push(`- [${cat.label}] ${m.text}`)
+    }
+    lines.push('')
+  }
+  if (diary.length > 0) {
+    lines.push(`## 角落小手帳（共 ${diary.length} 篇）`, '')
+    for (const d of diary) {
+      const dateLabel = d.dateKey ?? new Date(d.createdAt).toLocaleDateString('zh-TW')
+      lines.push(`### ${dateLabel} ${d.moodEmoji} ${d.stageTitle}`)
+      lines.push(d.content)
+      if (d.userReply) lines.push(`> 你的回信紙條：${d.userReply}`)
+      lines.push('')
+    }
+  }
+  return lines.join('\n')
 }
 
 const TRIVIAL_MSG_RE =
@@ -123,13 +198,17 @@ function localDemoObserve(
   const likeMatch = clean.match(/我(?:很|超|最)?喜歡([^，。！!？?]{2,16})/)
   if (likeMatch?.[1]) {
     const note = `喜歡${likeMatch[1].trim()}`
-    if (!isDuplicateMemory(note, existingMemories)) newMemories.push({ text: note })
+    if (!isDuplicateMemory(note, existingMemories)) {
+      newMemories.push({ text: note, category: 'preference' })
+    }
   }
 
   const dislikeMatch = clean.match(/我(?:很|超|最)?討厭([^，。！!？?]{2,16})/)
   if (dislikeMatch?.[1]) {
     const note = `不喜歡${dislikeMatch[1].trim()}`
-    if (!isDuplicateMemory(note, existingMemories)) newMemories.push({ text: note })
+    if (!isDuplicateMemory(note, existingMemories)) {
+      newMemories.push({ text: note, category: 'dislike' })
+    }
   }
 
   const bondDelta = clean.length >= 12 ? 3 : 2
@@ -152,7 +231,7 @@ export function shouldObserveTurn(userText: string, previousPetPrompt = ''): boo
 /**
  * Quiet background observer that runs AFTER the main reply is displayed.
  * Combines deterministic name extraction + Gemini JSON-mode extraction + 256-dim embeddings
- * (with semantic deduplication) so names and durable habits are never silently lost.
+ * (with semantic deduplication and memory categories) so names and durable habits are never lost.
  */
 export async function observeTurnInBackground(params: {
   settings: PetSettings
@@ -205,7 +284,7 @@ export async function observeTurnInBackground(params: {
 {
   "ownerName": null 或 "對方親口告訴你的名字或暱稱（沒提到就填 null）",
   "memories": [
-    { "text": "簡短白話一句，20字以內", "kind": "profile 或 episode" }
+    { "text": "簡短白話一句，20字以內", "kind": "profile 或 episode", "category": "identity|preference|habit|goal|event|dislike" }
   ],
   "warmth": 1 到 4 的整數（普通閒聊 1-2，真誠分享生活或關心寵物 3-4）
 }
@@ -246,12 +325,16 @@ Aibo 回：${petReply.slice(0, 180)}`
     for (const item of rawMems) {
       let rawText = ''
       let kind: MemoryKind = 'profile'
+      let cat: MemoryCategory | undefined
       if (typeof item === 'string') {
         rawText = item
       } else if (item && typeof item === 'object' && typeof (item as Record<string, unknown>).text === 'string') {
         const obj = item as Record<string, unknown>
         rawText = String(obj.text)
         kind = obj.kind === 'episode' ? 'episode' : 'profile'
+        if (typeof obj.category === 'string' && VALID_CATEGORIES.has(obj.category as MemoryCategory)) {
+          cat = obj.category as MemoryCategory
+        }
       } else {
         continue
       }
@@ -262,6 +345,7 @@ Aibo 回：${petReply.slice(0, 180)}`
       newMemories.push({
         text,
         kind,
+        category: cat ?? inferMemoryCategory(text),
         embedding: emb?.vector,
         embeddingModel: emb?.model,
       })

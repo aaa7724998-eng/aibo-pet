@@ -1,40 +1,66 @@
 import {
   Camera,
+  CheckCircle2,
   CloudSun,
   Compass,
   Droplets,
+  ExternalLink,
+  Flame,
   Gamepad2,
   Image as ImageIcon,
+  MessageCircle,
   Moon,
   Pause,
   Play,
   Plus,
   RefreshCw,
   RotateCcw,
+  Search,
   Timer,
   Trash2,
+  Undo2,
   X,
 } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { SNACKS } from '../config/models'
 import { getBondStage } from '../services/bondStages'
-import { formatMMSS } from '../services/companionCare'
+import {
+  DRINK_PRESETS,
+  formatMMSS,
+  getLast7DaysWater,
+  POMO_TASK_PRESETS,
+  WATER_GOAL_PRESETS,
+} from '../services/companionCare'
 import { GPS_RADIUS_OPTIONS, getMaxGpsRadiusMeters } from '../services/gpsRoamingService'
+import type { HealthConnectStatus } from '../services/healthConnectBridge'
 import { getUnlockedSpots, OUTING_SPOTS } from '../services/outingService'
-import { formatSleepDuration } from '../services/sleepService'
-import { TAIWAN_CITIES } from '../services/weatherService'
+import {
+  buildSleepChatMessage,
+  formatSleepDuration,
+  formatStageCompact,
+  hasSleepStages,
+} from '../services/sleepService'
+import {
+  type CitySearchResult,
+  getWeatherPetTip,
+  searchGlobalCities,
+  TAIWAN_CITIES,
+} from '../services/weatherService'
 import type {
   ActiveTrip,
+  BoardGameStats,
   ChatImage,
   ExpressionId,
   HydrationState,
   PomodoroState,
+  SleepSession,
   SleepState,
   SnackId,
   SoundscapeId,
   WeatherState,
 } from '../types/pet'
 import { compressImageFile } from '../utils/image'
+import { ChessBoard } from './ChessBoard'
 import { GomokuBoard } from './GomokuBoard'
 
 export type CareTab = 'outing' | 'sleep' | 'focus' | 'water' | 'weather' | 'gomoku'
@@ -48,29 +74,43 @@ interface CompanionDrawerProps {
   weather: WeatherState
   isRefreshingWeather: boolean
   onRefreshWeatherGps: () => void
-  onSelectCity: (city: string) => void
+  onSelectCity: (city: string, coords?: { lat: number; lon: number }) => void
   onChangeAccessoryMode: (mode: WeatherState['accessoryMode']) => void
   hydration: HydrationState
-  onLogWater: (ml: number) => void
+  onLogWater: (ml: number, label: string) => void
+  onUndoWater: () => void
+  onChangeWaterGoal: (goalMl: number) => void
   pomodoro: PomodoroState
   pomoRunning: boolean
+  pomoPhase: 'focus' | 'break'
+  pomoTaskLabel: string
   pomoSecondsLeft: number
+  onChangePomoTaskLabel: (label: string) => void
   onStartPausePomo: () => void
   onResetPomo: () => void
+  onEarlyCompletePomo: () => void
+  onTogglePomoPhase: (phase: 'focus' | 'break') => void
   onSelectPomoMinutes: (min: number) => void
+  onSelectBreakMinutes: (min: number) => void
   sleep: SleepState
+  hcStatus: HealthConnectStatus | null
   onStartSleep: () => void
   onAddManualSleep: (hours: number, bedHour: number) => void
   onDeleteSleepSession: (id: string) => void
   isNativeAndroid: boolean
   isSyncingHealth: boolean
   onSyncHealthSleep: () => void
+  onOpenHealthSettings: () => void
   activeSound: SoundscapeId
   soundVolume: number
   onChangeSound: (id: SoundscapeId) => void
   onChangeSoundVolume: (vol: number) => void
+  gomokuStats: BoardGameStats
+  chessStats: BoardGameStats
   onGomokuReact: (banter: string, expression: ExpressionId) => void
   onGomokuComplete: (winner: 'user' | 'aibo' | 'draw') => void
+  onChessComplete: (winner: 'user' | 'aibo' | 'draw') => void
+  onDiscussInChat: (message: string) => void
   activeTrip: ActiveTrip | null
   tripSecondsLeft: number
   visitedSpotCount: number
@@ -95,6 +135,73 @@ function formatDayShort(ms: number): string {
   return `${d.getMonth() + 1}/${d.getDate()}`
 }
 
+function formatTimeHHMM(ms: number): string {
+  const d = new Date(ms)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+function formatRelativeUpdated(ts: number): string {
+  const diffMin = Math.max(0, Math.round((Date.now() - ts) / 60_000))
+  if (diffMin < 1) return '剛剛更新'
+  if (diffMin < 60) return `${diffMin} 分前更新`
+  const h = Math.floor(diffMin / 60)
+  return `${h} 小時前更新`
+}
+
+function getSleepSourceDisplay(s: SleepSession): string {
+  if (s.sourceLabel) return s.sourceLabel
+  if (s.source === 'health_connect') return 'Android 健康連線'
+  if (s.source === 'companion') return '陪睡計時'
+  return '手動補記'
+}
+
+function SleepStageBar({ session }: { session: SleepSession }) {
+  if (!hasSleepStages(session)) return null
+  const deep = Math.max(0, session.deepMin ?? 0)
+  const rem = Math.max(0, session.remMin ?? 0)
+  const light = Math.max(0, session.lightMin ?? 0)
+  const awake = Math.max(0, session.awakeMin ?? 0)
+  const sum = Math.max(1, deep + rem + light + awake)
+
+  const deepPct = Math.round((deep / sum) * 100)
+  const remPct = Math.round((rem / sum) * 100)
+  const lightPct = Math.round((light / sum) * 100)
+  const awakePct = Math.max(0, 100 - deepPct - remPct - lightPct)
+
+  return (
+    <div className="sleep-stage-wrap">
+      <div className="sleep-stage-bar" role="img" aria-label="睡眠階段比例">
+        {deep > 0 && <div className="stage-seg deep" style={{ width: `${deepPct}%` }} title={`深眠 ${deep}分`} />}
+        {rem > 0 && <div className="stage-seg rem" style={{ width: `${remPct}%` }} title={`REM ${rem}分`} />}
+        {light > 0 && <div className="stage-seg light" style={{ width: `${lightPct}%` }} title={`淺眠 ${light}分`} />}
+        {awake > 0 && <div className="stage-seg awake" style={{ width: `${awakePct}%` }} title={`清醒 ${awake}分`} />}
+      </div>
+      <div className="sleep-stage-legend">
+        {deep > 0 && (
+          <span className="stage-pill">
+            <i className="stage-dot deep" /> 深眠 {formatStageCompact(deep)} ({deepPct}%)
+          </span>
+        )}
+        {rem > 0 && (
+          <span className="stage-pill">
+            <i className="stage-dot rem" /> REM {formatStageCompact(rem)} ({remPct}%)
+          </span>
+        )}
+        {light > 0 && (
+          <span className="stage-pill">
+            <i className="stage-dot light" /> 淺眠 {formatStageCompact(light)}
+          </span>
+        )}
+        {awake > 0 && (
+          <span className="stage-pill">
+            <i className="stage-dot awake" /> 清醒 {formatStageCompact(awake)}
+          </span>
+        )}
+      </div>
+    </div>
+  )
+}
+
 export function CompanionDrawer({
   open,
   initialTab = 'sleep',
@@ -108,25 +215,39 @@ export function CompanionDrawer({
   onChangeAccessoryMode,
   hydration,
   onLogWater,
+  onUndoWater,
+  onChangeWaterGoal,
   pomodoro,
   pomoRunning,
+  pomoPhase,
+  pomoTaskLabel,
   pomoSecondsLeft,
+  onChangePomoTaskLabel,
   onStartPausePomo,
   onResetPomo,
+  onEarlyCompletePomo,
+  onTogglePomoPhase,
   onSelectPomoMinutes,
+  onSelectBreakMinutes,
   sleep,
+  hcStatus,
   onStartSleep,
   onAddManualSleep,
   onDeleteSleepSession,
   isNativeAndroid,
   isSyncingHealth,
   onSyncHealthSleep,
+  onOpenHealthSettings,
   activeSound,
   soundVolume,
   onChangeSound,
   onChangeSoundVolume,
+  gomokuStats,
+  chessStats,
   onGomokuReact,
   onGomokuComplete,
+  onChessComplete,
+  onDiscussInChat,
   activeTrip,
   tripSecondsLeft,
   visitedSpotCount,
@@ -141,6 +262,7 @@ export function CompanionDrawer({
   onOpenAlbum,
 }: CompanionDrawerProps) {
   const [tab, setTab] = useState<CareTab>(initialTab)
+  const [boardGame, setBoardGame] = useState<'gomoku' | 'chess'>('gomoku')
   const [showManualSleep, setShowManualSleep] = useState(false)
   const [manualHours, setManualHours] = useState(7.5)
   const [manualBedHour, setManualBedHour] = useState(23)
@@ -149,8 +271,14 @@ export function CompanionDrawer({
   const [selectedDuration, setSelectedDuration] = useState<number>(20)
   const [tripMode, setTripMode] = useState<'gps' | 'classic'>('gps')
   const [selectedRadius, setSelectedRadius] = useState<number>(() => getMaxGpsRadiusMeters(bond))
+  const [waterSplash, setWaterSplash] = useState(false)
+  const [cityQuery, setCityQuery] = useState('')
+  const [cityResults, setCityResults] = useState<CitySearchResult[]>([])
+  const [searchingCity, setSearchingCity] = useState(false)
   const cameraRef = useRef<HTMLInputElement>(null)
   const albumRef = useRef<HTMLInputElement>(null)
+
+  const water7Days = useMemo(() => getLast7DaysWater(hydration), [hydration])
 
   if (!open) return null
 
@@ -173,8 +301,28 @@ export function CompanionDrawer({
     }
   }
 
+  const handleCitySearch = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const q = cityQuery.trim()
+    if (!q || searchingCity) return
+    setSearchingCity(true)
+    try {
+      const hits = await searchGlobalCities(q)
+      setCityResults(hits)
+    } finally {
+      setSearchingCity(false)
+    }
+  }
+
+  const triggerWaterLog = (ml: number, label: string) => {
+    setWaterSplash(true)
+    window.setTimeout(() => setWaterSplash(false), 680)
+    onLogWater(ml, label)
+  }
+
   const waterPct = Math.min(100, Math.round((hydration.todayMl / Math.max(1, hydration.goalMl)) * 100))
   const recent7 = sleep.sessions.slice(0, 7).reverse()
+  const latestSleep = sleep.sessions[0] ?? null
   const avgSleepMin =
     sleep.sessions.length > 0
       ? Math.round(
@@ -182,6 +330,14 @@ export function CompanionDrawer({
             Math.min(7, sleep.sessions.length)
         )
       : 0
+
+  const pomoTotalSec =
+    (pomoPhase === 'focus' ? pomodoro.focusPresetMin : (pomodoro.breakPresetMin ?? 5)) * 60
+  const pomoElapsedSec = Math.max(0, pomoTotalSec - pomoSecondsLeft)
+  const pomoProgress = Math.max(0, Math.min(1, pomoSecondsLeft / Math.max(1, pomoTotalSec)))
+  const ringRadius = 64
+  const ringCircumference = 2 * Math.PI * ringRadius
+  const ringOffset = ringCircumference * (1 - pomoProgress)
 
   return (
     <div className="overlay-backdrop drawer-mode sheet-backdrop" onClick={onClose}>
@@ -242,7 +398,6 @@ export function CompanionDrawer({
         <div className="panel-body">
           {tab === 'outing' && (
             <div className="care-section">
-              {/* Mode A: Take Aibo Outside with real camera */}
               <div className="pomo-clock-card" style={{ textAlign: 'left' }}>
                 <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 4 }}>
                   📷 帶 {petName} 看真實的外面
@@ -304,7 +459,6 @@ export function CompanionDrawer({
                 </div>
               </div>
 
-              {/* Mode B: Pack Aibo's little backpack for a solo walk */}
               <div className="pomo-clock-card" style={{ textAlign: 'left' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                   <span style={{ fontSize: 15, fontWeight: 700 }}>🎒 幫她裝小背包自己去散步</span>
@@ -485,6 +639,47 @@ export function CompanionDrawer({
 
           {tab === 'sleep' && (
             <div className="care-section">
+              {/* Android Health Connect Status & Stage Sync Card */}
+              {isNativeAndroid && (
+                <div className="hc-status-card">
+                  <div className="hc-status-head">
+                    <span className="hc-status-title">
+                      {hcStatus?.granted
+                        ? '🟢 Android 健康連線已授權'
+                        : hcStatus?.available
+                          ? '🟡 尚未授權健康連線（含深眠/REM）'
+                          : '⚪ 尚未啟用 Android 健康連線'}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ fontSize: 11.5, padding: '4px 8px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                      onClick={onOpenHealthSettings}
+                    >
+                      <ExternalLink size={12} /> 健康設定
+                    </button>
+                  </div>
+                  <div className="field-hint" style={{ marginTop: 4 }}>
+                    支援讀取小米手環、Samsung Health、Fitbit、Garmin 等手錶寫入的深眠、REM、淺眠與清醒階段；陪睡模式醒來也會自動寫回健康連線。
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ marginTop: 10, width: '100%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+                    onClick={onSyncHealthSleep}
+                    disabled={isSyncingHealth}
+                  >
+                    <RefreshCw size={14} className={isSyncingHealth ? 'spin-icon' : ''} />
+                    {isSyncingHealth
+                      ? '正在同步深眠／REM 資料…'
+                      : hcStatus?.granted
+                        ? '立即同步最近 7 天睡眠（含深眠／REM）'
+                        : '授權並同步手錶睡眠資料'}
+                  </button>
+                </div>
+              )}
+
+              {/* Bedtime Sanctuary Launcher */}
               <div className="pomo-clock-card">
                 <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 4 }}>
                   🌙 晚安陪睡模式
@@ -512,17 +707,6 @@ export function CompanionDrawer({
                   >
                     <Plus size={14} /> 補記昨晚
                   </button>
-                  {isNativeAndroid && (
-                    <button
-                      type="button"
-                      className="btn-secondary"
-                      onClick={onSyncHealthSleep}
-                      disabled={isSyncingHealth}
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-                    >
-                      <RefreshCw size={13} /> {isSyncingHealth ? '同步中…' : '同步健康睡眠'}
-                    </button>
-                  )}
                 </div>
               </div>
 
@@ -569,10 +753,44 @@ export function CompanionDrawer({
                 </div>
               )}
 
+              {/* Latest Sleep Stage Spotlight */}
+              {latestSleep && (
+                <div className="sleep-spotlight-card">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <div>
+                      <div style={{ fontSize: 12, color: 'var(--ink-muted)' }}>
+                        最近一次睡眠 · {formatDayShort(latestSleep.endTimeMs)} ({formatTimeHHMM(latestSleep.startTimeMs)} → {formatTimeHHMM(latestSleep.endTimeMs)})
+                      </div>
+                      <div style={{ fontSize: 18, fontWeight: 700, marginTop: 2 }}>
+                        {formatSleepDuration(latestSleep.durationMin)}
+                        <span className="sleep-score-chip">{latestSleep.score} 分</span>
+                      </div>
+                    </div>
+                    <span className="sleep-source-badge">
+                      {latestSleep.source === 'health_connect' ? '⌚' : '🌙'} {getSleepSourceDisplay(latestSleep)}
+                    </span>
+                  </div>
+
+                  <SleepStageBar session={latestSleep} />
+
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ marginTop: 10, width: '100%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 12.5 }}
+                    onClick={() => {
+                      onClose()
+                      onDiscussInChat(buildSleepChatMessage(latestSleep))
+                    }}
+                  >
+                    <MessageCircle size={14} /> 讓 {petName} 聊聊昨晚睡眠
+                  </button>
+                </div>
+              )}
+
               {recent7.length > 0 && (
                 <div className="field-group">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                    <span className="field-label">近 7 次睡眠紀錄</span>
+                    <span className="field-label">近 7 次睡眠趨勢</span>
                     <span className="field-hint">平均 {formatSleepDuration(avgSleepMin)}</span>
                   </div>
                   <div className="sleep-bars">
@@ -589,25 +807,28 @@ export function CompanionDrawer({
                       )
                     })}
                   </div>
-                  <div className="memory-list" style={{ marginTop: 4 }}>
-                    {sleep.sessions.slice(0, 5).map((s) => (
-                      <div key={s.id} className="memory-item">
-                        <div>
-                          <div style={{ fontWeight: 600 }}>
-                            {formatDayShort(s.endTimeMs)} · {formatSleepDuration(s.durationMin)}
+                  <div className="memory-list" style={{ marginTop: 6 }}>
+                    {sleep.sessions.slice(0, 6).map((s) => (
+                      <div key={s.id} className="memory-item" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                          <div>
+                            <div style={{ fontWeight: 600, fontSize: 13 }}>
+                              {formatDayShort(s.endTimeMs)} · {formatSleepDuration(s.durationMin)} · {s.score} 分
+                            </div>
+                            <div className="field-hint">
+                              {formatTimeHHMM(s.startTimeMs)}–{formatTimeHHMM(s.endTimeMs)} · {getSleepSourceDisplay(s)}
+                            </div>
                           </div>
-                          <div className="field-hint">
-                            睡眠分數 {s.score} 分 · {s.source === 'companion' ? '陪睡計時' : '手動補記'}
-                          </div>
+                          <button
+                            type="button"
+                            className="memory-del-btn"
+                            onClick={() => onDeleteSleepSession(s.id)}
+                            aria-label="刪除此筆睡眠紀錄"
+                          >
+                            <Trash2 size={14} />
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          className="memory-del-btn"
-                          onClick={() => onDeleteSleepSession(s.id)}
-                          aria-label="刪除此筆睡眠紀錄"
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                        <SleepStageBar session={s} />
                       </div>
                     ))}
                   </div>
@@ -616,12 +837,13 @@ export function CompanionDrawer({
 
               <div className="field-group">
                 <span className="field-label">睡前白噪音（即時播放）</span>
-                <div className="chip-grid">
+                <div className="chip-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
                   {(
                     [
                       ['off', '🔇 關閉'],
                       ['rain', '🌧️ 細雨'],
                       ['ocean', '🌊 微浪'],
+                      ['fireplace', '🔥 微火'],
                       ['cozy', '🌙 暖音'],
                     ] as const
                   ).map(([id, label]) => (
@@ -653,14 +875,56 @@ export function CompanionDrawer({
 
           {tab === 'focus' && (
             <div className="care-section">
+              <div className="seg-tabs">
+                <button
+                  type="button"
+                  className={`seg-tab ${pomoPhase === 'focus' ? 'active' : ''}`}
+                  onClick={() => onTogglePomoPhase('focus')}
+                  disabled={pomoRunning}
+                >
+                  🍅 專注模式
+                </button>
+                <button
+                  type="button"
+                  className={`seg-tab ${pomoPhase === 'break' ? 'active' : ''}`}
+                  onClick={() => onTogglePomoPhase('break')}
+                  disabled={pomoRunning}
+                >
+                  ☕ 短休息 ({pomodoro.breakPresetMin ?? 5}m)
+                </button>
+              </div>
+
               <div className="pomo-clock-card">
-                <div className="pomo-time">{formatMMSS(pomoSecondsLeft)}</div>
-                <div className="field-hint">
-                  {pomoRunning
-                    ? '她正安靜趴在旁邊陪你專心'
-                    : `今天已一起專注 ${pomodoro.todaySessions} 次（${pomodoro.todayMinutes} 分）`}
+                <div className="pomo-ring-wrap">
+                  <svg viewBox="0 0 152 152" className="pomo-ring-svg" aria-hidden="true">
+                    <circle cx="76" cy="76" r={ringRadius} className="pomo-ring-bg" />
+                    <circle
+                      cx="76"
+                      cy="76"
+                      r={ringRadius}
+                      className={`pomo-ring-fg ${pomoPhase === 'break' ? 'is-break' : ''}`}
+                      strokeDasharray={ringCircumference}
+                      strokeDashoffset={ringOffset}
+                    />
+                  </svg>
+                  <div className="pomo-ring-center">
+                    <div className="pomo-time">{formatMMSS(pomoSecondsLeft)}</div>
+                    <div className="pomo-phase-tag">
+                      {pomoPhase === 'break' ? '短休息中' : pomoRunning ? '專注陪伴中' : '準備開始'}
+                    </div>
+                  </div>
                 </div>
-                <div style={{ display: 'flex', gap: 8, justifyContent: 'center', marginTop: 12 }}>
+
+                <div className="field-hint" style={{ marginTop: 6 }}>
+                  今日完成 <strong>{pomodoro.todaySessions}</strong> 次（{pomodoro.todayMinutes} 分）
+                  {(pomodoro.streakDays ?? 0) > 0 && (
+                    <span className="streak-pill" style={{ marginLeft: 6 }}>
+                      <Flame size={11} /> 連續 {pomodoro.streakDays} 天
+                    </span>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', gap: 8, justifyContent: 'center', marginTop: 12, flexWrap: 'wrap' }}>
                   <button
                     type="button"
                     className="btn-primary"
@@ -668,8 +932,18 @@ export function CompanionDrawer({
                     style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
                   >
                     {pomoRunning ? <Pause size={15} /> : <Play size={15} />}
-                    {pomoRunning ? '暫停' : '開始陪讀'}
+                    {pomoRunning ? '暫停' : pomoPhase === 'break' ? '開始休息' : '開始陪讀'}
                   </button>
+                  {pomoRunning && pomoPhase === 'focus' && pomoElapsedSec >= 60 && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={onEarlyCompletePomo}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                    >
+                      <CheckCircle2 size={14} /> 提早完工
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn-secondary"
@@ -682,9 +956,33 @@ export function CompanionDrawer({
               </div>
 
               <div className="field-group">
+                <span className="field-label">這次要專心做什麼</span>
+                <input
+                  className="text-input"
+                  value={pomoTaskLabel}
+                  onChange={(e) => onChangePomoTaskLabel(e.target.value)}
+                  placeholder="輸入任務名稱，例如：寫專案、背單字"
+                  maxLength={20}
+                />
+                <div className="chip-grid" style={{ gridTemplateColumns: 'repeat(4, 1fr)', marginTop: 4 }}>
+                  {POMO_TASK_PRESETS.map((tag) => (
+                    <button
+                      key={tag}
+                      type="button"
+                      className={`chip-opt ${pomoTaskLabel === tag ? 'selected' : ''}`}
+                      style={{ fontSize: 11.5, padding: '5px 4px' }}
+                      onClick={() => onChangePomoTaskLabel(tag)}
+                    >
+                      {tag}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="field-group">
                 <span className="field-label">專注時長</span>
-                <div className="chip-grid">
-                  {[15, 25, 45].map((min) => (
+                <div className="chip-grid" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
+                  {[15, 25, 45, 60].map((min) => (
                     <button
                       key={min}
                       type="button"
@@ -692,42 +990,159 @@ export function CompanionDrawer({
                       onClick={() => onSelectPomoMinutes(min)}
                       disabled={pomoRunning}
                     >
-                      {min} 分鐘
+                      {min} 分
                     </button>
                   ))}
                 </div>
               </div>
+
+              <div className="field-group">
+                <span className="field-label">短休息時長</span>
+                <div className="chip-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+                  {[5, 10, 15].map((min) => (
+                    <button
+                      key={min}
+                      type="button"
+                      className={`chip-opt ${(pomodoro.breakPresetMin ?? 5) === min ? 'selected' : ''}`}
+                      onClick={() => onSelectBreakMinutes(min)}
+                      disabled={pomoRunning}
+                    >
+                      {min} 分
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {(pomodoro.logs ?? []).length > 0 && (
+                <div className="field-group">
+                  <span className="field-label">今日專注紀錄</span>
+                  <div className="memory-list">
+                    {(pomodoro.logs ?? []).slice(0, 5).map((item) => (
+                      <div key={item.id} className="memory-item">
+                        <span>🍅 {item.label}</span>
+                        <span className="field-hint">
+                          {item.minutes} 分 · {formatTimeHHMM(item.completedAt)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ marginTop: 8, width: '100%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+                    onClick={() => {
+                      onClose()
+                      onDiscussInChat(
+                        `我今天已經完成 ${pomodoro.todaySessions} 次番茄鐘（共 ${pomodoro.todayMinutes} 分鐘），剛剛做完「${pomodoro.logs?.[0]?.label ?? '專注'}」啦！`
+                      )
+                    }}
+                  >
+                    <MessageCircle size={14} /> 跟 {petName} 聊聊今天的專注成果
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
           {tab === 'water' && (
             <div className="care-section">
               <div className="pomo-clock-card">
-                <div className="pomo-time" style={{ fontSize: 28 }}>
-                  {hydration.todayMl}{' '}
-                  <span style={{ fontSize: 14, color: 'var(--ink-muted)' }}>
-                    / {hydration.goalMl} ml
-                  </span>
+                <div className={`water-sphere ${waterSplash ? 'splash' : ''}`}>
+                  <div className="water-fill" style={{ height: `${Math.max(8, waterPct)}%` }}>
+                    <div className="water-wave wave1" />
+                    <div className="water-wave wave2" />
+                  </div>
+                  <div className="water-sphere-text">
+                    <div className="water-sphere-pct">{waterPct}%</div>
+                    <div className="water-sphere-ml">
+                      {hydration.todayMl} / {hydration.goalMl} ml
+                    </div>
+                  </div>
                 </div>
-                <div className="bond-track" style={{ marginTop: 10 }}>
-                  <div className="bond-fill" style={{ width: `${waterPct}%` }} />
-                </div>
-                <div className="field-hint" style={{ marginTop: 8 }}>
-                  今天喝了 {hydration.cupsToday} 杯水（{waterPct}%）
+
+                <div className="field-hint" style={{ marginTop: 10 }}>
+                  今天喝了 <strong>{hydration.cupsToday}</strong> 次
+                  {(hydration.streakDays ?? 0) > 0 && (
+                    <span className="streak-pill" style={{ marginLeft: 6 }}>
+                      <Flame size={11} /> 連續達標 {hydration.streakDays} 天
+                    </span>
+                  )}
                 </div>
               </div>
 
-              <div className="chip-grid">
-                <button type="button" className="btn-secondary" onClick={() => onLogWater(200)}>
-                  🥤 +200 ml
-                </button>
-                <button type="button" className="btn-primary" onClick={() => onLogWater(350)}>
-                  💧 +350 ml
-                </button>
-                <button type="button" className="btn-secondary" onClick={() => onLogWater(500)}>
-                  🍶 +500 ml
-                </button>
+              <div className="chip-grid" style={{ gridTemplateColumns: 'repeat(2, 1fr)' }}>
+                {DRINK_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={preset.ml === 250 ? 'btn-primary' : 'btn-secondary'}
+                    onClick={() => triggerWaterLog(preset.ml, preset.label)}
+                  >
+                    {preset.emoji} {preset.label} +{preset.ml}ml
+                  </button>
+                ))}
               </div>
+
+              {hydration.todayMl > 0 && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ width: '100%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, fontSize: 12.5 }}
+                  onClick={onUndoWater}
+                >
+                  <Undo2 size={13} /> 撤回上一杯
+                </button>
+              )}
+
+              <div className="field-group">
+                <span className="field-label">每日飲水目標</span>
+                <div className="chip-grid" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
+                  {WATER_GOAL_PRESETS.map((g) => (
+                    <button
+                      key={g}
+                      type="button"
+                      className={`chip-opt ${hydration.goalMl === g ? 'selected' : ''}`}
+                      onClick={() => onChangeWaterGoal(g)}
+                    >
+                      {g}ml
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="field-group">
+                <span className="field-label">近 7 天喝水紀錄</span>
+                <div className="sleep-bars">
+                  {water7Days.map((bar) => (
+                    <div key={bar.dateKey} className="sleep-bar-col">
+                      <span className="sleep-bar-val">
+                        {bar.ml >= 1000 ? `${(bar.ml / 1000).toFixed(1)}L` : `${bar.ml}`}
+                      </span>
+                      <div className="sleep-bar-track">
+                        <div
+                          className={`sleep-bar-fill water-bar ${bar.reached ? 'reached' : ''}`}
+                          style={{ height: `${Math.max(8, bar.pct)}%` }}
+                        />
+                      </div>
+                      <span className="sleep-bar-day">{bar.dayLabel}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {(hydration.logs ?? []).length > 0 && (
+                <div className="field-group">
+                  <span className="field-label">今日飲水明細</span>
+                  <div className="memory-list">
+                    {(hydration.logs ?? []).slice(0, 6).map((log) => (
+                      <div key={log.id} className="memory-item">
+                        <span>💧 {log.label} (+{log.ml} ml)</span>
+                        <span className="field-hint">{formatTimeHHMM(log.timestamp)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -736,18 +1151,33 @@ export function CompanionDrawer({
               <div className="pomo-clock-card">
                 {weather.current ? (
                   <>
-                    <div style={{ fontSize: 30, lineHeight: 1.2 }}>
+                    <div style={{ fontSize: 32, lineHeight: 1.2 }}>
                       {weather.current.emoji} {Math.round(weather.current.temperatureC)}°C
                     </div>
-                    <div style={{ fontWeight: 600, marginTop: 4 }}>
+                    <div style={{ fontWeight: 700, marginTop: 4 }}>
                       {weather.current.city} · {weather.current.conditionLabel}
                     </div>
-                    <div className="field-hint" style={{ marginTop: 4 }}>
-                      降雨機率 {weather.current.precipProbPct}%（只在下雨或聊到天氣時才悄悄告訴她）
+                    <div className="weather-metrics-row">
+                      <span>體感 {Math.round(weather.current.apparentC ?? weather.current.temperatureC)}°C</span>
+                      {typeof weather.current.humidityPct === 'number' && (
+                        <span>濕度 {weather.current.humidityPct}%</span>
+                      )}
+                      <span>降雨 {weather.current.precipProbPct}%</span>
+                    </div>
+                    <div className="field-hint" style={{ marginTop: 6 }}>
+                      {weather.current.source === 'gps'
+                        ? '📍 GPS 定位'
+                        : weather.current.source === 'ip'
+                          ? '🌐 IP 自動定位'
+                          : '📌 手動城市'}{' '}
+                      · {formatRelativeUpdated(weather.current.updatedAt)}
+                    </div>
+                    <div className="weather-pet-tip">
+                      🐾 {petName}：{getWeatherPetTip(bond, weather.current)}
                     </div>
                   </>
                 ) : (
-                  <div className="field-hint">還沒感應目前天氣，點下方按鈕定位或選城市即可。</div>
+                  <div className="field-hint">還沒感應目前天氣，點下方按鈕定位或搜尋城市即可。</div>
                 )}
 
                 <button
@@ -757,12 +1187,51 @@ export function CompanionDrawer({
                   onClick={onRefreshWeatherGps}
                   disabled={isRefreshingWeather}
                 >
-                  <RefreshCw size={14} /> {isRefreshingWeather ? '感應中…' : '定位更新天氣'}
+                  <RefreshCw size={14} className={isRefreshingWeather ? 'spin-icon' : ''} />
+                  {isRefreshingWeather ? '感應中…' : '自動定位更新天氣'}
                 </button>
               </div>
 
+              {/* Global City Search */}
               <div className="field-group">
-                <span className="field-label">快速切換城市</span>
+                <span className="field-label">搜尋全球任意城市</span>
+                <form className="memory-add-row" onSubmit={(e) => void handleCitySearch(e)}>
+                  <input
+                    className="text-input"
+                    value={cityQuery}
+                    onChange={(e) => setCityQuery(e.target.value)}
+                    placeholder="例如：嘉義、宜蘭、東京、京都、倫敦"
+                    maxLength={24}
+                  />
+                  <button type="submit" className="btn-secondary" disabled={searchingCity} aria-label="搜尋城市">
+                    <Search size={15} />
+                  </button>
+                </form>
+                {cityResults.length > 0 && (
+                  <div className="memory-list" style={{ marginTop: 6 }}>
+                    {cityResults.map((c, idx) => (
+                      <button
+                        key={`${c.name}_${idx}`}
+                        type="button"
+                        className="memory-item city-hit-btn"
+                        onClick={() => {
+                          onSelectCity(c.name, { lat: c.lat, lon: c.lon })
+                          setCityResults([])
+                          setCityQuery('')
+                        }}
+                      >
+                        <span style={{ fontWeight: 600 }}>{c.name}</span>
+                        <span className="field-hint">
+                          {[c.admin, c.country].filter(Boolean).join(' · ')}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="field-group">
+                <span className="field-label">快速切換台灣城市</span>
                 <div className="chip-grid">
                   {TAIWAN_CITIES.map((c) => (
                     <button
@@ -804,12 +1273,49 @@ export function CompanionDrawer({
           )}
 
           {tab === 'gomoku' && (
-            <GomokuBoard
-              petName={petName}
-              bond={bond}
-              onPetReact={onGomokuReact}
-              onGameComplete={onGomokuComplete}
-            />
+            <div className="care-section">
+              <div className="seg-tabs">
+                <button
+                  type="button"
+                  className={`seg-tab ${boardGame === 'gomoku' ? 'active' : ''}`}
+                  onClick={() => setBoardGame('gomoku')}
+                >
+                  ⚫ 五子棋
+                </button>
+                <button
+                  type="button"
+                  className={`seg-tab ${boardGame === 'chess' ? 'active' : ''}`}
+                  onClick={() => setBoardGame('chess')}
+                >
+                  ♟️ 西洋棋
+                </button>
+              </div>
+
+              {boardGame === 'gomoku' ? (
+                <GomokuBoard
+                  petName={petName}
+                  bond={bond}
+                  stats={gomokuStats}
+                  onPetReact={onGomokuReact}
+                  onGameComplete={onGomokuComplete}
+                  onDiscussGame={(msg) => {
+                    onClose()
+                    onDiscussInChat(msg)
+                  }}
+                />
+              ) : (
+                <ChessBoard
+                  petName={petName}
+                  stats={chessStats}
+                  onPetReact={onGomokuReact}
+                  onGameComplete={onChessComplete}
+                  onDiscussGame={(msg) => {
+                    onClose()
+                    onDiscussInChat(msg)
+                  }}
+                />
+              )}
+            </div>
           )}
         </div>
       </aside>

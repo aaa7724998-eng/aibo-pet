@@ -1,5 +1,6 @@
 import { Moon, Sun, Volume2, VolumeX } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { petSleepAudio } from '../services/sleepAudio'
 import { formatElapsedClock, getBedtimePetLine } from '../services/sleepService'
 import type { SoundscapeId } from '../types/pet'
 
@@ -15,9 +16,9 @@ interface SleepSanctuaryProps {
 }
 
 const FADE_OPTIONS = [
-  { min: 15, label: '15 分後靜音' },
-  { min: 30, label: '30 分後靜音' },
-  { min: 60, label: '60 分後靜音' },
+  { min: 15, label: '15 分後淡出' },
+  { min: 30, label: '30 分後淡出' },
+  { min: 60, label: '60 分後淡出' },
   { min: 0, label: '持續播放' },
 ]
 
@@ -39,11 +40,13 @@ export function SleepSanctuary({
     return () => window.clearInterval(id)
   }, [])
 
-  // Auto fade-out white noise after selected minutes
+  // Gentle 3-second audio fade-out after selected minutes
   useEffect(() => {
     if (activeSound === 'off' || fadeMin <= 0) return
     const timer = window.setTimeout(() => {
-      onChangeSound('off')
+      petSleepAudio.fadeOutAndStop(3.0, () => {
+        onChangeSound('off')
+      })
     }, fadeMin * 60_000)
     return () => window.clearTimeout(timer)
   }, [activeSound, fadeMin, onChangeSound])
@@ -80,6 +83,7 @@ export function SleepSanctuary({
                 ['off', '靜音'],
                 ['rain', '🌧️ 細雨'],
                 ['ocean', '🌊 微浪'],
+                ['fireplace', '🔥 微火'],
                 ['cozy', '🌙 暖音'],
               ] as const
             ).map(([id, label]) => (

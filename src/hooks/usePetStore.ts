@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { exportBackupNativeOrWeb } from '../services/backgroundBridge'
 import { getBondStage } from '../services/bondStages'
 import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
-import { isDuplicateMemory } from '../services/memoryObserver'
-import { hapticSuccess } from '../services/nativeBridge'
+import { inferMemoryCategory, isDuplicateMemory } from '../services/memoryObserver'
+import { hapticLight, hapticSuccess } from '../services/nativeBridge'
 import {
   clearPetStorageAsync,
   createInitialPetState,
@@ -13,8 +13,8 @@ import {
   parsePetBackupJson,
   savePetStateAsync,
 } from '../services/storage'
-import { embedTextForMemory } from '../services/vectorMemory'
-import type { PetAppState, PetSettings } from '../types/pet'
+import { canEmbedWithGemini, embedTextForMemory } from '../services/vectorMemory'
+import type { MemoryCategory, PetAppState, PetSettings } from '../types/pet'
 import { uid } from '../utils/id'
 
 export type PetPatchInput =
@@ -26,7 +26,7 @@ export type PetPatchInput =
  * - Hydrates asynchronously from IndexedDB v2 (with sync localStorage fallback)
  * - Debounces persistence (250ms) into IndexedDB
  * - Manages transient UI feedback (`whisper`, `toast`, `levelUpPulse`)
- * - Exposes shared `applyBondGain`, settings/memory/backup/reset actions
+ * - Exposes shared `applyBondGain`, settings/memory/wishlist/backup/reset actions
  */
 export function usePetStore() {
   const [state, setState] = useState<PetAppState>(() => loadPetStateSyncFallback())
@@ -34,6 +34,7 @@ export function usePetStore() {
   const [whisper, setWhisper] = useState('')
   const [toast, setToast] = useState('')
   const [levelUpPulse, setLevelUpPulse] = useState(false)
+  const [isBackfillingVectors, setIsBackfillingVectors] = useState(false)
 
   const stateRef = useRef(state)
   const whisperTimerRef = useRef<number | null>(null)
@@ -120,7 +121,7 @@ export function usePetStore() {
     setState((prev) => ({ ...prev, settings: { ...prev.settings, ...patch } }))
   }, [])
 
-  const handleAddMemory = useCallback((rawText: string) => {
+  const handleAddMemory = useCallback((rawText: string, category?: MemoryCategory) => {
     const text = rawText.trim()
     if (!text) return
     const memId = uid('mem')
@@ -131,12 +132,18 @@ export function usePetStore() {
       return {
         ...prev,
         memories: [
-          { id: memId, text, createdAt: Date.now(), source: 'manual', tier: 'core' },
+          {
+            id: memId,
+            text,
+            createdAt: Date.now(),
+            source: 'manual',
+            tier: 'core',
+            category: category ?? inferMemoryCategory(text),
+          },
           ...prev.memories,
         ],
       }
     })
-    // Compute 256-dim semantic embedding silently so manual memories also stay recallable in archival tier
     void embedTextForMemory(text, stateRef.current.settings, 'document').then((emb) => {
       if (!emb) return
       setState((prev) => {
@@ -153,6 +160,140 @@ export function usePetStore() {
 
   const handleDeleteMemory = useCallback((id: string) => {
     setState((prev) => ({ ...prev, memories: prev.memories.filter((m) => m.id !== id) }))
+  }, [])
+
+  const handleToggleMemoryTier = useCallback(
+    (id: string) => {
+      void hapticLight()
+      setState((prev) => ({
+        ...prev,
+        memories: prev.memories.map((m) => {
+          if (m.id !== id) return m
+          const isCore = m.tier === 'core' || (m.tier === undefined && m.source === 'manual')
+          const nextTier = isCore ? 'archival' : 'core'
+          showToast(nextTier === 'core' ? '📌 已釘選為核心記憶' : '🗄️ 已移至海馬迴封存')
+          return { ...m, tier: nextTier }
+        }),
+      }))
+    },
+    [showToast]
+  )
+
+  const handleBackfillVectors = useCallback(async () => {
+    if (isBackfillingVectors) return
+    const snap = stateRef.current
+    if (!canEmbedWithGemini(snap.settings)) {
+      showToast('需要先設定 Gemini API Key 才能建立語義向量')
+      return
+    }
+    const missing = snap.memories.filter(
+      (m) => !Array.isArray(m.embedding) || m.embedding.length === 0
+    )
+    if (missing.length === 0) {
+      showToast('全部記憶都已經建立好語義向量囉！')
+      return
+    }
+    setIsBackfillingVectors(true)
+    let updated = 0
+    try {
+      const patchMap = new Map<string, { vector: number[]; model: string }>()
+      for (const m of missing) {
+        const res = await embedTextForMemory(m.text, snap.settings, 'document')
+        if (res) {
+          patchMap.set(m.id, res)
+          updated++
+        }
+      }
+      if (patchMap.size > 0) {
+        setState((prev) => ({
+          ...prev,
+          memories: prev.memories.map((m) => {
+            const hit = patchMap.get(m.id)
+            return hit ? { ...m, embedding: hit.vector, embeddingModel: hit.model } : m
+          }),
+        }))
+      }
+      showToast(`🧠 已為 ${updated}/${missing.length} 條記憶補建語義向量`)
+    } finally {
+      setIsBackfillingVectors(false)
+    }
+  }, [isBackfillingVectors, showToast])
+
+  const handleExportMarkdown = useCallback(
+    async (filename: string, content: string) => {
+      try {
+        const msg = await exportBackupNativeOrWeb(filename, content)
+        showToast(msg)
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '匯出 Markdown 失敗')
+      }
+    },
+    [showToast]
+  )
+
+  const handleCopyText = useCallback(
+    async (text: string, successLabel: string) => {
+      try {
+        await navigator.clipboard.writeText(text)
+        showToast(`📋 ${successLabel}`)
+      } catch {
+        showToast('此瀏覽器暫時無法自動複製')
+      }
+    },
+    [showToast]
+  )
+
+  const handleAddWish = useCallback(
+    (text: string, owner: 'aibo' | 'user') => {
+      const clean = text.trim().slice(0, 50)
+      if (!clean) return
+      void hapticLight()
+      setState((prev) => ({
+        ...prev,
+        wishlist: [
+          { id: uid('wish'), text: clean, owner, done: false, createdAt: Date.now() },
+          ...prev.wishlist,
+        ].slice(0, 50),
+      }))
+      showToast('🌠 已放進願望瓶！')
+    },
+    [showToast]
+  )
+
+  const handleToggleWishDone = useCallback(
+    (id: string) => {
+      const target = stateRef.current.wishlist.find((w) => w.id === id)
+      if (!target) return
+      const nextDone = !target.done
+      if (nextDone) {
+        void hapticSuccess()
+        showWhisper(`「${target.text}」實現了耶！好開心。`)
+        showToast(`✨ 願望實現：${target.text}`)
+      }
+      const todayKey = getDateKeyForTimestamp(Date.now())
+      setState((prev) => ({
+        ...prev,
+        wishlist: prev.wishlist.map((w) =>
+          w.id === id
+            ? { ...w, done: nextDone, completedAt: nextDone ? Date.now() : undefined }
+            : w
+        ),
+        pet: nextDone
+          ? { ...prev.pet, bond: prev.pet.bond + 2, activeExpression: '3clever' }
+          : prev.pet,
+        dailyLogs: nextDone
+          ? updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
+              ...cur,
+              wishesDoneToday: [...(cur.wishesDoneToday ?? []), target.text].slice(-4),
+            }))
+          : prev.dailyLogs,
+      }))
+    },
+    [showToast, showWhisper]
+  )
+
+  const handleDeleteWish = useCallback((id: string) => {
+    setState((prev) => ({ ...prev, wishlist: prev.wishlist.filter((w) => w.id !== id) }))
   }, [])
 
   const handleExportBackup = useCallback(async () => {
@@ -209,6 +350,7 @@ export function usePetStore() {
     whisper,
     toast,
     levelUpPulse,
+    isBackfillingVectors,
     showWhisper,
     showToast,
     triggerLevelUpCelebration,
@@ -216,6 +358,13 @@ export function usePetStore() {
     handleUpdateSettings,
     handleAddMemory,
     handleDeleteMemory,
+    handleToggleMemoryTier,
+    handleBackfillVectors,
+    handleExportMarkdown,
+    handleCopyText,
+    handleAddWish,
+    handleToggleWishDone,
+    handleDeleteWish,
     handleExportBackup,
     handleImportBackup,
     handleClearChat,

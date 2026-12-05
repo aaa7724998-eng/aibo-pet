@@ -1,4 +1,4 @@
-import { BookHeart, Download, Settings, Sparkles } from 'lucide-react'
+import { BookHeart, Download, Settings, Sparkles, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { ChatRoom, type SheetSnap } from './components/ChatRoom'
 import { CompanionDrawer, type CareTab } from './components/CompanionDrawer'
@@ -7,6 +7,7 @@ import { PetStage } from './components/PetStage'
 import { SettingsModal } from './components/SettingsModal'
 import { SleepSanctuary } from './components/SleepSanctuary'
 import { hasConfiguredKey } from './config/models'
+import { useAppUpdater } from './hooks/useAppUpdater'
 import { useDiary } from './hooks/useDiary'
 import { useNativeSync } from './hooks/useNativeSync'
 import { useOutingAndGps } from './hooks/useOutingAndGps'
@@ -15,6 +16,7 @@ import { usePetStore } from './hooks/usePetStore'
 import { useSleepAndCare } from './hooks/useSleepAndCare'
 import { getBondStage } from './services/bondStages'
 import { isNativeAndroid } from './services/nativeBridge'
+import { canEmbedWithGemini } from './services/vectorMemory'
 
 export default function App() {
   const [notebookOpen, setNotebookOpen] = useState(false)
@@ -25,6 +27,7 @@ export default function App() {
   const [sheetSnap, setSheetSnap] = useState<SheetSnap>('half')
 
   const isNative = isNativeAndroid()
+  const updater = useAppUpdater()
   const store = usePetStore()
   const { state, setState, stateRef, hydratedFromIdb, showToast, showWhisper } = store
 
@@ -70,6 +73,7 @@ export default function App() {
     setState,
     hydratedFromIdb,
     isNative,
+    companionOpen,
     showWhisper,
     showToast,
     applyBondGain: store.applyBondGain,
@@ -103,6 +107,39 @@ export default function App() {
 
   return (
     <div className={`pet-shell ${anySheetOpen ? 'sheet-depth-open' : ''}`}>
+      {updater.updateInfo && !updater.dismissed && (
+        <div className="update-banner" role="status">
+          <span className="update-banner-text">
+            ✨ 發現新版 Aibo {updater.updateInfo.latestVersionName}
+          </span>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <button
+              type="button"
+              className="btn-primary update-banner-btn"
+              disabled={updater.downloading}
+              onClick={() => {
+                void updater.startUpdate().then((msg) => {
+                  if (msg) showToast(msg)
+                })
+              }}
+            >
+              {updater.downloading ? `下載中 ${updater.downloadPct}%` : '立即更新'}
+            </button>
+            {!updater.downloading && (
+              <button
+                type="button"
+                className="close-btn"
+                style={{ width: 24, height: 24 }}
+                onClick={updater.dismiss}
+                aria-label="稍後提醒"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       <header className="top-bar">
         <div className="brand-group">
           <img src="./models/ug/icon.png" alt={state.pet.name} className="brand-avatar" />
@@ -234,29 +271,43 @@ export default function App() {
         weather={state.weather}
         isRefreshingWeather={care.isRefreshingWeather}
         onRefreshWeatherGps={() => void care.handleRefreshWeatherGps()}
-        onSelectCity={(city) => void care.handleSelectCity(city)}
+        onSelectCity={(city, coords) => void care.handleSelectCity(city, coords)}
         onChangeAccessoryMode={care.handleChangeAccessoryMode}
         hydration={state.hydration}
         onLogWater={care.handleLogWater}
+        onUndoWater={care.handleUndoWater}
+        onChangeWaterGoal={care.handleChangeWaterGoal}
         pomodoro={state.pomodoro}
         pomoRunning={care.pomoRunning}
+        pomoPhase={care.pomoPhase}
+        pomoTaskLabel={care.pomoTaskLabel}
         pomoSecondsLeft={care.pomoSecondsLeft}
+        onChangePomoTaskLabel={care.setPomoTaskLabel}
         onStartPausePomo={care.handleStartPausePomo}
         onResetPomo={care.handleResetPomo}
+        onEarlyCompletePomo={care.handleEarlyCompletePomo}
+        onTogglePomoPhase={care.handleTogglePomoPhase}
         onSelectPomoMinutes={care.handleSelectPomoMinutes}
+        onSelectBreakMinutes={care.handleSelectBreakMinutes}
         sleep={state.sleep}
+        hcStatus={care.hcStatus}
         onStartSleep={care.handleStartSleep}
         onAddManualSleep={care.handleAddManualSleep}
         onDeleteSleepSession={care.handleDeleteSleepSession}
         isNativeAndroid={isNative}
         isSyncingHealth={care.isSyncingHealth}
         onSyncHealthSleep={() => void care.handleSyncHealthSleep()}
+        onOpenHealthSettings={care.handleOpenHealthSettings}
         activeSound={care.activeSound}
         soundVolume={care.soundVolume}
         onChangeSound={care.handleChangeSound}
         onChangeSoundVolume={care.handleChangeSoundVolume}
+        gomokuStats={state.gomokuStats}
+        chessStats={state.chessStats}
         onGomokuReact={care.handleGomokuReact}
         onGomokuComplete={care.handleGomokuComplete}
+        onChessComplete={care.handleChessComplete}
+        onDiscussInChat={(msg) => void chat.handleSend(msg, [], false)}
         activeTrip={state.outing.activeTrip}
         tripSecondsLeft={outing.tripSecondsLeft}
         visitedSpotCount={state.outing.visitedSpotIds.length}
@@ -287,8 +338,11 @@ export default function App() {
         postcards={state.outing.postcards}
         souvenirs={state.outing.souvenirs}
         unreadPostcardCount={unreadPostcardCount}
+        wishlist={state.wishlist}
         likedTurns={likedTurns}
         isWritingDiary={diary.isWritingDiary}
+        isBackfillingVectors={store.isBackfillingVectors}
+        canUseVectorEmbed={canEmbedWithGemini(state.settings)}
         onClose={() => setNotebookOpen(false)}
         onUpdateOwnerName={(ownerName) =>
           setState((prev) => ({ ...prev, pet: { ...prev.pet, ownerName } }))
@@ -303,6 +357,13 @@ export default function App() {
         }}
         onAddMemory={store.handleAddMemory}
         onDeleteMemory={store.handleDeleteMemory}
+        onToggleMemoryTier={store.handleToggleMemoryTier}
+        onBackfillVectors={() => void store.handleBackfillVectors()}
+        onExportMarkdown={(fn, md) => void store.handleExportMarkdown(fn, md)}
+        onCopyText={(txt, lbl) => void store.handleCopyText(txt, lbl)}
+        onAddWish={store.handleAddWish}
+        onToggleWishDone={store.handleToggleWishDone}
+        onDeleteWish={store.handleDeleteWish}
         onToggleLikeTurn={chat.handleToggleLikeTurn}
         onWriteDiary={() => void diary.handleWriteDiary()}
         onDeleteDiary={diary.handleDeleteDiary}
