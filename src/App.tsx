@@ -1,6 +1,7 @@
-import { BookHeart, Download, Settings, Sparkles, X } from 'lucide-react'
+import { Download, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { ChatRoom, type SheetSnap } from './components/ChatRoom'
+import { BottomDock, type MainAppTab } from './components/BottomDock'
+import { ChatRoom } from './components/ChatRoom'
 import { CompanionDrawer, type CareTab } from './components/CompanionDrawer'
 import { NotebookDrawer, type NotebookTab } from './components/NotebookDrawer'
 import { PetStage } from './components/PetStage'
@@ -19,12 +20,10 @@ import { isNativeAndroid } from './services/nativeBridge'
 import { canEmbedWithGemini } from './services/vectorMemory'
 
 export default function App() {
-  const [notebookOpen, setNotebookOpen] = useState(false)
-  const [notebookInitialTab, setNotebookInitialTab] = useState<NotebookTab>('memory')
-  const [companionOpen, setCompanionOpen] = useState(false)
-  const [companionInitialTab, setCompanionInitialTab] = useState<CareTab>('sleep')
+  const [activeTab, setActiveTab] = useState<MainAppTab>('home')
+  const [lifeTab, setLifeTab] = useState<CareTab>('outing')
+  const [journalTab, setJournalTab] = useState<NotebookTab>('diary')
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [sheetSnap, setSheetSnap] = useState<SheetSnap>('half')
 
   const isNative = isNativeAndroid()
   const updater = useAppUpdater()
@@ -64,7 +63,7 @@ export default function App() {
     showWhisper,
     showToast,
     triggerLevelUpCelebration: store.triggerLevelUpCelebration,
-    onPhotoOutingComplete: () => setCompanionOpen(false),
+    onPhotoOutingComplete: () => setActiveTab('home'),
   })
 
   const care = useSleepAndCare({
@@ -73,7 +72,7 @@ export default function App() {
     setState,
     hydratedFromIdb,
     isNative,
-    companionOpen,
+    companionOpen: activeTab === 'life',
     showWhisper,
     showToast,
     applyBondGain: store.applyBondGain,
@@ -88,9 +87,8 @@ export default function App() {
     syncPomoPreset(stateRef.current.pomodoro.focusPresetMin)
   }, [hydratedFromIdb, stateRef, syncPomoPreset])
 
-  const stage = getBondStage(state.pet.bond)
   const hasKey = hasConfiguredKey(state.settings)
-  const anySheetOpen = notebookOpen || companionOpen || settingsOpen || Boolean(outing.arrivalPostcard)
+  const anyOverlayOpen = settingsOpen || Boolean(outing.arrivalPostcard)
   const unreadDiaryCount = useMemo(
     () => state.diary.filter((d) => d.read === false).length,
     [state.diary]
@@ -99,14 +97,46 @@ export default function App() {
     () => state.outing.postcards.filter((c) => c.read === false).length,
     [state.outing.postcards]
   )
-  const totalUnreadCollections = unreadDiaryCount + unreadPostcardCount
+  const totalUnreadJournal = unreadDiaryCount + unreadPostcardCount
   const likedTurns = useMemo(
     () => state.turns.filter((t) => t.role === 'assistant' && t.liked && !t.isError),
     [state.turns]
   )
+  const lastChatSnippet = useMemo(() => {
+    for (let i = state.turns.length - 1; i >= 0; i--) {
+      const turn = state.turns[i]
+      if (turn.role === 'assistant' && !turn.isError && turn.bubbles.length > 0) {
+        return turn.bubbles[turn.bubbles.length - 1]
+      }
+    }
+    return undefined
+  }, [state.turns])
+
+  const openLifeSection = (section?: CareTab) => {
+    if (section) setLifeTab(section)
+    setActiveTab('life')
+  }
+
+  const openJournalSection = (section?: NotebookTab) => {
+    const target: NotebookTab =
+      section ??
+      (unreadPostcardCount > 0 ? 'album' : unreadDiaryCount > 0 ? 'diary' : journalTab)
+    setJournalTab(target)
+    if (target === 'album' && unreadPostcardCount > 0) outing.handleMarkPostcardsRead()
+    if (target === 'diary' && unreadDiaryCount > 0) diary.handleMarkDiariesRead()
+    setActiveTab('journal')
+  }
+
+  const handleSelectMainTab = (tab: MainAppTab) => {
+    if (tab === 'journal') {
+      openJournalSection()
+      return
+    }
+    setActiveTab(tab)
+  }
 
   return (
-    <div className={`pet-shell ${anySheetOpen ? 'sheet-depth-open' : ''}`}>
+    <div className={`app-shell-v2 tab-${activeTab} ${anyOverlayOpen ? 'overlay-depth-open' : ''}`}>
       {updater.updateInfo && !updater.dismissed && (
         <div className="update-banner" role="status">
           <span className="update-banner-text">
@@ -140,124 +170,190 @@ export default function App() {
         </div>
       )}
 
-      <header className="top-bar">
-        <div className="brand-group">
-          <img src="./models/ug/icon.png" alt={state.pet.name} className="brand-avatar" />
-          <div className="brand-title-wrap">
-            <h1 className="brand-title">{state.pet.name}</h1>
-            <span className="brand-subtitle">
-              {stage.title} · {stage.subtitle}
-            </span>
+      <main className="app-stage-viewport">
+        {activeTab === 'home' && (
+          <div key="view-home" className="app-view-frame">
+            <PetStage
+              pet={state.pet}
+              live2dEnabled={state.settings.live2dEnabled}
+              weather={state.weather}
+              pomoRunning={care.pomoRunning}
+              pomoSecondsLeft={care.pomoSecondsLeft}
+              activeTrip={state.outing.activeTrip}
+              tripSecondsLeft={outing.tripSecondsLeft}
+              whisper={store.whisper}
+              lastChatSnippet={lastChatSnippet}
+              levelUpPulse={store.levelUpPulse}
+              hasApiKey={hasKey}
+              onPetTap={care.handlePetTap}
+              onGiveSnack={care.handleGiveSnack}
+              onOpenLife={openLifeSection}
+              onOpenChat={() => setActiveTab('chat')}
+              onOpenSettings={() => setSettingsOpen(true)}
+              onRecallTrip={() => void outing.finishActiveTrip(true)}
+            />
           </div>
-        </div>
+        )}
 
-        <div className="top-actions">
-          <button
-            type="button"
-            className="icon-pill-btn"
-            onClick={() => {
-              setCompanionInitialTab('sleep')
-              setCompanionOpen(true)
-            }}
-            aria-label="開啟小窩陪伴"
-          >
-            <Sparkles size={15} />
-            <span className="btn-label">陪伴</span>
-          </button>
+        {activeTab === 'chat' && (
+          <div key="view-chat" className="app-view-frame">
+            <ChatRoom
+              pet={state.pet}
+              turns={state.turns}
+              activeTrip={state.outing.activeTrip}
+              isReplying={chat.isReplying}
+              isSearching={chat.isSearching}
+              hasApiKey={hasKey}
+              ttsEnabled={state.settings.ttsEnabled}
+              speakingTurnId={chat.speakingTurnId}
+              onSend={(text, imgs, search) => void chat.handleSend(text, imgs, search)}
+              onSpeakTurn={chat.handleSpeakTurn}
+              onStopSpeech={chat.stopPetSpeech}
+              onToggleLikeTurn={chat.handleToggleLikeTurn}
+              onBackHome={() => setActiveTab('home')}
+              onOpenSettings={() => setSettingsOpen(true)}
+              onQuickWater={() => care.handleLogWater(250, '一杯開水')}
+              onQuickSleep={care.handleStartSleep}
+              onOpenOuting={() => openLifeSection('outing')}
+              onOpenDiary={() => openJournalSection('diary')}
+            />
+          </div>
+        )}
 
-          <button
-            type="button"
-            className="icon-pill-btn"
-            onClick={() => {
-              if (unreadPostcardCount > 0) {
-                setNotebookInitialTab('album')
-                outing.handleMarkPostcardsRead()
-              } else if (unreadDiaryCount > 0) {
-                setNotebookInitialTab('diary')
-                diary.handleMarkDiariesRead()
-              } else {
-                setNotebookInitialTab('memory')
+        {activeTab === 'life' && (
+          <div key="view-life" className="app-view-frame">
+            <CompanionDrawer
+              open
+              activeTab={lifeTab}
+              onChangeTab={setLifeTab}
+              hasApiKey={hasKey}
+              onOpenSettings={() => setSettingsOpen(true)}
+              onClose={() => setActiveTab('home')}
+              petName={state.pet.name}
+              bond={state.pet.bond}
+              weather={state.weather}
+              isRefreshingWeather={care.isRefreshingWeather}
+              onRefreshWeatherGps={() => void care.handleRefreshWeatherGps()}
+              onSelectCity={(city, coords) => void care.handleSelectCity(city, coords)}
+              onChangeAccessoryMode={care.handleChangeAccessoryMode}
+              hydration={state.hydration}
+              onLogWater={care.handleLogWater}
+              onUndoWater={care.handleUndoWater}
+              onChangeWaterGoal={care.handleChangeWaterGoal}
+              pomodoro={state.pomodoro}
+              pomoRunning={care.pomoRunning}
+              pomoPhase={care.pomoPhase}
+              pomoTaskLabel={care.pomoTaskLabel}
+              pomoSecondsLeft={care.pomoSecondsLeft}
+              onChangePomoTaskLabel={care.setPomoTaskLabel}
+              onStartPausePomo={care.handleStartPausePomo}
+              onResetPomo={care.handleResetPomo}
+              onEarlyCompletePomo={care.handleEarlyCompletePomo}
+              onTogglePomoPhase={care.handleTogglePomoPhase}
+              onSelectPomoMinutes={care.handleSelectPomoMinutes}
+              onSelectBreakMinutes={care.handleSelectBreakMinutes}
+              sleep={state.sleep}
+              hcStatus={care.hcStatus}
+              onStartSleep={care.handleStartSleep}
+              onAddManualSleep={care.handleAddManualSleep}
+              onDeleteSleepSession={care.handleDeleteSleepSession}
+              isNativeAndroid={isNative}
+              isSyncingHealth={care.isSyncingHealth}
+              onSyncHealthSleep={() => void care.handleSyncHealthSleep()}
+              onOpenHealthSettings={care.handleOpenHealthSettings}
+              activeSound={care.activeSound}
+              soundVolume={care.soundVolume}
+              onChangeSound={care.handleChangeSound}
+              onChangeSoundVolume={care.handleChangeSoundVolume}
+              gomokuStats={state.gomokuStats}
+              chessStats={state.chessStats}
+              onGomokuReact={care.handleGomokuReact}
+              onGomokuComplete={care.handleGomokuComplete}
+              onChessComplete={care.handleChessComplete}
+              onDiscussInChat={(msg) => {
+                setActiveTab('chat')
+                void chat.handleSend(msg, [], false)
+              }}
+              activeTrip={state.outing.activeTrip}
+              tripSecondsLeft={outing.tripSecondsLeft}
+              visitedSpotCount={state.outing.visitedSpotIds.length}
+              souvenirCount={state.outing.souvenirs.length}
+              isCreatingPostcard={outing.isCreatingPostcard}
+              isStartingTrip={outing.isStartingTrip}
+              nearbyScanInfo={outing.nearbyScanInfo}
+              onCreatePhotoOuting={outing.handleCreatePhotoOuting}
+              onStartSoloTrip={outing.handleStartSoloTrip}
+              onScanNearbyPois={outing.handleScanNearbyPois}
+              onRecallTrip={() => void outing.finishActiveTrip(true)}
+              onOpenAlbum={() => openJournalSection('album')}
+            />
+          </div>
+        )}
+
+        {activeTab === 'journal' && (
+          <div key="view-journal" className="app-view-frame">
+            <NotebookDrawer
+              open
+              activeTab={journalTab}
+              onChangeTab={setJournalTab}
+              hasApiKey={hasKey}
+              onOpenSettings={() => setSettingsOpen(true)}
+              pet={state.pet}
+              memories={state.memories}
+              diary={state.diary}
+              unreadDiaryCount={unreadDiaryCount}
+              autoDiaryEnabled={state.settings.autoDiaryEnabled}
+              postcards={state.outing.postcards}
+              souvenirs={state.outing.souvenirs}
+              unreadPostcardCount={unreadPostcardCount}
+              wishlist={state.wishlist}
+              likedTurns={likedTurns}
+              isWritingDiary={diary.isWritingDiary}
+              isBackfillingVectors={store.isBackfillingVectors}
+              canUseVectorEmbed={canEmbedWithGemini(state.settings)}
+              onClose={() => setActiveTab('home')}
+              onUpdateOwnerName={(ownerName) =>
+                setState((prev) => ({ ...prev, pet: { ...prev.pet, ownerName } }))
               }
-              setNotebookOpen(true)
-            }}
-            aria-label="開啟小本本與收藏"
-          >
-            <BookHeart size={15} />
-            <span className="btn-label">小本本</span>
-            {state.memories.length > 0 && (
-              <span className="badge-count">{state.memories.length}</span>
-            )}
-            {totalUnreadCollections > 0 && (
-              <span className="unread-dot" aria-label="有未讀小手帳或明信片" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            className={`icon-pill-btn ${!hasKey ? 'attention' : ''}`}
-            onClick={() => setSettingsOpen(true)}
-            aria-label="開啟設定"
-          >
-            <Settings size={15} />
-            <span className="btn-label">{hasKey ? '設定' : '接上 Gemini'}</span>
-          </button>
-        </div>
-      </header>
-
-      <main className={`room-layout snap-${sheetSnap}`}>
-        <PetStage
-          pet={state.pet}
-          live2dEnabled={state.settings.live2dEnabled}
-          weather={state.weather}
-          pomoRunning={care.pomoRunning}
-          pomoSecondsLeft={care.pomoSecondsLeft}
-          activeTrip={state.outing.activeTrip}
-          tripSecondsLeft={outing.tripSecondsLeft}
-          whisper={store.whisper}
-          sheetSnap={sheetSnap}
-          levelUpPulse={store.levelUpPulse}
-          onPetTap={care.handlePetTap}
-          onGiveSnack={care.handleGiveSnack}
-          onOpenCompanion={() => {
-            setCompanionInitialTab('sleep')
-            setCompanionOpen(true)
-          }}
-          onOpenOuting={() => {
-            setCompanionInitialTab('outing')
-            setCompanionOpen(true)
-          }}
-          onRecallTrip={() => void outing.finishActiveTrip(true)}
-          onExpandStage={() => setSheetSnap('half')}
-        />
-
-        <ChatRoom
-          pet={state.pet}
-          turns={state.turns}
-          isReplying={chat.isReplying}
-          isSearching={chat.isSearching}
-          hasApiKey={hasKey}
-          ttsEnabled={state.settings.ttsEnabled}
-          speakingTurnId={chat.speakingTurnId}
-          sheetSnap={sheetSnap}
-          onChangeSheetSnap={setSheetSnap}
-          onSend={(text, imgs, search) => void chat.handleSend(text, imgs, search)}
-          onSpeakTurn={chat.handleSpeakTurn}
-          onStopSpeech={chat.stopPetSpeech}
-          onToggleLikeTurn={chat.handleToggleLikeTurn}
-          onOpenSettings={() => setSettingsOpen(true)}
-          onQuickWater={() => care.handleLogWater(250, '一杯開水')}
-          onQuickSleep={care.handleStartSleep}
-          onOpenOuting={() => {
-            setCompanionInitialTab('outing')
-            setCompanionOpen(true)
-          }}
-          onOpenDiary={() => {
-            setNotebookInitialTab('diary')
-            diary.handleMarkDiariesRead()
-            setNotebookOpen(true)
-          }}
-        />
+              onUpdatePetName={(name) =>
+                setState((prev) => ({ ...prev, pet: { ...prev.pet, name: name || 'Aibo' } }))
+              }
+              onSetBond={(bond) => {
+                setState((prev) => ({ ...prev, pet: { ...prev.pet, bond } }))
+                const nextStage = getBondStage(bond)
+                showToast(`已切換到「Lv.${nextStage.level} ${nextStage.title}」體驗`)
+              }}
+              onAddMemory={store.handleAddMemory}
+              onDeleteMemory={store.handleDeleteMemory}
+              onToggleMemoryTier={store.handleToggleMemoryTier}
+              onBackfillVectors={() => void store.handleBackfillVectors()}
+              onExportMarkdown={(fn, md) => void store.handleExportMarkdown(fn, md)}
+              onCopyText={(txt, lbl) => void store.handleCopyText(txt, lbl)}
+              onAddWish={store.handleAddWish}
+              onToggleWishDone={store.handleToggleWishDone}
+              onDeleteWish={store.handleDeleteWish}
+              onToggleLikeTurn={chat.handleToggleLikeTurn}
+              onWriteDiary={() => void diary.handleWriteDiary()}
+              onDeleteDiary={diary.handleDeleteDiary}
+              onReplyDiary={diary.handleReplyDiary}
+              onMarkDiariesRead={diary.handleMarkDiariesRead}
+              onMarkPostcardsRead={outing.handleMarkPostcardsRead}
+              onSavePostcard={(card) => void outing.handleSavePostcard(card)}
+              onDeletePostcard={outing.handleDeletePostcard}
+              onOpenOuting={() => openLifeSection('outing')}
+            />
+          </div>
+        )}
       </main>
+
+      <BottomDock
+        activeTab={activeTab}
+        petName={state.pet.name}
+        unreadJournalCount={totalUnreadJournal}
+        hasActiveActivity={care.pomoRunning || Boolean(state.outing.activeTrip)}
+        onSelectTab={handleSelectMainTab}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
 
       {state.sleep.isSleeping && state.sleep.sleepStartedAt && (
         <SleepSanctuary
@@ -271,123 +367,6 @@ export default function App() {
           onWakeUp={care.handleWakeUp}
         />
       )}
-
-      <CompanionDrawer
-        key={`care-${companionOpen ? companionInitialTab : 'closed'}`}
-        open={companionOpen}
-        initialTab={companionInitialTab}
-        onClose={() => setCompanionOpen(false)}
-        petName={state.pet.name}
-        bond={state.pet.bond}
-        weather={state.weather}
-        isRefreshingWeather={care.isRefreshingWeather}
-        onRefreshWeatherGps={() => void care.handleRefreshWeatherGps()}
-        onSelectCity={(city, coords) => void care.handleSelectCity(city, coords)}
-        onChangeAccessoryMode={care.handleChangeAccessoryMode}
-        hydration={state.hydration}
-        onLogWater={care.handleLogWater}
-        onUndoWater={care.handleUndoWater}
-        onChangeWaterGoal={care.handleChangeWaterGoal}
-        pomodoro={state.pomodoro}
-        pomoRunning={care.pomoRunning}
-        pomoPhase={care.pomoPhase}
-        pomoTaskLabel={care.pomoTaskLabel}
-        pomoSecondsLeft={care.pomoSecondsLeft}
-        onChangePomoTaskLabel={care.setPomoTaskLabel}
-        onStartPausePomo={care.handleStartPausePomo}
-        onResetPomo={care.handleResetPomo}
-        onEarlyCompletePomo={care.handleEarlyCompletePomo}
-        onTogglePomoPhase={care.handleTogglePomoPhase}
-        onSelectPomoMinutes={care.handleSelectPomoMinutes}
-        onSelectBreakMinutes={care.handleSelectBreakMinutes}
-        sleep={state.sleep}
-        hcStatus={care.hcStatus}
-        onStartSleep={care.handleStartSleep}
-        onAddManualSleep={care.handleAddManualSleep}
-        onDeleteSleepSession={care.handleDeleteSleepSession}
-        isNativeAndroid={isNative}
-        isSyncingHealth={care.isSyncingHealth}
-        onSyncHealthSleep={() => void care.handleSyncHealthSleep()}
-        onOpenHealthSettings={care.handleOpenHealthSettings}
-        activeSound={care.activeSound}
-        soundVolume={care.soundVolume}
-        onChangeSound={care.handleChangeSound}
-        onChangeSoundVolume={care.handleChangeSoundVolume}
-        gomokuStats={state.gomokuStats}
-        chessStats={state.chessStats}
-        onGomokuReact={care.handleGomokuReact}
-        onGomokuComplete={care.handleGomokuComplete}
-        onChessComplete={care.handleChessComplete}
-        onDiscussInChat={(msg) => void chat.handleSend(msg, [], false)}
-        activeTrip={state.outing.activeTrip}
-        tripSecondsLeft={outing.tripSecondsLeft}
-        visitedSpotCount={state.outing.visitedSpotIds.length}
-        souvenirCount={state.outing.souvenirs.length}
-        isCreatingPostcard={outing.isCreatingPostcard}
-        isStartingTrip={outing.isStartingTrip}
-        nearbyScanInfo={outing.nearbyScanInfo}
-        onCreatePhotoOuting={outing.handleCreatePhotoOuting}
-        onStartSoloTrip={outing.handleStartSoloTrip}
-        onScanNearbyPois={outing.handleScanNearbyPois}
-        onRecallTrip={() => void outing.finishActiveTrip(true)}
-        onOpenAlbum={() => {
-          setNotebookInitialTab('album')
-          outing.handleMarkPostcardsRead()
-          setNotebookOpen(true)
-        }}
-      />
-
-      <NotebookDrawer
-        key={`nb-${notebookOpen ? notebookInitialTab : 'closed'}`}
-        open={notebookOpen}
-        initialTab={notebookInitialTab}
-        pet={state.pet}
-        memories={state.memories}
-        diary={state.diary}
-        unreadDiaryCount={unreadDiaryCount}
-        autoDiaryEnabled={state.settings.autoDiaryEnabled}
-        postcards={state.outing.postcards}
-        souvenirs={state.outing.souvenirs}
-        unreadPostcardCount={unreadPostcardCount}
-        wishlist={state.wishlist}
-        likedTurns={likedTurns}
-        isWritingDiary={diary.isWritingDiary}
-        isBackfillingVectors={store.isBackfillingVectors}
-        canUseVectorEmbed={canEmbedWithGemini(state.settings)}
-        onClose={() => setNotebookOpen(false)}
-        onUpdateOwnerName={(ownerName) =>
-          setState((prev) => ({ ...prev, pet: { ...prev.pet, ownerName } }))
-        }
-        onUpdatePetName={(name) =>
-          setState((prev) => ({ ...prev, pet: { ...prev.pet, name: name || 'Aibo' } }))
-        }
-        onSetBond={(bond) => {
-          setState((prev) => ({ ...prev, pet: { ...prev.pet, bond } }))
-          const nextStage = getBondStage(bond)
-          showToast(`已切換到「Lv.${nextStage.level} ${nextStage.title}」體驗`)
-        }}
-        onAddMemory={store.handleAddMemory}
-        onDeleteMemory={store.handleDeleteMemory}
-        onToggleMemoryTier={store.handleToggleMemoryTier}
-        onBackfillVectors={() => void store.handleBackfillVectors()}
-        onExportMarkdown={(fn, md) => void store.handleExportMarkdown(fn, md)}
-        onCopyText={(txt, lbl) => void store.handleCopyText(txt, lbl)}
-        onAddWish={store.handleAddWish}
-        onToggleWishDone={store.handleToggleWishDone}
-        onDeleteWish={store.handleDeleteWish}
-        onToggleLikeTurn={chat.handleToggleLikeTurn}
-        onWriteDiary={() => void diary.handleWriteDiary()}
-        onDeleteDiary={diary.handleDeleteDiary}
-        onReplyDiary={diary.handleReplyDiary}
-        onMarkDiariesRead={diary.handleMarkDiariesRead}
-        onMarkPostcardsRead={outing.handleMarkPostcardsRead}
-        onSavePostcard={(card) => void outing.handleSavePostcard(card)}
-        onDeletePostcard={outing.handleDeletePostcard}
-        onOpenOuting={() => {
-          setCompanionInitialTab('outing')
-          setCompanionOpen(true)
-        }}
-      />
 
       <SettingsModal
         open={settingsOpen}

@@ -3,11 +3,13 @@ import {
   BookOpen,
   Compass,
   Droplets,
+  Home,
   ImagePlus,
   Moon,
   Plus,
   Search,
   SendHorizontal,
+  Settings,
   Star,
   Volume2,
   VolumeX,
@@ -16,26 +18,24 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { getBondStage } from '../services/bondStages'
 import { hapticLight } from '../services/nativeBridge'
-import type { ChatImage, ChatTurn, PetProfile } from '../types/pet'
+import type { ActiveTrip, ChatImage, ChatTurn, PetProfile } from '../types/pet'
 import { formatShortTime } from '../utils/id'
 import { compressImageFile } from '../utils/image'
-
-export type SheetSnap = 'peek' | 'half' | 'full'
 
 interface ChatRoomProps {
   pet: PetProfile
   turns: ChatTurn[]
+  activeTrip: ActiveTrip | null
   isReplying: boolean
   isSearching: boolean
   hasApiKey: boolean
   ttsEnabled: boolean
   speakingTurnId: string | null
-  sheetSnap: SheetSnap
-  onChangeSheetSnap: (snap: SheetSnap) => void
   onSend: (text: string, images: ChatImage[], forceSearch: boolean) => void
   onSpeakTurn: (turnId: string, text: string) => void
   onStopSpeech: () => void
   onToggleLikeTurn: (turnId: string) => void
+  onBackHome: () => void
   onOpenSettings: () => void
   onQuickWater: () => void
   onQuickSleep: () => void
@@ -65,17 +65,17 @@ function formatDividerLabel(ts: number): string {
 export function ChatRoom({
   pet,
   turns,
+  activeTrip,
   isReplying,
   isSearching,
   hasApiKey,
   ttsEnabled,
   speakingTurnId,
-  sheetSnap,
-  onChangeSheetSnap,
   onSend,
   onSpeakTurn,
   onStopSpeech,
   onToggleLikeTurn,
+  onBackHome,
   onOpenSettings,
   onQuickWater,
   onQuickSleep,
@@ -88,12 +88,6 @@ export function ChatRoom({
   const [quickDockOpen, setQuickDockOpen] = useState(false)
   const [showScrollBottom, setShowScrollBottom] = useState(false)
   const [previewPhotoUrl, setPreviewPhotoUrl] = useState<string | null>(null)
-  const [dragDeltaY, setDragDeltaY] = useState(0)
-  const dragStartRef = useRef<{ y: number; time: number; active: boolean }>({
-    y: 0,
-    time: 0,
-    active: false,
-  })
   const scrollRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -109,11 +103,17 @@ export function ChatRoom({
   useEffect(() => {
     const el = scrollRef.current
     if (!el) return
+    el.scrollTop = el.scrollHeight
+  }, [])
+
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
     const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-    if (distFromBottom < 220 || isReplying) {
+    if (distFromBottom < 240 || isReplying) {
       el.scrollTop = el.scrollHeight
     }
-  }, [turns, isReplying, sheetSnap])
+  }, [turns, isReplying])
 
   const handleScroll = () => {
     const el = scrollRef.current
@@ -142,85 +142,66 @@ export function ChatRoom({
     setPendingImages([])
     setSearchMode(false)
     setQuickDockOpen(false)
-    if (sheetSnap === 'peek') onChangeSheetSnap('half')
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto'
     }
   }
 
-  const handleDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
-    dragStartRef.current = { y: e.clientY, time: performance.now(), active: true }
-    e.currentTarget.setPointerCapture(e.pointerId)
-  }
-
-  const handleDragMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragStartRef.current.active) return
-    const dy = e.clientY - dragStartRef.current.y
-    setDragDeltaY(Math.max(-140, Math.min(140, dy)))
-  }
-
-  const handleDragEnd = () => {
-    if (!dragStartRef.current.active) return
-    dragStartRef.current.active = false
-    const dy = dragDeltaY
-    const dt = Math.max(16, performance.now() - dragStartRef.current.time)
-    const velocity = dy / dt // px per ms
-    setDragDeltaY(0)
-
-    if (Math.abs(dy) < 18 && Math.abs(velocity) < 0.25) {
-      const next: SheetSnap =
-        sheetSnap === 'half' ? 'full' : sheetSnap === 'full' ? 'peek' : 'half'
-      void hapticLight()
-      onChangeSheetSnap(next)
-      return
-    }
-
-    if (dy < -28 || velocity < -0.35) {
-      void hapticLight()
-      onChangeSheetSnap(sheetSnap === 'peek' ? 'half' : 'full')
-    } else if (dy > 28 || velocity > 0.35) {
-      void hapticLight()
-      onChangeSheetSnap(sheetSnap === 'full' ? 'half' : 'peek')
-    }
-  }
-
-  const lastAssistantText = [...turns]
-    .reverse()
-    .find((t) => t.role === 'assistant' && t.bubbles.length > 0)
-    ?.bubbles.slice(-1)[0]
+  const liveSubtitle = isSearching
+    ? '悄悄上網查資料中…'
+    : isReplying
+      ? '正在打字中…'
+      : activeTrip
+        ? `🎒 正在「${activeTrip.spotName}」散步`
+        : `Lv.${stage.level} ${stage.title}`
 
   return (
-    <section
-      className={`chat-card sheet-${sheetSnap} ${dragDeltaY !== 0 ? 'dragging' : ''}`}
-      style={
-        dragDeltaY !== 0
-          ? { transform: `translate3d(0, ${Math.round(dragDeltaY * 0.42)}px, 0)` }
-          : undefined
-      }
-      aria-label="聊天室"
-    >
-      {/* Mobile Draggable Bottom Sheet Handle */}
-      <div
-        className="sheet-drag-handle"
-        onPointerDown={handleDragStart}
-        onPointerMove={handleDragMove}
-        onPointerUp={handleDragEnd}
-        onPointerCancel={handleDragEnd}
-        role="button"
-        tabIndex={0}
-        aria-label="上下滑動切換聊天抽屜高度"
-      >
-        <span className="sheet-handle-pill" />
-        <span className="sheet-handle-label">
-          {sheetSnap === 'peek'
-            ? lastAssistantText
-              ? `「${lastAssistantText.slice(0, 22)}${lastAssistantText.length > 22 ? '…' : ''}」· 上滑展開`
-              : '上滑展開聊天'
-            : sheetSnap === 'full'
-              ? '下滑看小房間'
-              : '上下滑動調整畫面'}
-        </span>
-      </div>
+    <section className="chat-fullscreen-view" aria-label="聊天室">
+      {/* Frosted Native Chat Header */}
+      <header className="chat-top-header">
+        <button
+          type="button"
+          className="chat-header-profile"
+          onClick={() => {
+            void hapticLight()
+            onBackHome()
+          }}
+          title="回到小窩看看她"
+        >
+          <span className="chat-header-avatar-wrap">
+            <img src="./models/ug/icon.png" alt={pet.name} className="chat-header-avatar" />
+            <span className={`chat-online-dot ${activeTrip ? 'away' : ''}`} aria-hidden="true" />
+          </span>
+          <div className="chat-header-meta">
+            <span className="chat-header-name">{pet.name}</span>
+            <span className="chat-header-status">{liveSubtitle}</span>
+          </div>
+        </button>
+
+        <div className="chat-header-actions">
+          <button
+            type="button"
+            className="room-icon-orb"
+            onClick={() => {
+              void hapticLight()
+              onBackHome()
+            }}
+            aria-label="回到小窩"
+            title="回到小窩"
+          >
+            <Home size={16} />
+          </button>
+          <button
+            type="button"
+            className={`room-icon-orb ${!hasApiKey ? 'attention' : ''}`}
+            onClick={onOpenSettings}
+            aria-label="開啟設定"
+            title={hasApiKey ? '設定' : '填入 Gemini API Key'}
+          >
+            <Settings size={16} />
+          </button>
+        </div>
+      </header>
 
       {!hasApiKey && (
         <div className="demo-banner">
@@ -491,7 +472,6 @@ export function ChatRoom({
           }
           onFocus={() => {
             setQuickDockOpen(false)
-            if (sheetSnap === 'peek') onChangeSheetSnap('half')
           }}
           onChange={(e) => {
             setInput(e.target.value)

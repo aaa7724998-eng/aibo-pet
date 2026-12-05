@@ -9,10 +9,10 @@ import {
   Pin,
   Plus,
   Send,
+  Settings,
   Sparkles,
   Star,
   Trash2,
-  X,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { BOND_STAGES, getBondStage } from '../services/bondStages'
@@ -37,7 +37,10 @@ export type NotebookTab = 'memory' | 'diary' | 'album' | 'wishlist'
 
 interface NotebookDrawerProps {
   open: boolean
-  initialTab?: NotebookTab
+  activeTab: NotebookTab
+  onChangeTab: (tab: NotebookTab) => void
+  hasApiKey: boolean
+  onOpenSettings: () => void
   pet: PetProfile
   memories: MemoryNote[]
   diary: DiaryEntry[]
@@ -97,7 +100,10 @@ function formatDiaryDate(entry: DiaryEntry): string {
 
 export function NotebookDrawer({
   open,
-  initialTab = 'memory',
+  activeTab: tab,
+  onChangeTab: setTab,
+  hasApiKey,
+  onOpenSettings,
   pet,
   memories,
   diary,
@@ -134,7 +140,6 @@ export function NotebookDrawer({
   onDeletePostcard,
   onOpenOuting,
 }: NotebookDrawerProps) {
-  const [tab, setTab] = useState<NotebookTab>(initialTab)
   const [newNote, setNewNote] = useState('')
   const [newCategory, setNewCategory] = useState<MemoryCategory>('preference')
   const [catFilter, setCatFilter] = useState<MemoryCategory | 'all'>('all')
@@ -195,54 +200,68 @@ export function NotebookDrawer({
   }
 
   return (
-    <div className="overlay-backdrop drawer-mode sheet-backdrop" onClick={onClose}>
-      <aside
-        className="drawer-panel bottom-sheet-panel"
-        onClick={(e) => e.stopPropagation()}
-        aria-label="小本本、小手帳、明信片與願望瓶"
-      >
-        <div className="modal-sheet-grip" aria-hidden="true" />
-        <div className="panel-header">
-          <h2 className="panel-title">小本本與收藏</h2>
-          <button type="button" className="close-btn" onClick={onClose} aria-label="關閉">
-            <X size={16} />
-          </button>
-        </div>
-
-        <div className="care-tabs" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
+    <section className="editorial-page-view journal-page-view" aria-label="小本本、小手帳、明信片與願望瓶">
+      <div className="editorial-page-inner">
+        <header className="editorial-header">
+          <div>
+            <div className="editorial-eyebrow">
+              Lv.{currentStage.level} {currentStage.title} · {diary.length} 篇手帳 · {postcards.length} 張明信片
+            </div>
+            <h1 className="editorial-title">{pet.name} 的小本本</h1>
+          </div>
           <button
             type="button"
-            className={`care-tab-btn ${tab === 'memory' ? 'active' : ''}`}
-            onClick={() => handleSwitchTab('memory')}
+            className={`room-icon-orb ${!hasApiKey ? 'attention' : ''}`}
+            onClick={onOpenSettings}
+            aria-label="開啟設定"
+            title={hasApiKey ? '設定' : '填入 Gemini API Key'}
           >
-            <Heart size={12} /> 記憶
+            <Settings size={17} />
           </button>
+        </header>
+
+        <div className="care-tabs editorial-pill-tabs journal-four-tabs" role="tablist" aria-label="收藏分頁">
           <button
             type="button"
+            role="tab"
+            aria-selected={tab === 'diary'}
             className={`care-tab-btn ${tab === 'diary' ? 'active' : ''}`}
             onClick={() => handleSwitchTab('diary')}
           >
-            <BookOpen size={12} /> 手帳
+            <BookOpen size={13} /> 小手帳
             {unreadDiaryCount > 0 && <span className="inline-unread-dot" aria-label="有未讀手帳" />}
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={tab === 'album'}
             className={`care-tab-btn ${tab === 'album' ? 'active' : ''}`}
             onClick={() => handleSwitchTab('album')}
           >
-            <ImageIcon size={12} /> 明信片
+            <ImageIcon size={13} /> 明信片
             {unreadPostcardCount > 0 && <span className="inline-unread-dot" aria-label="有新明信片" />}
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={tab === 'memory'}
+            className={`care-tab-btn ${tab === 'memory' ? 'active' : ''}`}
+            onClick={() => handleSwitchTab('memory')}
+          >
+            <Heart size={13} /> 海馬迴
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'wishlist'}
             className={`care-tab-btn ${tab === 'wishlist' ? 'active' : ''}`}
             onClick={() => handleSwitchTab('wishlist')}
           >
-            <Sparkles size={12} /> 願望瓶
+            <Sparkles size={13} /> 願望瓶
           </button>
         </div>
 
-        <div className="panel-body">
+        <div className="editorial-body">
           <div key={tab} className="tab-pane-enter">
           {tab === 'memory' && (
             <>
@@ -824,7 +843,7 @@ export function NotebookDrawer({
           )}
           </div>
         </div>
-      </aside>
+      </div>
 
       {lightboxCard && (
         <div
@@ -889,6 +908,6 @@ export function NotebookDrawer({
           </div>
         </div>
       )}
-    </div>
+    </section>
   )
 }

@@ -16,10 +16,10 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Settings,
   Timer,
   Trash2,
   Undo2,
-  X,
 } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { SNACKS } from '../config/models'
@@ -67,7 +67,10 @@ export type CareTab = 'outing' | 'sleep' | 'focus' | 'water' | 'weather' | 'gomo
 
 interface CompanionDrawerProps {
   open: boolean
-  initialTab?: CareTab
+  activeTab: CareTab
+  onChangeTab: (tab: CareTab) => void
+  hasApiKey: boolean
+  onOpenSettings: () => void
   onClose: () => void
   petName: string
   bond: number
@@ -204,7 +207,10 @@ function SleepStageBar({ session }: { session: SleepSession }) {
 
 export function CompanionDrawer({
   open,
-  initialTab = 'sleep',
+  activeTab: tab,
+  onChangeTab: setTab,
+  hasApiKey,
+  onOpenSettings,
   onClose,
   petName,
   bond,
@@ -261,7 +267,6 @@ export function CompanionDrawer({
   onRecallTrip,
   onOpenAlbum,
 }: CompanionDrawerProps) {
-  const [tab, setTab] = useState<CareTab>(initialTab)
   const [boardGame, setBoardGame] = useState<'gomoku' | 'chess'>('gomoku')
   const [showManualSleep, setShowManualSleep] = useState(false)
   const [manualHours, setManualHours] = useState(7.5)
@@ -275,6 +280,13 @@ export function CompanionDrawer({
   const [cityQuery, setCityQuery] = useState('')
   const [cityResults, setCityResults] = useState<CitySearchResult[]>([])
   const [searchingCity, setSearchingCity] = useState(false)
+  const [todayDateLabel] = useState(() =>
+    new Intl.DateTimeFormat('zh-TW', {
+      month: 'long',
+      day: 'numeric',
+      weekday: 'short',
+    }).format(new Date())
+  )
   const cameraRef = useRef<HTMLInputElement>(null)
   const albumRef = useRef<HTMLInputElement>(null)
 
@@ -340,17 +352,69 @@ export function CompanionDrawer({
   const ringOffset = ringCircumference * (1 - pomoProgress)
 
   return (
-    <div className="overlay-backdrop drawer-mode sheet-backdrop" onClick={onClose}>
-      <aside className="drawer-panel bottom-sheet-panel" onClick={(e) => e.stopPropagation()} aria-label="小窩陪伴工具">
-        <div className="modal-sheet-grip" aria-hidden="true" />
-        <div className="panel-header">
-          <h2 className="panel-title">小窩陪伴</h2>
-          <button type="button" className="close-btn" onClick={onClose} aria-label="關閉">
-            <X size={16} />
+    <section className="editorial-page-view life-page-view" aria-label="今日生活與陪伴">
+      <div className="editorial-page-inner">
+        <header className="editorial-header">
+          <div>
+            <div className="editorial-eyebrow">
+              {todayDateLabel}
+              {weather.current ? ` · ${weather.current.emoji} ${Math.round(weather.current.temperatureC)}°C` : ''}
+            </div>
+            <h1 className="editorial-title">今日生活</h1>
+          </div>
+          <button
+            type="button"
+            className={`room-icon-orb ${!hasApiKey ? 'attention' : ''}`}
+            onClick={onOpenSettings}
+            aria-label="開啟設定"
+            title={hasApiKey ? '設定' : '填入 Gemini API Key'}
+          >
+            <Settings size={17} />
+          </button>
+        </header>
+
+        {/* Live Glance Summary Strip */}
+        <div className="life-glance-strip" aria-label="今日狀態速覽">
+          <button
+            type="button"
+            className={`life-glance-card ${tab === 'sleep' ? 'active' : ''}`}
+            onClick={() => setTab('sleep')}
+          >
+            <span className="glance-label">🌙 睡眠</span>
+            <strong className="glance-value">
+              {latestSleep ? formatSleepDuration(latestSleep.durationMin) : '尚未記錄'}
+            </strong>
+            <span className="glance-sub">
+              {latestSleep ? `${latestSleep.score} 分` : '點此記昨晚'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`life-glance-card ${tab === 'water' ? 'active' : ''}`}
+            onClick={() => setTab('water')}
+          >
+            <span className="glance-label">💧 喝水</span>
+            <strong className="glance-value">{hydration.todayMl} ml</strong>
+            <span className="glance-sub">達成 {waterPct}%</span>
+          </button>
+
+          <button
+            type="button"
+            className={`life-glance-card ${tab === 'focus' ? 'active' : ''}`}
+            onClick={() => setTab('focus')}
+          >
+            <span className="glance-label">🍅 專注</span>
+            <strong className="glance-value">
+              {pomoRunning ? formatMMSS(pomoSecondsLeft) : `${pomodoro.todaySessions} 顆`}
+            </strong>
+            <span className="glance-sub">
+              {pomoRunning ? '計時中' : `共 ${pomodoro.todayMinutes} 分`}
+            </span>
           </button>
         </div>
 
-        <div className="care-tabs care-tabs-scroll" role="tablist" aria-label="陪伴工具分頁">
+        <div className="care-tabs care-tabs-scroll editorial-pill-tabs" role="tablist" aria-label="生活工具分頁">
           <button
             type="button"
             role="tab"
@@ -407,7 +471,7 @@ export function CompanionDrawer({
           </button>
         </div>
 
-        <div className="panel-body">
+        <div className="editorial-body">
           <div key={tab} className="tab-pane-enter">
           {tab === 'outing' && (
             <div className="care-section">
@@ -1332,7 +1396,7 @@ export function CompanionDrawer({
           )}
           </div>
         </div>
-      </aside>
-    </div>
+      </div>
+    </section>
   )
 }
