@@ -1,12 +1,10 @@
 import { Download, X } from 'lucide-react'
-import { startTransition, useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, startTransition, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { BottomDock, type MainAppTab } from './components/BottomDock'
 import { ChatRoom } from './components/ChatRoom'
-import { CompanionDrawer, type CareTab } from './components/CompanionDrawer'
-import { NotebookDrawer, type NotebookTab } from './components/NotebookDrawer'
+import type { CareTab } from './components/CompanionDrawer'
+import type { NotebookTab } from './components/NotebookDrawer'
 import { PetStage } from './components/PetStage'
-import { SettingsModal } from './components/SettingsModal'
-import { SleepSanctuary } from './components/SleepSanctuary'
 import { hasConfiguredKey } from './config/models'
 import { useAppUpdater } from './hooks/useAppUpdater'
 import { useDiary } from './hooks/useDiary'
@@ -19,6 +17,31 @@ import { getBondStage } from './services/bondStages'
 import { isNativeAndroid } from './services/nativeBridge'
 import { canEmbedWithGemini } from './services/vectorMemory'
 import type { ChatImage, PostcardItem } from './types/pet'
+
+// Heavy panels are split into their own chunks and warmed up when the browser is idle,
+// so the first paint stays light while tab switches still feel instant.
+const loadCompanionDrawer = () => import('./components/CompanionDrawer')
+const loadNotebookDrawer = () => import('./components/NotebookDrawer')
+const loadSettingsModal = () => import('./components/SettingsModal')
+const loadSleepSanctuary = () => import('./components/SleepSanctuary')
+
+const CompanionDrawer = lazy(() =>
+  loadCompanionDrawer().then((m) => ({ default: m.CompanionDrawer }))
+)
+const NotebookDrawer = lazy(() =>
+  loadNotebookDrawer().then((m) => ({ default: m.NotebookDrawer }))
+)
+const SettingsModal = lazy(() => loadSettingsModal().then((m) => ({ default: m.SettingsModal })))
+const SleepSanctuary = lazy(() =>
+  loadSleepSanctuary().then((m) => ({ default: m.SleepSanctuary }))
+)
+
+function warmUpPanels() {
+  void loadCompanionDrawer()
+  void loadNotebookDrawer()
+  void loadSettingsModal()
+  void loadSleepSanctuary()
+}
 
 export default function App() {
   // visualTab updates synchronously for 0ms BottomDock pill animation;
@@ -109,6 +132,19 @@ export default function App() {
 
   // Sync Pomodoro timer preset once IndexedDB finishes hydrating
   const { syncPomoPreset } = care
+  useEffect(() => {
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+      cancelIdleCallback?: (id: number) => void
+    }
+    if (w.requestIdleCallback) {
+      const id = w.requestIdleCallback(warmUpPanels, { timeout: 4000 })
+      return () => w.cancelIdleCallback?.(id)
+    }
+    const t = window.setTimeout(warmUpPanels, 1500)
+    return () => window.clearTimeout(t)
+  }, [])
+
   useEffect(() => {
     if (!hydratedFromIdb) return
     syncPomoPreset(stateRef.current.pomodoro.focusPresetMin)
@@ -376,6 +412,7 @@ export default function App() {
               onSpeakTurn={chat.handleSpeakTurn}
               onStopSpeech={chat.stopPetSpeech}
               onToggleLikeTurn={chat.handleToggleLikeTurn}
+              onToggleFixTurn={chat.handleToggleFixTurn}
               onBackHome={goHome}
               onOpenSettings={openSettings}
               onQuickWater={onQuickWater}
@@ -388,115 +425,119 @@ export default function App() {
 
         {activeTab === 'life' && (
           <div key="view-life" className="app-view-frame">
-            <CompanionDrawer
-              open
-              activeTab={lifeTab}
-              onChangeTab={setLifeTab}
-              hasApiKey={hasKey}
-              onOpenSettings={openSettings}
-              onClose={goHome}
-              petName={state.pet.name}
-              bond={state.pet.bond}
-              weather={state.weather}
-              isRefreshingWeather={care.isRefreshingWeather}
-              onRefreshWeatherGps={onRefreshWeatherGps}
-              onSelectCity={onSelectCity}
-              onChangeAccessoryMode={care.handleChangeAccessoryMode}
-              hydration={state.hydration}
-              onLogWater={care.handleLogWater}
-              onUndoWater={care.handleUndoWater}
-              onChangeWaterGoal={care.handleChangeWaterGoal}
-              pomodoro={state.pomodoro}
-              pomoRunning={care.pomoRunning}
-              pomoPhase={care.pomoPhase}
-              pomoTaskLabel={care.pomoTaskLabel}
-              pomoSecondsLeft={care.pomoSecondsLeft}
-              onChangePomoTaskLabel={care.setPomoTaskLabel}
-              onStartPausePomo={care.handleStartPausePomo}
-              onResetPomo={care.handleResetPomo}
-              onEarlyCompletePomo={care.handleEarlyCompletePomo}
-              onTogglePomoPhase={care.handleTogglePomoPhase}
-              onSelectPomoMinutes={care.handleSelectPomoMinutes}
-              onSelectBreakMinutes={care.handleSelectBreakMinutes}
-              sleep={state.sleep}
-              hcStatus={care.hcStatus}
-              onStartSleep={care.handleStartSleep}
-              onAddManualSleep={care.handleAddManualSleep}
-              onDeleteSleepSession={care.handleDeleteSleepSession}
-              isNativeAndroid={isNative}
-              isSyncingHealth={care.isSyncingHealth}
-              onSyncHealthSleep={onSyncHealthSleep}
-              onOpenHealthSettings={care.handleOpenHealthSettings}
-              activeSound={care.activeSound}
-              soundVolume={care.soundVolume}
-              onChangeSound={care.handleChangeSound}
-              onChangeSoundVolume={care.handleChangeSoundVolume}
-              gomokuStats={state.gomokuStats}
-              chessStats={state.chessStats}
-              onGomokuReact={care.handleGomokuReact}
-              onGomokuComplete={care.handleGomokuComplete}
-              onChessComplete={care.handleChessComplete}
-              onDiscussInChat={onDiscussInChat}
-              activeTrip={state.outing.activeTrip}
-              tripSecondsLeft={outing.tripSecondsLeft}
-              visitedSpotCount={state.outing.visitedSpotIds.length}
-              souvenirCount={state.outing.souvenirs.length}
-              isCreatingPostcard={outing.isCreatingPostcard}
-              isStartingTrip={outing.isStartingTrip}
-              nearbyScanInfo={outing.nearbyScanInfo}
-              onCreatePhotoOuting={outing.handleCreatePhotoOuting}
-              onStartSoloTrip={outing.handleStartSoloTrip}
-              onScanNearbyPois={outing.handleScanNearbyPois}
-              onRecallTrip={onRecallTrip}
-              onOpenAlbum={openAlbumSection}
-            />
+            <Suspense fallback={null}>
+              <CompanionDrawer
+                open
+                activeTab={lifeTab}
+                onChangeTab={setLifeTab}
+                hasApiKey={hasKey}
+                onOpenSettings={openSettings}
+                onClose={goHome}
+                petName={state.pet.name}
+                bond={state.pet.bond}
+                weather={state.weather}
+                isRefreshingWeather={care.isRefreshingWeather}
+                onRefreshWeatherGps={onRefreshWeatherGps}
+                onSelectCity={onSelectCity}
+                onChangeAccessoryMode={care.handleChangeAccessoryMode}
+                hydration={state.hydration}
+                onLogWater={care.handleLogWater}
+                onUndoWater={care.handleUndoWater}
+                onChangeWaterGoal={care.handleChangeWaterGoal}
+                pomodoro={state.pomodoro}
+                pomoRunning={care.pomoRunning}
+                pomoPhase={care.pomoPhase}
+                pomoTaskLabel={care.pomoTaskLabel}
+                pomoSecondsLeft={care.pomoSecondsLeft}
+                onChangePomoTaskLabel={care.setPomoTaskLabel}
+                onStartPausePomo={care.handleStartPausePomo}
+                onResetPomo={care.handleResetPomo}
+                onEarlyCompletePomo={care.handleEarlyCompletePomo}
+                onTogglePomoPhase={care.handleTogglePomoPhase}
+                onSelectPomoMinutes={care.handleSelectPomoMinutes}
+                onSelectBreakMinutes={care.handleSelectBreakMinutes}
+                sleep={state.sleep}
+                hcStatus={care.hcStatus}
+                onStartSleep={care.handleStartSleep}
+                onAddManualSleep={care.handleAddManualSleep}
+                onDeleteSleepSession={care.handleDeleteSleepSession}
+                isNativeAndroid={isNative}
+                isSyncingHealth={care.isSyncingHealth}
+                onSyncHealthSleep={onSyncHealthSleep}
+                onOpenHealthSettings={care.handleOpenHealthSettings}
+                activeSound={care.activeSound}
+                soundVolume={care.soundVolume}
+                onChangeSound={care.handleChangeSound}
+                onChangeSoundVolume={care.handleChangeSoundVolume}
+                gomokuStats={state.gomokuStats}
+                chessStats={state.chessStats}
+                onGomokuReact={care.handleGomokuReact}
+                onGomokuComplete={care.handleGomokuComplete}
+                onChessComplete={care.handleChessComplete}
+                onDiscussInChat={onDiscussInChat}
+                activeTrip={state.outing.activeTrip}
+                tripSecondsLeft={outing.tripSecondsLeft}
+                visitedSpotCount={state.outing.visitedSpotIds.length}
+                souvenirCount={state.outing.souvenirs.length}
+                isCreatingPostcard={outing.isCreatingPostcard}
+                isStartingTrip={outing.isStartingTrip}
+                nearbyScanInfo={outing.nearbyScanInfo}
+                onCreatePhotoOuting={outing.handleCreatePhotoOuting}
+                onStartSoloTrip={outing.handleStartSoloTrip}
+                onScanNearbyPois={outing.handleScanNearbyPois}
+                onRecallTrip={onRecallTrip}
+                onOpenAlbum={openAlbumSection}
+              />
+            </Suspense>
           </div>
         )}
 
         {activeTab === 'journal' && (
           <div key="view-journal" className="app-view-frame">
-            <NotebookDrawer
-              open
-              activeTab={journalTab}
-              onChangeTab={setJournalTab}
-              hasApiKey={hasKey}
-              onOpenSettings={openSettings}
-              pet={state.pet}
-              memories={state.memories}
-              diary={state.diary}
-              unreadDiaryCount={unreadDiaryCount}
-              autoDiaryEnabled={state.settings.autoDiaryEnabled}
-              postcards={state.outing.postcards}
-              souvenirs={state.outing.souvenirs}
-              unreadPostcardCount={unreadPostcardCount}
-              wishlist={state.wishlist}
-              likedTurns={likedTurns}
-              isWritingDiary={diary.isWritingDiary}
-              isBackfillingVectors={store.isBackfillingVectors}
-              canUseVectorEmbed={canEmbedWithGemini(state.settings)}
-              onClose={goHome}
-              onUpdateOwnerName={onUpdateOwnerName}
-              onUpdatePetName={onUpdatePetName}
-              onSetBond={onSetBond}
-              onAddMemory={store.handleAddMemory}
-              onDeleteMemory={store.handleDeleteMemory}
-              onToggleMemoryTier={store.handleToggleMemoryTier}
-              onBackfillVectors={onBackfillVectors}
-              onExportMarkdown={onExportMarkdown}
-              onCopyText={onCopyText}
-              onAddWish={store.handleAddWish}
-              onToggleWishDone={store.handleToggleWishDone}
-              onDeleteWish={store.handleDeleteWish}
-              onToggleLikeTurn={chat.handleToggleLikeTurn}
-              onWriteDiary={onWriteDiary}
-              onDeleteDiary={diary.handleDeleteDiary}
-              onReplyDiary={diary.handleReplyDiary}
-              onMarkDiariesRead={diary.handleMarkDiariesRead}
-              onMarkPostcardsRead={outing.handleMarkPostcardsRead}
-              onSavePostcard={onSavePostcard}
-              onDeletePostcard={outing.handleDeletePostcard}
-              onOpenOuting={openOutingSection}
-            />
+            <Suspense fallback={null}>
+              <NotebookDrawer
+                open
+                activeTab={journalTab}
+                onChangeTab={setJournalTab}
+                hasApiKey={hasKey}
+                onOpenSettings={openSettings}
+                pet={state.pet}
+                memories={state.memories}
+                diary={state.diary}
+                unreadDiaryCount={unreadDiaryCount}
+                autoDiaryEnabled={state.settings.autoDiaryEnabled}
+                postcards={state.outing.postcards}
+                souvenirs={state.outing.souvenirs}
+                unreadPostcardCount={unreadPostcardCount}
+                wishlist={state.wishlist}
+                likedTurns={likedTurns}
+                isWritingDiary={diary.isWritingDiary}
+                isBackfillingVectors={store.isBackfillingVectors}
+                canUseVectorEmbed={canEmbedWithGemini(state.settings)}
+                onClose={goHome}
+                onUpdateOwnerName={onUpdateOwnerName}
+                onUpdatePetName={onUpdatePetName}
+                onSetBond={onSetBond}
+                onAddMemory={store.handleAddMemory}
+                onDeleteMemory={store.handleDeleteMemory}
+                onToggleMemoryTier={store.handleToggleMemoryTier}
+                onBackfillVectors={onBackfillVectors}
+                onExportMarkdown={onExportMarkdown}
+                onCopyText={onCopyText}
+                onAddWish={store.handleAddWish}
+                onToggleWishDone={store.handleToggleWishDone}
+                onDeleteWish={store.handleDeleteWish}
+                onToggleLikeTurn={chat.handleToggleLikeTurn}
+                onWriteDiary={onWriteDiary}
+                onDeleteDiary={diary.handleDeleteDiary}
+                onReplyDiary={diary.handleReplyDiary}
+                onMarkDiariesRead={diary.handleMarkDiariesRead}
+                onMarkPostcardsRead={outing.handleMarkPostcardsRead}
+                onSavePostcard={onSavePostcard}
+                onDeletePostcard={outing.handleDeletePostcard}
+                onOpenOuting={openOutingSection}
+              />
+            </Suspense>
           </div>
         )}
       </main>
@@ -511,36 +552,43 @@ export default function App() {
       />
 
       {state.sleep.isSleeping && state.sleep.sleepStartedAt && (
-        <SleepSanctuary
-          petName={state.pet.name}
-          bond={state.pet.bond}
-          sleepStartedAt={state.sleep.sleepStartedAt}
-          activeSound={care.activeSound}
-          soundVolume={care.soundVolume}
-          onChangeSound={care.handleChangeSound}
-          onChangeSoundVolume={care.handleChangeSoundVolume}
-          onWakeUp={care.handleWakeUp}
-        />
+        <Suspense fallback={null}>
+          <SleepSanctuary
+            petName={state.pet.name}
+            bond={state.pet.bond}
+            sleepStartedAt={state.sleep.sleepStartedAt}
+            activeSound={care.activeSound}
+            soundVolume={care.soundVolume}
+            onChangeSound={care.handleChangeSound}
+            onChangeSoundVolume={care.handleChangeSoundVolume}
+            onWakeUp={care.handleWakeUp}
+          />
+        </Suspense>
       )}
 
-      <SettingsModal
-        open={settingsOpen}
-        settings={state.settings}
-        pet={state.pet}
-        memories={state.memories}
-        onClose={closeSettings}
-        onUpdateSettings={store.handleUpdateSettings}
-        onExportBackup={() => void store.handleExportBackup()}
-        onImportBackup={(raw) => store.handleImportBackup(raw, closeSettings)}
-        onClearChat={() => store.handleClearChat(closeSettings)}
-        onResetAll={() =>
-          store.handleResetAll((fresh) => {
-            syncPomoPreset(fresh.pomodoro.focusPresetMin)
-            closeSettings()
-          })
-        }
-        onToast={showToast}
-      />
+      {settingsOpen && (
+        <Suspense fallback={null}>
+          <SettingsModal
+            open={settingsOpen}
+            settings={state.settings}
+            pet={state.pet}
+            memories={state.memories}
+            onClose={closeSettings}
+            onUpdateSettings={store.handleUpdateSettings}
+            onExportBackup={() => void store.handleExportBackup()}
+            onExportTraining={() => void store.handleExportTrainingData()}
+            onImportBackup={(raw) => store.handleImportBackup(raw, closeSettings)}
+            onClearChat={() => store.handleClearChat(closeSettings)}
+            onResetAll={() =>
+              store.handleResetAll((fresh) => {
+                syncPomoPreset(fresh.pomodoro.focusPresetMin)
+                closeSettings()
+              })
+            }
+            onToast={showToast}
+          />
+        </Suspense>
+      )}
 
       {outing.arrivalPostcard && (
         <div

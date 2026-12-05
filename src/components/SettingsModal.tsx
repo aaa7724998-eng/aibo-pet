@@ -43,6 +43,7 @@ interface SettingsModalProps {
   onClose: () => void
   onUpdateSettings: (patch: Partial<PetSettings>) => void
   onExportBackup: () => void
+  onExportTraining?: () => void
   onImportBackup: (jsonText: string) => void
   onClearChat: () => void
   onResetAll: () => void
@@ -57,6 +58,7 @@ export function SettingsModal({
   onClose,
   onUpdateSettings,
   onExportBackup,
+  onExportTraining,
   onImportBackup,
   onClearChat,
   onResetAll,
@@ -641,6 +643,16 @@ export function SettingsModal({
               >
                 <Download size={14} /> 匯出備份 JSON
               </button>
+              {onExportTraining && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={onExportTraining}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                >
+                  <Download size={14} /> 匯出微調資料（Alpaca）
+                </button>
+              )}
               <button
                 type="button"
                 className="btn-secondary"
@@ -657,7 +669,7 @@ export function SettingsModal({
                 onChange={(e) => void handleImportFile(e.target.files?.[0] ?? null)}
               />
             </div>
-            <span className="field-hint">匯出時會自動移除 API Key，安全換機不外洩。</span>
+            <span className="field-hint">匯出時會自動移除 API Key，安全換機不外洩。微調資料依 ★滿意／🛠待精修 標記，可搭配 Unsloth QLoRA 使用。</span>
           </div>
 
           <div className="field-group">

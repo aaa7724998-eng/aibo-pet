@@ -32,6 +32,21 @@
 - **防過期每日通知 & 背景主動關心**（`PetDailyNotificationReceiver.kt`、`PetBackgroundWorker.kt`）：內建 75 分鐘過期防護與時段守門，避免 OEM 省電延遲導致錯亂提醒。
 - **安全性強化**：Android 端透過 `AndroidKeyStore` AES-GCM 加密儲存 API Key（`PetSecretStore.kt`）；App 內自動更新器（`PetUpdaterPlugin.kt`）強制 HTTPS、官方 GitHub Repo 路徑白名單、逐跳 Redirect 檢查與 fail-closed SHA-256 校驗。
 
+### 4. 微調資料匯出（選用）
+在聊天訊息下按 ★（滿意）或 🛠（待精修）標記，於「設定 → 備份與還原」按 **匯出微調資料（Alpaca）**，即可得到 Unsloth QLoRA 可用的 JSON（`instruction / input / output / rating / stage`，多泡泡以 `|||` 保留 LINE 語感）。此功能只讀取標記，不影響主對話與 Prompt。
+
+---
+
+## 範圍守則（Scope Guard）
+
+Aibo Pet 的核心是「**自然日常聊天 × 慢慢變熟**」。目前功能面已足夠寬，後續遵守：
+
+1. **功能凍結**：新增功能需先說明如何強化「自然度」或「熟悉感」，否則不收。
+2. **不破壞自然度防火牆**：主對話維持零 Tool Calling、零強制 `[OS]`，記憶召回維持上限。
+3. **每個 PR 附測試**：services 以 vitest（node）測，元件／hooks 以 `// @vitest-environment jsdom` + Testing Library 測。
+4. **單檔 < 600 行**：超過就拆（參考 `components/companion/`、`components/notebook/`、`services/outingSpots.ts`）。
+5. **重面板走動態載入**：Companion／Notebook／Settings／Sleep 皆為 `lazy`，閒置時預載。
+
 ---
 
 ## 專案架構

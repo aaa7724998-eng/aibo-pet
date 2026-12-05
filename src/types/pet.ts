@@ -66,6 +66,8 @@ export interface ChatTurn {
   isPending?: boolean
   /** Starred by user as a favorite natural voice cadence for organic voice learning */
   liked?: boolean
+  /** Marked by user as "needs refinement" for the optional fine-tuning dataset export */
+  needsFix?: boolean
   /** Optional subtle action note (e.g. fed a snack, petted, or looked up info) */
   actionNote?: string
 }

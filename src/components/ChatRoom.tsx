@@ -11,6 +11,7 @@ import {
   SendHorizontal,
   Settings,
   Star,
+  Wrench,
   Volume2,
   VolumeX,
   X,
@@ -35,6 +36,7 @@ interface ChatRoomProps {
   onSpeakTurn: (turnId: string, text: string) => void
   onStopSpeech: () => void
   onToggleLikeTurn: (turnId: string) => void
+  onToggleFixTurn?: (turnId: string) => void
   onBackHome: () => void
   onOpenSettings: () => void
   onQuickWater: () => void
@@ -75,6 +77,7 @@ export const ChatRoom = memo(function ChatRoom({
   onSpeakTurn,
   onStopSpeech,
   onToggleLikeTurn,
+  onToggleFixTurn,
   onBackHome,
   onOpenSettings,
   onQuickWater,
@@ -328,6 +331,20 @@ export const ChatRoom = memo(function ChatRoom({
                             title={turn.liked ? '已收藏這句自然語氣' : '喜歡這句的語氣（她會悄悄學起來）'}
                           >
                             <Star size={12} fill={turn.liked ? 'currentColor' : 'none'} />
+                          </button>
+                        )}
+                        {turn.role === 'assistant' && !turn.isError && spokenFull.trim() && onToggleFixTurn && (
+                          <button
+                            type="button"
+                            className={`quiet-tts-btn ${turn.needsFix ? 'speaking' : ''}`}
+                            onClick={() => {
+                              void hapticLight()
+                              onToggleFixTurn(turn.id)
+                            }}
+                            aria-label={turn.needsFix ? '取消待精修標記' : '標記這句待精修'}
+                            title={turn.needsFix ? '已標記待精修（僅用於匯出微調資料）' : '這句不太自然？標記待精修（僅用於匯出微調資料）'}
+                          >
+                            <Wrench size={12} />
                           </button>
                         )}
                       </div>
