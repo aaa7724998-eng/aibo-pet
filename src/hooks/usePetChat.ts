@@ -79,7 +79,27 @@ export function usePetChat({
         if (nextLiked) showToast('★ 已記住這句自然語氣')
         return {
           ...prev,
-          turns: prev.turns.map((t) => (t.id === turnId ? { ...t, liked: nextLiked } : t)),
+          turns: prev.turns.map((t) =>
+            t.id === turnId ? { ...t, liked: nextLiked, needsFix: nextLiked ? false : t.needsFix } : t
+          ),
+        }
+      })
+    },
+    [setState, showToast]
+  )
+
+  const handleToggleFixTurn = useCallback(
+    (turnId: string) => {
+      setState((prev) => {
+        const target = prev.turns.find((t) => t.id === turnId)
+        if (!target) return prev
+        const nextFix = !target.needsFix
+        if (nextFix) showToast('🛠 已標記待精修（只用於匯出微調資料，不影響對話）')
+        return {
+          ...prev,
+          turns: prev.turns.map((t) =>
+            t.id === turnId ? { ...t, needsFix: nextFix, liked: nextFix ? false : t.liked } : t
+          ),
         }
       })
     },
@@ -396,6 +416,7 @@ export function usePetChat({
     handleSend,
     handleSpeakTurn,
     handleToggleLikeTurn,
+    handleToggleFixTurn,
     stopPetSpeech,
   }
 }

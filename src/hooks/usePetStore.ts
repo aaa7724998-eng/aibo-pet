@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { exportBackupNativeOrWeb } from '../services/backgroundBridge'
+import { exportAlpacaDataset } from '../services/trainingExport'
 import { getBondStage } from '../services/bondStages'
 import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
 import { inferMemoryCategory, isDuplicateMemory } from '../services/memoryObserver'
@@ -326,6 +327,23 @@ export function usePetStore() {
     }
   }, [showToast])
 
+  const handleExportTrainingData = useCallback(async () => {
+    try {
+      const { turns, pet } = stateRef.current
+      const entries = exportAlpacaDataset(turns, pet)
+      if (entries.length === 0) {
+        showToast('還沒有可匯出的對話')
+        return
+      }
+      const json = JSON.stringify(entries, null, 2)
+      const filename = `aibo-pet-train-${new Date().toISOString().slice(0, 10)}.json`
+      const msg = await exportBackupNativeOrWeb(filename, json)
+      showToast(`${msg}（${entries.length} 組）`)
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '匯出微調資料失敗')
+    }
+  }, [showToast])
+
   const handleImportBackup = useCallback(
     (rawText: string, onSuccess?: () => void) => {
       try {
@@ -385,6 +403,7 @@ export function usePetStore() {
     handleToggleWishDone,
     handleDeleteWish,
     handleExportBackup,
+    handleExportTrainingData,
     handleImportBackup,
     handleClearChat,
     handleResetAll,

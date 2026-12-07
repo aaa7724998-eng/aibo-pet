@@ -1,0 +1,387 @@
+import { FileText, Copy, Heart, Pin, Plus, Sparkles, Star, Trash2 } from 'lucide-react'
+import { useMemo } from 'react'
+import { BOND_STAGES, getBondStage } from '../../services/bondStages'
+import {
+  buildMemoriesMarkdown,
+  inferMemoryCategory,
+  MEMORY_CATEGORY_META,
+} from '../../services/memoryObserver'
+import type { ChatTurn, DiaryEntry, MemoryCategory, MemoryNote, PetProfile } from '../../types/pet'
+import { ALL_CATEGORIES } from './helpers'
+
+export interface MemoryTabProps {
+  pet: PetProfile
+  memories: MemoryNote[]
+  diary: DiaryEntry[]
+  likedTurns: ChatTurn[]
+  isBackfillingVectors: boolean
+  canUseVectorEmbed: boolean
+  newNote: string
+  setNewNote: (v: string) => void
+  newCategory: MemoryCategory
+  setNewCategory: (v: MemoryCategory) => void
+  catFilter: MemoryCategory | 'all'
+  setCatFilter: (v: MemoryCategory | 'all') => void
+  pendingStageSwitch: (typeof BOND_STAGES)[number] | null
+  setPendingStageSwitch: (v: (typeof BOND_STAGES)[number] | null) => void
+  onUpdateOwnerName: (name: string) => void
+  onUpdatePetName: (name: string) => void
+  onSetBond: (bond: number) => void
+  onAddMemory: (text: string, category?: MemoryCategory) => void
+  onDeleteMemory: (id: string) => void
+  onToggleMemoryTier: (id: string) => void
+  onBackfillVectors: () => void
+  onExportMarkdown: (filename: string, content: string) => void
+  onCopyText: (text: string, successLabel: string) => void
+  onToggleLikeTurn: (turnId: string) => void
+}
+
+export function MemoryTab({
+  pet,
+  memories,
+  diary,
+  likedTurns,
+  isBackfillingVectors,
+  canUseVectorEmbed,
+  newNote,
+  setNewNote,
+  newCategory,
+  setNewCategory,
+  catFilter,
+  setCatFilter,
+  pendingStageSwitch,
+  setPendingStageSwitch,
+  onUpdateOwnerName,
+  onUpdatePetName,
+  onSetBond,
+  onAddMemory,
+  onDeleteMemory,
+  onToggleMemoryTier,
+  onBackfillVectors,
+  onExportMarkdown,
+  onCopyText,
+  onToggleLikeTurn,
+}: MemoryTabProps) {
+  const filteredMemories = useMemo(() => {
+    if (catFilter === 'all') return memories
+    return memories.filter((m) => (m.category ?? inferMemoryCategory(m.text)) === catFilter)
+  }, [catFilter, memories])
+
+  const currentStage = getBondStage(pet.bond)
+  const coreCount = memories.filter((m) => m.tier === 'core' || m.source === 'manual').length
+  const vectorizedCount = memories.filter((m) => Array.isArray(m.embedding) && m.embedding.length > 0).length
+  const missingVectorCount = Math.max(0, memories.length - vectorizedCount)
+
+  const handleAdd = (e: React.FormEvent) => {
+    e.preventDefault()
+    const clean = newNote.trim()
+    if (!clean) return
+    onAddMemory(clean, newCategory)
+    setNewNote('')
+  }
+
+  return (
+    <>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+        <div className="field-group">
+          <label className="field-label" htmlFor="pet-name-input">
+            寵物名字
+          </label>
+          <input
+            id="pet-name-input"
+            className="text-input"
+            value={pet.name}
+            onChange={(e) => onUpdatePetName(e.target.value)}
+            placeholder="Aibo"
+          />
+        </div>
+        <div className="field-group">
+          <label className="field-label" htmlFor="owner-name-input">
+            她怎麼叫你
+          </label>
+          <input
+            id="owner-name-input"
+            className="text-input"
+            value={pet.ownerName}
+            onChange={(e) => onUpdateOwnerName(e.target.value)}
+            placeholder="空白就叫你「你」"
+          />
+        </div>
+      </div>
+
+      <div className="field-group">
+        <div className="field-label">
+          熟悉度階段（目前 Lv.{currentStage.level}・熟度 {Math.round(pet.bond)}）
+        </div>
+        <div className="field-hint">
+          互動越多會慢慢從害羞變熟；若想提前體驗其他階段的語氣與地圖，點選其他階段後再確認切換。
+        </div>
+        <div className="stage-roadmap" style={{ marginTop: 6 }}>
+          {BOND_STAGES.map((s) => {
+            const active = s.id === currentStage.id
+            const unlocked = pet.bond >= s.minBond
+            return (
+              <button
+                key={s.id}
+                type="button"
+                className={`stage-item ${active ? 'active' : ''} ${unlocked ? '' : 'locked'}`}
+                onClick={() => {
+                  if (active) {
+                    setPendingStageSwitch(null)
+                    return
+                  }
+                  setPendingStageSwitch(s)
+                }}
+                style={{ textAlign: 'left', cursor: active ? 'default' : 'pointer' }}
+                title={active ? '目前已在此階段' : '點一下預覽切換到此熟悉度階段'}
+              >
+                <div className="stage-item-head">
+                  <span>
+                    Lv.{s.level} {s.title}
+                  </span>
+                  <span>{active ? '目前階段' : `熟度 ${s.minBond}+`}</span>
+                </div>
+                <div className="stage-item-sub">{s.subtitle}</div>
+              </button>
+            )
+          })}
+        </div>
+        {pendingStageSwitch && (
+          <div
+            className="field-hint"
+            style={{
+              marginTop: 8,
+              padding: '8px 10px',
+              borderRadius: 12,
+              background: 'var(--bg-soft)',
+              border: '1px solid var(--border)',
+            }}
+          >
+            <div style={{ marginBottom: 6 }}>
+              確定要切換到「Lv.{pendingStageSwitch.level} {pendingStageSwitch.title}」體驗嗎？
+              目前熟度（{Math.round(pet.bond)}）會被改為 {pendingStageSwitch.minBond + 2}。
+            </div>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button
+                type="button"
+                className="btn-primary"
+                style={{ padding: '5px 12px', fontSize: 12 }}
+                onClick={() => {
+                  onSetBond(pendingStageSwitch.minBond + 2)
+                  setPendingStageSwitch(null)
+                }}
+              >
+                確定切換
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ padding: '5px 12px', fontSize: 12 }}
+                onClick={() => setPendingStageSwitch(null)}
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="field-group">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}>
+          <div className="field-label">
+            <Heart size={13} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 4 }} />
+            海馬迴記憶庫（{memories.length}）
+          </div>
+          <span className="field-hint">
+            核心 {coreCount} · 向量 {vectorizedCount}/{memories.length}
+          </span>
+        </div>
+        <div className="field-hint">
+          每次對話固定只取前 6 條核心＋最相關 3 條海馬迴記憶，點 📌 可切換是否釘選為核心。
+        </div>
+
+        {/* Utility bar: Vector backfill + Markdown/Copy export */}
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+          {canUseVectorEmbed && missingVectorCount > 0 && (
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+              disabled={isBackfillingVectors}
+              onClick={onBackfillVectors}
+            >
+              <Sparkles size={12} />
+              {isBackfillingVectors ? '補建向量中…' : `補建 ${missingVectorCount} 條語義向量`}
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn-secondary"
+            style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+            onClick={() => {
+              const md = buildMemoriesMarkdown(pet.name, memories, diary)
+              const date = new Date().toISOString().slice(0, 10)
+              onExportMarkdown(`aibo-notebook-${date}.md`, md)
+            }}
+          >
+            <FileText size={12} /> 匯出 Markdown
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+            onClick={() => {
+              const md = buildMemoriesMarkdown(pet.name, memories, diary)
+              onCopyText(md, '已複製小本本與手帳內容')
+            }}
+          >
+            <Copy size={12} /> 複製文字
+          </button>
+        </div>
+
+        {/* Add memory with category */}
+        <form className="memory-add-row" onSubmit={handleAdd} style={{ marginTop: 8 }}>
+          <select
+            className="text-input"
+            style={{ width: 88, padding: '8px 6px', fontSize: 12 }}
+            value={newCategory}
+            onChange={(e) => setNewCategory(e.target.value as MemoryCategory)}
+            aria-label="記憶分類"
+          >
+            {ALL_CATEGORIES.map((cat) => (
+              <option key={cat} value={cat}>
+                {MEMORY_CATEGORY_META[cat].emoji} {MEMORY_CATEGORY_META[cat].label}
+              </option>
+            ))}
+          </select>
+          <input
+            className="text-input"
+            value={newNote}
+            onChange={(e) => setNewNote(e.target.value)}
+            placeholder="手動記一條，例如：喜歡喝無糖拿鐵"
+            maxLength={80}
+          />
+          <button type="submit" className="btn-primary" aria-label="新增記憶">
+            <Plus size={15} />
+          </button>
+        </form>
+
+        {/* Category filter chips */}
+        {memories.length > 0 && (
+          <div className="mem-cat-filter">
+            <button
+              type="button"
+              className={`mem-cat-chip ${catFilter === 'all' ? 'active' : ''}`}
+              onClick={() => setCatFilter('all')}
+            >
+              全部 ({memories.length})
+            </button>
+            {ALL_CATEGORIES.map((cat) => {
+              const cnt = memories.filter(
+                (m) => (m.category ?? inferMemoryCategory(m.text)) === cat
+              ).length
+              if (cnt === 0) return null
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  className={`mem-cat-chip ${catFilter === cat ? 'active' : ''}`}
+                  onClick={() => setCatFilter(cat)}
+                >
+                  {MEMORY_CATEGORY_META[cat].emoji} {MEMORY_CATEGORY_META[cat].label} ({cnt})
+                </button>
+              )
+            })}
+          </div>
+        )}
+
+        {filteredMemories.length === 0 ? (
+          <p className="field-hint" style={{ marginTop: 8 }}>
+            {memories.length === 0
+              ? '目前還是空白的，多跟她聊聊生活或喜好，她會悄悄記在這裡。'
+              : '這個分類下還沒有記憶喔。'}
+          </p>
+        ) : (
+          <div className="memory-list" style={{ marginTop: 8 }}>
+            {filteredMemories.map((m) => {
+              const cat = m.category ?? inferMemoryCategory(m.text)
+              const meta = MEMORY_CATEGORY_META[cat]
+              const isCore = m.tier === 'core' || (m.tier === undefined && m.source === 'manual')
+              const hasVec = Array.isArray(m.embedding) && m.embedding.length > 0
+              return (
+                <div key={m.id} className="memory-item">
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="mem-meta-row">
+                      <span className="mem-badge">
+                        {meta.emoji} {meta.label}
+                      </span>
+                      <span className={`mem-tier-tag ${isCore ? 'core' : 'archival'}`}>
+                        {isCore ? '📌 核心' : '🗄️ 海馬迴'}
+                      </span>
+                      {hasVec && (
+                        <span className="mem-vec-tag" title="已建立語義向量">
+                          🧠
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ marginTop: 3, lineHeight: 1.45 }}>{m.text}</div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                    <button
+                      type="button"
+                      className={`memory-del-btn ${isCore ? 'pinned' : ''}`}
+                      onClick={() => onToggleMemoryTier(m.id)}
+                      title={isCore ? '移至海馬迴封存' : '釘選為核心記憶'}
+                      aria-label={isCore ? '移至海馬迴封存' : '釘選為核心記憶'}
+                    >
+                      <Pin size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="memory-del-btn"
+                      onClick={() => onDeleteMemory(m.id)}
+                      aria-label="刪除這條記憶"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+
+      <div className="field-group">
+        <div className="field-label">
+          <Star size={13} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 4 }} />
+          你喜歡的說話語氣（{likedTurns.length}）
+        </div>
+        <div className="field-hint">
+          在聊天泡泡旁按 ☆ 收藏她自然可愛的回覆，系統會用最新 2 組悄悄取代預設範例，讓她越聊越對味。
+        </div>
+        {likedTurns.length === 0 ? (
+          <p className="field-hint" style={{ marginTop: 6 }}>
+            還沒收藏過回覆；遇到覺得很自然的句子時，可以按旁邊的 ☆ 記下來。
+          </p>
+        ) : (
+          <div className="memory-list" style={{ marginTop: 8 }}>
+            {likedTurns.slice(-6).reverse().map((t) => (
+              <div key={t.id} className="memory-item">
+                <span>「{t.bubbles.join(' / ')}」</span>
+                <button
+                  type="button"
+                  className="memory-del-btn"
+                  onClick={() => onToggleLikeTurn(t.id)}
+                  aria-label="取消語氣收藏"
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </>
+  )
+}
