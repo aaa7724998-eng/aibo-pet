@@ -1,11 +1,15 @@
-import { Download, X } from 'lucide-react'
-import { lazy, startTransition, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { startTransition, Suspense, useCallback, useEffect, useState } from 'react'
+import { ArrivalPostcardLightbox } from './components/app/ArrivalPostcardLightbox'
+import { ToastBar } from './components/app/ToastBar'
+import { UpdateBanner } from './components/app/UpdateBanner'
 import { BottomDock, type MainAppTab } from './components/BottomDock'
 import { ChatRoom } from './components/ChatRoom'
 import type { CareTab } from './components/CompanionDrawer'
 import type { NotebookTab } from './components/NotebookDrawer'
 import { PetStage } from './components/PetStage'
 import { hasConfiguredKey } from './config/models'
+import { useAppCallbacks } from './hooks/useAppCallbacks'
+import { useAppDerived } from './hooks/useAppDerived'
 import { useAppUpdater } from './hooks/useAppUpdater'
 import { useDiary } from './hooks/useDiary'
 import { useNativeSync } from './hooks/useNativeSync'
@@ -13,35 +17,15 @@ import { useOutingAndGps } from './hooks/useOutingAndGps'
 import { usePetChat } from './hooks/usePetChat'
 import { usePetStore } from './hooks/usePetStore'
 import { useSleepAndCare } from './hooks/useSleepAndCare'
-import { getBondStage } from './services/bondStages'
+import {
+  CompanionDrawer,
+  NotebookDrawer,
+  SettingsModal,
+  SleepSanctuary,
+  useWarmUpPanels,
+} from './lazyPanels'
 import { isNativeAndroid } from './services/nativeBridge'
 import { canEmbedWithGemini } from './services/vectorMemory'
-import type { ChatImage, PostcardItem } from './types/pet'
-
-// Heavy panels are split into their own chunks and warmed up when the browser is idle,
-// so the first paint stays light while tab switches still feel instant.
-const loadCompanionDrawer = () => import('./components/CompanionDrawer')
-const loadNotebookDrawer = () => import('./components/NotebookDrawer')
-const loadSettingsModal = () => import('./components/SettingsModal')
-const loadSleepSanctuary = () => import('./components/SleepSanctuary')
-
-const CompanionDrawer = lazy(() =>
-  loadCompanionDrawer().then((m) => ({ default: m.CompanionDrawer }))
-)
-const NotebookDrawer = lazy(() =>
-  loadNotebookDrawer().then((m) => ({ default: m.NotebookDrawer }))
-)
-const SettingsModal = lazy(() => loadSettingsModal().then((m) => ({ default: m.SettingsModal })))
-const SleepSanctuary = lazy(() =>
-  loadSleepSanctuary().then((m) => ({ default: m.SleepSanctuary }))
-)
-
-function warmUpPanels() {
-  void loadCompanionDrawer()
-  void loadNotebookDrawer()
-  void loadSettingsModal()
-  void loadSleepSanctuary()
-}
 
 export default function App() {
   // visualTab updates synchronously for 0ms BottomDock pill animation;
@@ -130,76 +114,36 @@ export default function App() {
     onBedtimeAutoDiary: () => void diary.runAutoDiaryIfNeeded('bedtime'),
   })
 
+  useWarmUpPanels() // idle-time preload of the lazy panel chunks
   // Sync Pomodoro timer preset once IndexedDB finishes hydrating
   const { syncPomoPreset } = care
-  useEffect(() => {
-    const w = window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
-      cancelIdleCallback?: (id: number) => void
-    }
-    if (w.requestIdleCallback) {
-      const id = w.requestIdleCallback(warmUpPanels, { timeout: 4000 })
-      return () => w.cancelIdleCallback?.(id)
-    }
-    const t = window.setTimeout(warmUpPanels, 1500)
-    return () => window.clearTimeout(t)
-  }, [])
-
   useEffect(() => {
     if (!hydratedFromIdb) return
     syncPomoPreset(stateRef.current.pomodoro.focusPresetMin)
   }, [hydratedFromIdb, stateRef, syncPomoPreset])
 
   const hasKey = hasConfiguredKey(state.settings)
-  const unreadDiaryCount = useMemo(
-    () => state.diary.filter((d) => d.read === false).length,
-    [state.diary]
-  )
-  const unreadPostcardCount = useMemo(
-    () => state.outing.postcards.filter((c) => c.read === false).length,
-    [state.outing.postcards]
-  )
-  const totalUnreadJournal = unreadDiaryCount + unreadPostcardCount
-  const likedTurns = useMemo(
-    () => state.turns.filter((t) => t.role === 'assistant' && t.liked && !t.isError),
-    [state.turns]
-  )
-  const lastChatSnippet = useMemo(() => {
-    for (let i = state.turns.length - 1; i >= 0; i--) {
-      const turn = state.turns[i]
-      if (turn.role === 'assistant' && !turn.isError && turn.bubbles.length > 0) {
-        return turn.bubbles[turn.bubbles.length - 1]
-      }
-    }
-    return undefined
-  }, [state.turns])
+  const { unreadDiaryCount, unreadPostcardCount, totalUnreadJournal, likedTurns, lastChatSnippet } =
+    useAppDerived(state)
 
-  const openLifeSection = useCallback(
-    (section?: CareTab) => {
-      setVisualTab('life')
-      startTransition(() => {
-        if (section) setLifeTab(section)
-        setActiveTab('life')
-      })
-    },
-    []
-  )
+  const openLifeSection = useCallback((section?: CareTab) => {
+    setVisualTab('life')
+    startTransition(() => {
+      if (section) setLifeTab(section)
+      setActiveTab('life')
+    })
+  }, [])
 
   const openOutingSection = useCallback(() => {
     openLifeSection('outing')
   }, [openLifeSection])
 
-  const { handleMarkPostcardsRead, finishActiveTrip, handleSavePostcard } = outing
-  const { handleMarkDiariesRead, handleWriteDiary } = diary
-  const { handleSend } = chat
-  const { handleLogWater, handleRefreshWeatherGps, handleSelectCity, handleSyncHealthSleep } = care
-  const { handleBackfillVectors, handleExportMarkdown, handleCopyText } = store
-
+  const { handleMarkPostcardsRead } = outing
+  const { handleMarkDiariesRead } = diary
   const openJournalSection = useCallback(
     (section?: NotebookTab) => {
       const target: NotebookTab =
-        section ??
-        (unreadPostcardCount > 0 ? 'album' : unreadDiaryCount > 0 ? 'diary' : journalTab)
+        section ?? (unreadPostcardCount > 0 ? 'album' : unreadDiaryCount > 0 ? 'diary' : journalTab)
       setVisualTab('journal')
       startTransition(() => {
         setJournalTab(target)
@@ -242,132 +186,29 @@ export default function App() {
   )
 
   // Stable callbacks to maximize React.memo hits across all 4 main views
-  const onSendChat = useCallback(
-    (text: string, imgs: ChatImage[], search: boolean) => {
-      void handleSend(text, imgs, search)
-    },
-    [handleSend]
-  )
-
-  const onQuickWater = useCallback(() => {
-    handleLogWater(250, '一杯開水')
-  }, [handleLogWater])
-
-  const onRecallTrip = useCallback(() => {
-    void finishActiveTrip(true)
-  }, [finishActiveTrip])
-
-  const onRefreshWeatherGps = useCallback(() => {
-    void handleRefreshWeatherGps()
-  }, [handleRefreshWeatherGps])
-
-  const onSelectCity = useCallback(
-    (city: string, coords?: { lat: number; lon: number }) => {
-      void handleSelectCity(city, coords)
-    },
-    [handleSelectCity]
-  )
-
-  const onSyncHealthSleep = useCallback(() => {
-    void handleSyncHealthSleep()
-  }, [handleSyncHealthSleep])
-
-  const onDiscussInChat = useCallback(
-    (msg: string) => {
-      switchMainTab('chat')
-      void handleSend(msg, [], false)
-    },
-    [handleSend, switchMainTab]
-  )
-
-  const onUpdateOwnerName = useCallback(
-    (ownerName: string) => {
-      setState((prev) => ({ ...prev, pet: { ...prev.pet, ownerName } }))
-    },
-    [setState]
-  )
-
-  const onUpdatePetName = useCallback(
-    (name: string) => {
-      setState((prev) => ({ ...prev, pet: { ...prev.pet, name: name || 'Aibo' } }))
-    },
-    [setState]
-  )
-
-  const onSetBond = useCallback(
-    (bond: number) => {
-      setState((prev) => ({ ...prev, pet: { ...prev.pet, bond } }))
-      const nextStage = getBondStage(bond)
-      showToast(`已切換到「Lv.${nextStage.level} ${nextStage.title}」體驗`)
-    },
-    [setState, showToast]
-  )
-
-  const onBackfillVectors = useCallback(() => {
-    void handleBackfillVectors()
-  }, [handleBackfillVectors])
-
-  const onExportMarkdown = useCallback(
-    (fn: string, md: string) => {
-      void handleExportMarkdown(fn, md)
-    },
-    [handleExportMarkdown]
-  )
-
-  const onCopyText = useCallback(
-    (txt: string, lbl: string) => {
-      void handleCopyText(txt, lbl)
-    },
-    [handleCopyText]
-  )
-
-  const onWriteDiary = useCallback(() => {
-    void handleWriteDiary()
-  }, [handleWriteDiary])
-
-  const onSavePostcard = useCallback(
-    (card: PostcardItem) => {
-      void handleSavePostcard(card)
-    },
-    [handleSavePostcard]
-  )
+  const {
+    onSendChat,
+    onQuickWater,
+    onRecallTrip,
+    onRefreshWeatherGps,
+    onSelectCity,
+    onSyncHealthSleep,
+    onDiscussInChat,
+    onUpdateOwnerName,
+    onUpdatePetName,
+    onSetBond,
+    onBackfillVectors,
+    onExportMarkdown,
+    onCopyText,
+    onWriteDiary,
+    onSavePostcard,
+  } = useAppCallbacks({ store, chat, care, outing, diary, switchMainTab })
 
   const isHomeVisible = activeTab === 'home'
 
   return (
     <div className={`app-shell-v2 tab-${activeTab}`}>
-      {updater.updateInfo && !updater.dismissed && (
-        <div className="update-banner" role="status">
-          <span className="update-banner-text">
-            ✨ 發現新版 Aibo {updater.updateInfo.latestVersionName}
-          </span>
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <button
-              type="button"
-              className="btn-primary update-banner-btn"
-              disabled={updater.downloading}
-              onClick={() => {
-                void updater.startUpdate().then((msg) => {
-                  if (msg) showToast(msg)
-                })
-              }}
-            >
-              {updater.downloading ? `下載中 ${updater.downloadPct}%` : '立即更新'}
-            </button>
-            {!updater.downloading && (
-              <button
-                type="button"
-                className="close-btn"
-                style={{ width: 24, height: 24 }}
-                onClick={updater.dismiss}
-                aria-label="稍後提醒"
-              >
-                <X size={13} />
-              </button>
-            )}
-          </div>
-        </div>
-      )}
+      <UpdateBanner updater={updater} showToast={showToast} />
 
       <main className="app-stage-viewport">
         {/* Keep-Alive Home Room Layer: Live2D mounts ONCE & pauses ticker when hidden (0ms return!) */}
@@ -591,84 +432,16 @@ export default function App() {
       )}
 
       {outing.arrivalPostcard && (
-        <div
-          className="postcard-lightbox"
-          onClick={() => {
-            outing.handleMarkPostcardsRead()
-            outing.setArrivalPostcard(null)
-          }}
-        >
-          <div className="postcard-lightbox-card" onClick={(e) => e.stopPropagation()}>
-            <div style={{ fontSize: 15, fontWeight: 700, textAlign: 'center', marginBottom: 8 }}>
-              {outing.arrivalPostcard.kind === 'photo_outing'
-                ? `📷 跟 ${state.pet.name} 一起看到了「${outing.arrivalPostcard.placeLabel}」`
-                : `🎒 ${state.pet.name} 從「${outing.arrivalPostcard.placeLabel}」回來囉！`}
-            </div>
-            {outing.arrivalPostcard.imageDataUrl && (
-              <img
-                src={outing.arrivalPostcard.imageDataUrl}
-                alt={outing.arrivalPostcard.placeLabel}
-                className="postcard-lightbox-img"
-              />
-            )}
-            {outing.arrivalPostcard.souvenir && (
-              <div className="postcard-souvenir-banner">
-                🎁 路邊帶回紀念品：{outing.arrivalPostcard.souvenir.emoji}{' '}
-                {outing.arrivalPostcard.souvenir.name}
-              </div>
-            )}
-            <div className="postcard-lightbox-actions">
-              <button
-                type="button"
-                className="btn-primary"
-                style={{
-                  flex: 1,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 6,
-                }}
-                onClick={() => void outing.handleSavePostcard(outing.arrivalPostcard!)}
-              >
-                <Download size={14} /> 儲存／分享
-              </button>
-              {typeof outing.arrivalPostcard.destLat === 'number' &&
-                typeof outing.arrivalPostcard.destLon === 'number' && (
-                  <a
-                    href={`https://www.google.com/maps/search/?api=1&query=${outing.arrivalPostcard.destLat},${outing.arrivalPostcard.destLon}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn-secondary"
-                    style={{
-                      textDecoration: 'none',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 4,
-                    }}
-                  >
-                    🗺️ 地圖
-                  </a>
-                )}
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => {
-                  outing.handleMarkPostcardsRead()
-                  outing.setArrivalPostcard(null)
-                }}
-              >
-                收進相簿
-              </button>
-            </div>
-          </div>
-        </div>
+        <ArrivalPostcardLightbox
+          postcard={outing.arrivalPostcard}
+          petName={state.pet.name}
+          onMarkRead={outing.handleMarkPostcardsRead}
+          onDismiss={() => outing.setArrivalPostcard(null)}
+          onSave={outing.handleSavePostcard}
+        />
       )}
 
-      {store.toast && (
-        <div className="toast-bar" role="status">
-          {store.toast}
-        </div>
-      )}
+      <ToastBar message={store.toast} />
     </div>
   )
 }
