@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { extractEntitiesLocal, integrateMemoryIntoGraph } from '../services/associativeMemory'
 import { exportBackupNativeOrWeb } from '../services/backgroundBridge'
-import { exportAlpacaDataset } from '../services/trainingExport'
 import { getBondStage } from '../services/bondStages'
 import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
+import { runSleepConsolidation } from '../services/memoryConsolidation'
 import { inferMemoryCategory, isDuplicateMemory } from '../services/memoryObserver'
 import { hapticLight, hapticSuccess } from '../services/nativeBridge'
 import {
@@ -14,8 +15,10 @@ import {
   parsePetBackupJson,
   savePetStateAsync,
 } from '../services/storage'
+import { warmUpToolPrototypes } from '../services/tools/semanticRouter'
+import { exportAlpacaDataset } from '../services/trainingExport'
 import { canEmbedWithGemini, embedTextForMemory } from '../services/vectorMemory'
-import type { MemoryCategory, PetAppState, PetSettings } from '../types/pet'
+import type { MemoryCategory, MemoryNote, PetAppState, PetSettings } from '../types/pet'
 import { uid } from '../utils/id'
 
 export type PetPatchInput =
@@ -36,6 +39,7 @@ export function usePetStore() {
   const [toast, setToast] = useState('')
   const [levelUpPulse, setLevelUpPulse] = useState(false)
   const [isBackfillingVectors, setIsBackfillingVectors] = useState(false)
+  const [isConsolidatingMemories, setIsConsolidatingMemories] = useState(false)
 
   const stateRef = useRef(state)
   const whisperTimerRef = useRef<number | null>(null)
@@ -141,6 +145,15 @@ export function usePetStore() {
     setState((prev) => ({ ...prev, settings: { ...prev.settings, ...patch } }))
   }, [])
 
+  // Warm up semantic tool router prototypes quietly after hydration (cached in localStorage)
+  useEffect(() => {
+    if (!hydratedFromIdb) return
+    const timer = window.setTimeout(() => {
+      void warmUpToolPrototypes(stateRef.current.settings)
+    }, 2500)
+    return () => window.clearTimeout(timer)
+  }, [hydratedFromIdb, state.settings.geminiApiKey])
+
   const handleAddMemory = useCallback((rawText: string, category?: MemoryCategory) => {
     const text = rawText.trim()
     if (!text) return
@@ -149,34 +162,95 @@ export function usePetStore() {
     setState((prev) => {
       if (isDuplicateMemory(text, prev.memories)) return prev
       added = true
+      const newMem: MemoryNote = {
+        id: memId,
+        text,
+        createdAt: Date.now(),
+        source: 'manual',
+        tier: 'core',
+        category: category ?? inferMemoryCategory(text),
+        entities: extractEntitiesLocal(text, 5),
+      }
       return {
         ...prev,
-        memories: [
-          {
-            id: memId,
-            text,
-            createdAt: Date.now(),
-            source: 'manual',
-            tier: 'core',
-            category: category ?? inferMemoryCategory(text),
-          },
-          ...prev.memories,
-        ],
+        memories: integrateMemoryIntoGraph({
+          newMemory: newMem,
+          existing: prev.memories,
+        }),
       }
     })
     void embedTextForMemory(text, stateRef.current.settings, 'document').then((emb) => {
       if (!emb) return
       setState((prev) => {
         if (!added && !prev.memories.some((m) => m.id === memId)) return prev
+        const target = prev.memories.find((m) => m.id === memId)
+        if (!target) return prev
+        const others = prev.memories.filter((m) => m.id !== memId)
         return {
           ...prev,
-          memories: prev.memories.map((m) =>
-            m.id === memId ? { ...m, embedding: emb.vector, embeddingModel: emb.model } : m
-          ),
+          memories: integrateMemoryIntoGraph({
+            newMemory: { ...target, embedding: emb.vector, embeddingModel: emb.model },
+            existing: others,
+          }),
         }
       })
     })
   }, [])
+
+  const handleAddReminderLoop = useCallback((rawText: string, dueAtMs: number): string | void => {
+    const text = rawText.trim().slice(0, 36)
+    if (!text) return
+    const memId = uid('mem')
+    setState((prev) => {
+      const newMem: MemoryNote = {
+        id: memId,
+        text,
+        createdAt: Date.now(),
+        source: 'auto',
+        tier: 'archival',
+        kind: 'episode',
+        category: 'event',
+        entities: extractEntitiesLocal(text, 5),
+        openLoopDueAt: dueAtMs,
+      }
+      return {
+        ...prev,
+        memories: integrateMemoryIntoGraph({
+          newMemory: newMem,
+          existing: prev.memories,
+        }),
+      }
+    })
+    return memId
+  }, [])
+
+  const handleConsolidateMemories = useCallback(
+    async (force = false) => {
+      if (isConsolidatingMemories) return
+      setIsConsolidatingMemories(true)
+      try {
+        const res = await runSleepConsolidation({
+          state: stateRef.current,
+          force,
+        })
+        setState((prev) => ({
+          ...prev,
+          memories: res.memories,
+          sleep: { ...prev.sleep, lastConsolidatedAt: res.consolidatedAt },
+        }))
+        if (force) {
+          const bits: string[] = []
+          if (res.newLinksAdded > 0) bits.push(`新增 ${res.newLinksAdded} 條聯想連結`)
+          if (res.supersededCount > 0) bits.push(`歸檔 ${res.supersededCount} 條舊狀態`)
+          if (res.resolvedExpiredLoops > 0) bits.push(`結案 ${res.resolvedExpiredLoops} 個過期懸念`)
+          showToast(bits.length > 0 ? `🕸️ 海馬迴整理完成：${bits.join('、')}` : '🕸️ 海馬迴連結都已經是最整齊的狀態囉！')
+        }
+      } finally {
+        setIsConsolidatingMemories(false)
+      }
+    },
+    [isConsolidatingMemories, showToast]
+  )
 
   const handleDeleteMemory = useCallback((id: string) => {
     setState((prev) => ({ ...prev, memories: prev.memories.filter((m) => m.id !== id) }))
@@ -264,18 +338,20 @@ export function usePetStore() {
   )
 
   const handleAddWish = useCallback(
-    (text: string, owner: 'aibo' | 'user') => {
+    (text: string, owner: 'aibo' | 'user'): string | void => {
       const clean = text.trim().slice(0, 50)
       if (!clean) return
+      const wishId = uid('wish')
       void hapticLight()
       setState((prev) => ({
         ...prev,
         wishlist: [
-          { id: uid('wish'), text: clean, owner, done: false, createdAt: Date.now() },
+          { id: wishId, text: clean, owner, done: false, createdAt: Date.now() },
           ...prev.wishlist,
         ].slice(0, 50),
       }))
       showToast('🌠 已放進願望瓶！')
+      return wishId
     },
     [showToast]
   )
@@ -388,12 +464,15 @@ export function usePetStore() {
     toast,
     levelUpPulse,
     isBackfillingVectors,
+    isConsolidatingMemories,
     showWhisper,
     showToast,
     triggerLevelUpCelebration,
     applyBondGain,
     handleUpdateSettings,
     handleAddMemory,
+    handleAddReminderLoop,
+    handleConsolidateMemories,
     handleDeleteMemory,
     handleToggleMemoryTier,
     handleBackfillVectors,

@@ -53,6 +53,7 @@ interface UseSleepAndCareParams {
   applyBondGain: (delta: number, extraPatch?: PetPatchInput) => void
   triggerLevelUpCelebration: (petName: string, stageTitle: string) => void
   onBedtimeAutoDiary: () => void
+  onSleepConsolidate?: () => void
 }
 
 /**
@@ -72,6 +73,7 @@ export function useSleepAndCare({
   applyBondGain,
   triggerLevelUpCelebration,
   onBedtimeAutoDiary,
+  onSleepConsolidate,
 }: UseSleepAndCareParams) {
   const [isRefreshingWeather, setIsRefreshingWeather] = useState(false)
   const [isSyncingHealth, setIsSyncingHealth] = useState(false)
@@ -406,6 +408,24 @@ export function useSleepAndCare({
     [pomoPhase, setState]
   )
 
+  const handleStartPomodoroQuick = useCallback(
+    (minutes: number, taskLabel: string) => {
+      const safeMin = Math.max(5, Math.min(60, Math.round(minutes)))
+      const cleanLabel = taskLabel.trim().slice(0, 14) || '專注時光'
+      setPomoPhase('focus')
+      setPomoTaskLabel(cleanLabel)
+      setPomoSecondsLeft(safeMin * 60)
+      pomoEndAtRef.current = Date.now() + safeMin * 60 * 1000
+      setPomoRunning(true)
+      setState((prev) => ({
+        ...prev,
+        pomodoro: { ...prev.pomodoro, focusPresetMin: safeMin },
+        pet: { ...prev.pet, activeExpression: '1desk' },
+      }))
+    },
+    [setState]
+  )
+
   const handleStartSleep = useCallback(() => {
     setState((prev) => ({
       ...prev,
@@ -414,8 +434,9 @@ export function useSleepAndCare({
     }))
     window.setTimeout(() => {
       onBedtimeAutoDiary()
+      onSleepConsolidate?.()
     }, 1600)
-  }, [onBedtimeAutoDiary, setState])
+  }, [onBedtimeAutoDiary, onSleepConsolidate, setState])
 
   const handleWakeUp = useCallback(() => {
     petSleepAudio.stop()
@@ -720,6 +741,7 @@ export function useSleepAndCare({
     handleUndoWater,
     handleChangeWaterGoal,
     handleStartPausePomo,
+    handleStartPomodoroQuick,
     handleResetPomo,
     handleEarlyCompletePomo,
     handleTogglePomoPhase,

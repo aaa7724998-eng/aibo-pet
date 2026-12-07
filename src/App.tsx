@@ -58,14 +58,6 @@ export default function App() {
     showToast,
   })
 
-  const chat = usePetChat({
-    stateRef,
-    setState,
-    showToast,
-    applyBondGain: store.applyBondGain,
-    triggerLevelUpCelebration: store.triggerLevelUpCelebration,
-  })
-
   const switchMainTab = useCallback((next: MainAppTab) => {
     setVisualTab(next)
     startTransition(() => {
@@ -112,6 +104,29 @@ export default function App() {
     applyBondGain: store.applyBondGain,
     triggerLevelUpCelebration: store.triggerLevelUpCelebration,
     onBedtimeAutoDiary: () => void diary.runAutoDiaryIfNeeded('bedtime'),
+    onSleepConsolidate: () => void store.handleConsolidateMemories(false),
+  })
+
+  const chat = usePetChat({
+    stateRef,
+    setState,
+    showToast,
+    applyBondGain: store.applyBondGain,
+    triggerLevelUpCelebration: store.triggerLevelUpCelebration,
+    toolHandlers: {
+      onLogWater: care.handleLogWater,
+      onStartPomodoro: care.handleStartPomodoroQuick,
+      onAddWish: store.handleAddWish,
+      onCompleteWish: store.handleToggleWishDone,
+      onAddReminderLoop: store.handleAddReminderLoop,
+    },
+    undoHandlers: {
+      onUndoWater: care.handleUndoWater,
+      onDeleteWish: store.handleDeleteWish,
+      onToggleWishDone: store.handleToggleWishDone,
+      onResetPomodoro: care.handleResetPomo,
+      onDeleteMemory: store.handleDeleteMemory,
+    },
   })
 
   useWarmUpPanels() // idle-time preload of the lazy panel chunks
@@ -254,6 +269,7 @@ export default function App() {
               onStopSpeech={chat.stopPetSpeech}
               onToggleLikeTurn={chat.handleToggleLikeTurn}
               onToggleFixTurn={chat.handleToggleFixTurn}
+              onUndoToolChip={chat.handleUndoToolChip}
               onBackHome={goHome}
               onOpenSettings={openSettings}
               onQuickWater={onQuickWater}
@@ -354,6 +370,7 @@ export default function App() {
                 likedTurns={likedTurns}
                 isWritingDiary={diary.isWritingDiary}
                 isBackfillingVectors={store.isBackfillingVectors}
+                isConsolidatingMemories={store.isConsolidatingMemories}
                 canUseVectorEmbed={canEmbedWithGemini(state.settings)}
                 onClose={goHome}
                 onUpdateOwnerName={onUpdateOwnerName}
@@ -363,6 +380,7 @@ export default function App() {
                 onDeleteMemory={store.handleDeleteMemory}
                 onToggleMemoryTier={store.handleToggleMemoryTier}
                 onBackfillVectors={onBackfillVectors}
+                onConsolidateMemories={() => void store.handleConsolidateMemories(true)}
                 onExportMarkdown={onExportMarkdown}
                 onCopyText={onCopyText}
                 onAddWish={store.handleAddWish}

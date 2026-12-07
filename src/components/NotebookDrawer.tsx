@@ -37,6 +37,7 @@ interface NotebookDrawerProps {
   likedTurns: ChatTurn[]
   isWritingDiary: boolean
   isBackfillingVectors: boolean
+  isConsolidatingMemories?: boolean
   canUseVectorEmbed: boolean
   onClose: () => void
   onUpdateOwnerName: (name: string) => void
@@ -46,6 +47,7 @@ interface NotebookDrawerProps {
   onDeleteMemory: (id: string) => void
   onToggleMemoryTier: (id: string) => void
   onBackfillVectors: () => void
+  onConsolidateMemories?: () => void
   onExportMarkdown: (filename: string, content: string) => void
   onCopyText: (text: string, successLabel: string) => void
   onAddWish: (text: string, owner: 'aibo' | 'user') => void
@@ -80,6 +82,7 @@ export const NotebookDrawer = memo(function NotebookDrawer({
   likedTurns,
   isWritingDiary,
   isBackfillingVectors,
+  isConsolidatingMemories,
   canUseVectorEmbed,
   onClose,
   onUpdateOwnerName,
@@ -89,6 +92,7 @@ export const NotebookDrawer = memo(function NotebookDrawer({
   onDeleteMemory,
   onToggleMemoryTier,
   onBackfillVectors,
+  onConsolidateMemories,
   onExportMarkdown,
   onCopyText,
   onAddWish,
@@ -201,6 +205,7 @@ export const NotebookDrawer = memo(function NotebookDrawer({
               diary={diary}
               likedTurns={likedTurns}
               isBackfillingVectors={isBackfillingVectors}
+              isConsolidatingMemories={isConsolidatingMemories}
               canUseVectorEmbed={canUseVectorEmbed}
               newNote={newNote}
               setNewNote={setNewNote}
@@ -217,6 +222,7 @@ export const NotebookDrawer = memo(function NotebookDrawer({
               onDeleteMemory={onDeleteMemory}
               onToggleMemoryTier={onToggleMemoryTier}
               onBackfillVectors={onBackfillVectors}
+              onConsolidateMemories={onConsolidateMemories}
               onExportMarkdown={onExportMarkdown}
               onCopyText={onCopyText}
               onToggleLikeTurn={onToggleLikeTurn}

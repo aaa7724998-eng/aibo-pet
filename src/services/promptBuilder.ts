@@ -104,11 +104,13 @@ export function buildPetSystemPrompt(params: {
   memories: MemoryNote[]
   coreMemories?: MemoryNote[]
   recalledMemories?: MemoryNote[]
+  wovenMemoryHints?: string[]
   likedVoicePairs?: FewShotPair[]
   userStyleHint?: string
   weatherHint?: string
   sleepHint?: string
   extraContext?: string
+  subconsciousNote?: string
   searchFact?: string
   now?: Date
 }): string {
@@ -117,11 +119,13 @@ export function buildPetSystemPrompt(params: {
     memories,
     coreMemories,
     recalledMemories,
+    wovenMemoryHints = [],
     likedVoicePairs = [],
     userStyleHint = '',
     weatherHint = '',
     sleepHint = '',
     extraContext = '',
+    subconsciousNote = '',
     searchFact = '',
     now = new Date(),
   } = params
@@ -134,9 +138,18 @@ export function buildPetSystemPrompt(params: {
 
   const effectiveCore = coreMemories ? coreMemories.slice(0, 6) : memories.slice(0, 6)
   const effectiveRecalled = recalledMemories ? recalledMemories.slice(0, 3) : []
+  const effectiveWoven = wovenMemoryHints
+    .map((h) => h.trim())
+    .filter(Boolean)
+    .slice(0, 2)
 
   let memorySection = ''
-  if (memories.length === 0 && effectiveCore.length === 0 && effectiveRecalled.length === 0) {
+  if (
+    memories.length === 0 &&
+    effectiveCore.length === 0 &&
+    effectiveRecalled.length === 0 &&
+    effectiveWoven.length === 0
+  ) {
     memorySection = '\n你才剛認識對方，還不了解他。'
   } else {
     if (effectiveCore.length > 0) {
@@ -145,12 +158,18 @@ export function buildPetSystemPrompt(params: {
     if (effectiveRecalled.length > 0) {
       memorySection += `\n聊到這裡，你剛好想到：\n${effectiveRecalled.map((m) => `- ${m.text}`).join('\n')}`
     }
+    if (effectiveWoven.length > 0) {
+      memorySection += `\n心裡順帶浮現的小聯想（自然融入就好，別硬背）：\n${effectiveWoven.map((w) => `- ${w}`).join('\n')}`
+    }
   }
 
   const ambientBits = [weatherHint.trim(), sleepHint.trim(), extraContext.trim()].filter(Boolean)
   const ambientSuffix =
     ambientBits.length > 0 ? `，${ambientBits.join('，')}（沒聊到就不用刻意提）` : ''
   const touchLine = pet.pendingTouchHint ? `\n剛剛發生的小互動：${pet.pendingTouchHint}` : ''
+  const subconsciousLine = subconsciousNote.trim()
+    ? `\n你剛悄悄順手做的事（用平常口氣自然帶到就好）：${subconsciousNote.trim()}`
+    : ''
   const styleLine = userStyleHint.trim() ? `\n- ${userStyleHint.trim()}` : ''
   const searchBlock = searchFact.trim()
     ? `\n\n【剛幫忙查到的參考資訊（用你平常的口氣自然聊出來就好，不要照唸）】\n${searchFact.trim()}`
@@ -179,7 +198,7 @@ ${stage.voicePrompt}
 - ${ownerLine}${styleLine}
 
 【現在時間與脈絡】
-現在是${timeNote}${ambientSuffix}。${touchLine}${memorySection}${searchBlock}
+現在是${timeNote}${ambientSuffix}。${touchLine}${subconsciousLine}${memorySection}${searchBlock}
 
 【你這個階段說話的手感參考（只是語氣範例，不是剛剛發生的對話）】
 ${exampleLines}`.trim()

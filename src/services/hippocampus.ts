@@ -1,9 +1,16 @@
 import type { ChatTurn, MemoryNote, PetSettings } from '../types/pet'
+import { type CrossModalSources, runAssociativeSpread } from './associativeMemory'
 import { canEmbedWithGemini, cosineSimilarity, embedTextForMemory } from './vectorMemory'
 
 export interface HippocampusSelection {
   core: MemoryNote[]
   recalled: MemoryNote[]
+  /** 0-2 natural Taiwanese associative whispers woven from 2-hop / cross-modal / open-loop hits */
+  wovenHints?: string[]
+  /** Optional due Open Loop surfaced on this turn so chat can mark it resolved once asked */
+  openLoopHit?: MemoryNote | null
+  /** Reused by Semantic Tool Router to avoid a second embedding API call */
+  queryVector?: number[] | null
 }
 
 export const MEMORY_COOLDOWN_MS = 4 * 3_600_000
@@ -220,54 +227,86 @@ export async function selectMemoriesForTurn(params: {
   queryText: string
   settings: PetSettings
   recentTurns?: ChatTurn[]
+  crossModal?: CrossModalSources
   nowMs?: number
   coreLimit?: number
   recalledLimit?: number
   skipRemoteEmbedding?: boolean
+  /** When true, computes the 256-dim queryVector even if memories lack embeddings (for co-vector tool routing) */
+  wantQueryVector?: boolean
 }): Promise<HippocampusSelection> {
   const {
     memories,
     queryText,
     settings,
     recentTurns,
+    crossModal,
     nowMs = Date.now(),
     coreLimit = 6,
     recalledLimit = 3,
     skipRemoteEmbedding = false,
+    wantQueryVector = false,
   } = params
 
+  const cleanQuery = queryText.trim()
+  const shouldEmbedForRouter =
+    !skipRemoteEmbedding && wantQueryVector && cleanQuery.length >= 2 && canEmbedWithGemini(settings)
+
   if (!memories || memories.length === 0) {
-    return { core: [], recalled: [] }
+    let queryVec: number[] | null = null
+    if (shouldEmbedForRouter) {
+      const res = await embedTextForMemory(cleanQuery, settings, 'query', 1600)
+      if (res) queryVec = res.vector
+    }
+    const crossOnly = crossModal
+      ? runAssociativeSpread({
+          memories: [],
+          seedScores: new Map(),
+          cooledIds: new Set(),
+          staleEpisodeIds: new Set(),
+          queryText: cleanQuery,
+          crossModal,
+          nowMs,
+        })
+      : null
+    return {
+      core: [],
+      recalled: [],
+      wovenHints: crossOnly?.wovenHints ?? [],
+      openLoopHit: null,
+      queryVector: queryVec,
+    }
   }
 
   // Legacy / stateless mode when recentTurns is not provided
   if (!recentTurns) {
-    const explicitCore = memories.filter((m) => m.tier === 'core' || m.source === 'manual')
+    const activeMemories = memories.filter((m) => !m.supersededById)
+    const explicitCore = activeMemories.filter((m) => m.tier === 'core' || m.source === 'manual')
     const core: MemoryNote[] = []
     const seen = new Set<string>()
 
-    for (const m of [...explicitCore, ...memories]) {
+    for (const m of [...explicitCore, ...activeMemories]) {
       if (seen.has(m.id)) continue
       seen.add(m.id)
       core.push(m)
       if (core.length >= coreLimit) break
     }
 
-    const archival = memories.filter((m) => !seen.has(m.id))
-    if (archival.length === 0 || queryText.trim().length < 2) {
-      return { core, recalled: [] }
+    const archival = activeMemories.filter((m) => !seen.has(m.id))
+    if (archival.length === 0 || cleanQuery.length < 2) {
+      return { core, recalled: [], wovenHints: [], openLoopHit: null, queryVector: null }
     }
 
     const hasEmbeddings = archival.some((m) => Array.isArray(m.embedding) && m.embedding.length > 0)
     let queryVec: number[] | null = null
-    if (!skipRemoteEmbedding && hasEmbeddings && canEmbedWithGemini(settings)) {
-      const res = await embedTextForMemory(queryText, settings, 'query', 1600)
+    if (!skipRemoteEmbedding && (hasEmbeddings || wantQueryVector) && canEmbedWithGemini(settings)) {
+      const res = await embedTextForMemory(cleanQuery, settings, 'query', 1600)
       if (res) queryVec = res.vector
     }
 
     const scored = archival
       .map((m) => {
-        const lexical = computeLexicalScore(queryText, m.text)
+        const lexical = computeLexicalScore(cleanQuery, m.text)
         let semantic = 0
         if (queryVec && m.embedding && m.embedding.length === queryVec.length) {
           const rawCos = cosineSimilarity(queryVec, m.embedding)
@@ -281,24 +320,36 @@ export async function selectMemoriesForTurn(params: {
       .slice(0, recalledLimit)
       .map((item) => item.m)
 
-    return { core, recalled: scored }
+    return { core, recalled: scored, wovenHints: [], openLoopHit: null, queryVector: queryVec }
   }
 
-  // Live conversational mode: supply-side gating with cooldown, time affinity, and episode decay
+  // Live conversational mode: supply-side gating + 2-hop associative spreading + cross-modal recall
   const nowDate = new Date(nowMs)
-  const cleanQuery = queryText.trim()
   const sessionOpening = isNewChatSession(recentTurns, nowMs)
 
   const hasEmbeddings = memories.some((m) => Array.isArray(m.embedding) && m.embedding.length > 0)
   let queryVec: number[] | null = null
-  if (!skipRemoteEmbedding && cleanQuery.length >= 2 && hasEmbeddings && canEmbedWithGemini(settings)) {
+  if (
+    !skipRemoteEmbedding &&
+    cleanQuery.length >= 2 &&
+    (hasEmbeddings || wantQueryVector) &&
+    canEmbedWithGemini(settings)
+  ) {
     const res = await embedTextForMemory(cleanQuery, settings, 'query', 1600)
     if (res) queryVec = res.vector
   }
 
+  const seedScores = new Map<string, number>()
+  const cooledIds = new Set<string>()
+  const staleEpisodeIds = new Set<string>()
+
   const evaluated = memories.map((m) => {
     const cooled = isMemoryRecentlyMentioned(m, recentTurns, nowMs)
     const staleEpisode = isStaleEpisode(m, nowMs)
+    const superseded = Boolean(m.supersededById)
+    if (cooled) cooledIds.add(m.id)
+    if (staleEpisode) staleEpisodeIds.add(m.id)
+
     const lexical = cleanQuery.length >= 2 ? computeLexicalScore(cleanQuery, m.text) : 0
     let semantic = 0
     if (queryVec && m.embedding && m.embedding.length === queryVec.length) {
@@ -310,12 +361,17 @@ export async function selectMemoriesForTurn(params: {
     const timeAffinity = computeTimeAffinityBonus(m.text, nowDate)
     const timeBonus = baseScore > 0 ? timeAffinity : 0
     const score = Math.min(1, baseScore + timeBonus)
-    return { m, cooled, staleEpisode, lexical, semantic, baseScore, timeAffinity, score }
+    if (!superseded) seedScores.set(m.id, score)
+    return { m, cooled, staleEpisode, superseded, lexical, semantic, baseScore, timeAffinity, score }
   })
 
   // 1. Active topic/context recall
   const recalled = evaluated
     .filter((item) => {
+      if (item.superseded) {
+        // Superseded historical facts stay quiet unless explicitly asked about in detail
+        return item.lexical >= 0.65 || item.semantic >= 0.68
+      }
       if (item.cooled) {
         // Cooldown breakthrough only when the user explicitly brings up a strongly related topic
         return item.lexical >= 0.55 || item.semantic >= 0.58
@@ -332,11 +388,29 @@ export async function selectMemoriesForTurn(params: {
 
   const recalledIds = new Set(recalled.map((m) => m.id))
 
-  // 2. Gentle background core (never includes cooled memories or stale episodes)
+  // 2. 2-Hop Associative Spreading Activation + Cross-modal (Wishlist/Diary/Postcards) + Open Loops
+  const associative = runAssociativeSpread({
+    memories,
+    seedScores,
+    cooledIds,
+    staleEpisodeIds,
+    queryText: cleanQuery,
+    crossModal,
+    nowMs,
+    maxSpreadHits: 2,
+  })
+
+  // 3. Gentle background core (never includes cooled, stale, or superseded memories)
   const eligibleBackground = evaluated
-    .filter((item) => !recalledIds.has(item.m.id) && !item.cooled && !item.staleEpisode)
+    .filter(
+      (item) =>
+        !recalledIds.has(item.m.id) &&
+        !item.cooled &&
+        !item.staleEpisode &&
+        !item.superseded &&
+        !associative.spreadHits.some((sh) => sh.memory.id === item.m.id)
+    )
     .sort((a, b) => {
-      // Pinned/manual memories first, then least-recently-mentioned, then time-of-day affinity
       const aPinned = a.m.source === 'manual' ? 1 : 0
       const bPinned = b.m.source === 'manual' ? 1 : 0
       if (aPinned !== bPinned) return bPinned - aPinned
@@ -351,16 +425,12 @@ export async function selectMemoriesForTurn(params: {
   const hasUncooledManual = eligibleBackground.some((m) => m.source === 'manual')
   let backgroundCap = 0
   if (sessionOpening) {
-    // On a fresh session opening (>= 4h gap), gently surface 1 least-recently-mentioned memory
-    // (or up to 2 when user explicitly pinned manual memories)
     if (recalled.length === 0) {
       backgroundCap = Math.min(hasUncooledManual ? 2 : 1, coreLimit)
     } else if (hasUncooledManual) {
       backgroundCap = Math.min(1, coreLimit)
     }
   } else {
-    // Mid-session: stay quiet if user has only a few memories (prevents parroting a lone fact);
-    // only keep 1 uncooled pinned/manual memory or 1 rotated profile when library is rich (>= 4)
     if (hasUncooledManual || (memories.length >= 4 && recalled.length === 0)) {
       backgroundCap = Math.min(1, coreLimit)
     }
@@ -368,5 +438,11 @@ export async function selectMemoriesForTurn(params: {
 
   const core = eligibleBackground.slice(0, backgroundCap)
 
-  return { core, recalled }
+  return {
+    core,
+    recalled,
+    wovenHints: associative.wovenHints,
+    openLoopHit: associative.openLoopHit,
+    queryVector: queryVec,
+  }
 }
