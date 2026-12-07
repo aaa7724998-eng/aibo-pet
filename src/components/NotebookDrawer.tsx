@@ -6,6 +6,7 @@ import type {
   DiaryEntry,
   MemoryCategory,
   MemoryNote,
+  PetAppState,
   PetProfile,
   PostcardItem,
   SouvenirItem,
@@ -25,6 +26,7 @@ interface NotebookDrawerProps {
   onChangeTab: (tab: NotebookTab) => void
   hasApiKey: boolean
   onOpenSettings: () => void
+  appState?: PetAppState
   pet: PetProfile
   memories: MemoryNote[]
   diary: DiaryEntry[]
@@ -48,6 +50,7 @@ interface NotebookDrawerProps {
   onToggleMemoryTier: (id: string) => void
   onBackfillVectors: () => void
   onConsolidateMemories?: () => void
+  onTriggerProactiveChat?: () => void
   onExportMarkdown: (filename: string, content: string) => void
   onCopyText: (text: string, successLabel: string) => void
   onAddWish: (text: string, owner: 'aibo' | 'user') => void
@@ -70,6 +73,7 @@ export const NotebookDrawer = memo(function NotebookDrawer({
   onChangeTab: setTab,
   hasApiKey,
   onOpenSettings,
+  appState,
   pet,
   memories,
   diary,
@@ -93,6 +97,7 @@ export const NotebookDrawer = memo(function NotebookDrawer({
   onToggleMemoryTier,
   onBackfillVectors,
   onConsolidateMemories,
+  onTriggerProactiveChat,
   onExportMarkdown,
   onCopyText,
   onAddWish,
@@ -200,6 +205,7 @@ export const NotebookDrawer = memo(function NotebookDrawer({
           <div key={tab} className="tab-pane-enter">
           {tab === 'memory' && (
             <MemoryTab
+              appState={appState}
               pet={pet}
               memories={memories}
               diary={diary}
@@ -223,6 +229,7 @@ export const NotebookDrawer = memo(function NotebookDrawer({
               onToggleMemoryTier={onToggleMemoryTier}
               onBackfillVectors={onBackfillVectors}
               onConsolidateMemories={onConsolidateMemories}
+              onTriggerProactiveChat={onTriggerProactiveChat}
               onExportMarkdown={onExportMarkdown}
               onCopyText={onCopyText}
               onToggleLikeTurn={onToggleLikeTurn}

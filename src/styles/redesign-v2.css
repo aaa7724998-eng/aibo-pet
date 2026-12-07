@@ -1313,3 +1313,12 @@
     animation: none !important;
   }
 }
+
+/* Mobile Soft-Keyboard Guard: keep chat composer flush above keyboard without dock gap */
+:root[data-keyboard='open'] .bottom-dock-v2 {
+  display: none !important;
+}
+
+:root[data-keyboard='open'] .chat-fullscreen-view .chat-composer {
+  padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
+}

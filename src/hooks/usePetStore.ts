@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { extractEntitiesLocal, integrateMemoryIntoGraph } from '../services/associativeMemory'
 import { exportBackupNativeOrWeb } from '../services/backgroundBridge'
 import { getBondStage } from '../services/bondStages'
+import { archiveOlderTurns } from '../services/chatArchive'
 import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
 import { runSleepConsolidation } from '../services/memoryConsolidation'
 import { inferMemoryCategory, isDuplicateMemory } from '../services/memoryObserver'
@@ -434,6 +435,32 @@ export function usePetStore() {
     [showToast]
   )
 
+  const handleArchiveOldTurns = useCallback(
+    (keepRecent = 20) => {
+      const snap = stateRef.current
+      const res = archiveOlderTurns({
+        turns: snap.turns,
+        memories: snap.memories,
+        keepRecent,
+      })
+      if (res.archivedCount === 0 || !res.digest) {
+        showToast('目前對話還很精簡，暫時不需要封存喔')
+        return 0
+      }
+      setState((prev) => ({
+        ...prev,
+        turns: res.remainingTurns,
+        memories: res.updatedMemories,
+        chatArchives: [res.digest!, ...(prev.chatArchives ?? [])].slice(0, 30),
+      }))
+      const extra =
+        res.extractedMemoriesCount > 0 ? `，另收錄 ${res.extractedMemoriesCount} 條海馬迴記憶` : ''
+      showToast(`🧹 已封存 ${res.archivedCount} 則舊對話為摘要（保留最近 ${keepRecent} 則與 ★ 收藏${extra}）`)
+      return res.archivedCount
+    },
+    [showToast]
+  )
+
   const handleClearChat = useCallback(
     (onDone?: () => void) => {
       setState((prev) => ({ ...prev, turns: [] }))
@@ -484,6 +511,7 @@ export function usePetStore() {
     handleExportBackup,
     handleExportTrainingData,
     handleImportBackup,
+    handleArchiveOldTurns,
     handleClearChat,
     handleResetAll,
   }

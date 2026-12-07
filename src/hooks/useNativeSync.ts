@@ -13,6 +13,7 @@ import {
 import { getBondStage } from '../services/bondStages'
 import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
 import { scheduleDailyPetNotifications, syncNativeStatusBar } from '../services/nativeBridge'
+import { evaluateProactiveEmergence } from '../services/resonanceField'
 import { getMinimalSleepHint } from '../services/sleepService'
 import { getMinimalWeatherHint } from '../services/weatherService'
 import type { PetAppState } from '../types/pet'
@@ -64,6 +65,7 @@ export function useNativeSync({
     state.settings.provider === 'gemini' ? GEMINI_BASE_URL : state.settings.compatBaseUrl
   const weatherHint = getMinimalWeatherHint(state.weather, '天氣')
   const sleepHint = getMinimalSleepHint(state.sleep, '睡覺')
+  const resonanceTopic = evaluateProactiveEmergence({ state, force: true }).nativeSeedText
 
   // Debounced & deduplicated sync into Android SharedPreferences for Overlay & Background AI Worker
   useEffect(() => {
@@ -79,6 +81,7 @@ export function useNativeSync({
       baseUrl: activeBaseUrl,
       weatherHint,
       sleepHint,
+      resonanceTopic,
     }
     const sig = JSON.stringify(payload)
     if (sig === lastConfigSigRef.current) return
@@ -101,6 +104,7 @@ export function useNativeSync({
     activeBaseUrl,
     weatherHint,
     sleepHint,
+    resonanceTopic,
   ])
 
   // Re-schedule 4-stage gentle notifications only when stage level, name, or toggle changes

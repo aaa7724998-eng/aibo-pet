@@ -85,6 +85,8 @@ export interface ChatTurn {
   actionNote?: string
   /** Subtle whisper chips for silent actions executed by the subconscious executive brain */
   toolChips?: TurnToolChip[]
+  /** True when Aibo initiated this topic autonomously from her Resonance Field */
+  isProactive?: boolean
 }
 
 export type MemoryTier = 'core' | 'archival'
@@ -328,6 +330,49 @@ export interface PetProfile {
   activeExpression: ExpressionId
 }
 
+export interface DynamicFormVector {
+  /** -1 (exhausted/late night) .. +1 (energetic/refreshed) */
+  energy: number
+  /** -1 (stressed/down) .. +1 (warm/cheerful) */
+  mood: number
+  /** 0 .. 1 (needs gentle care: sleep deficit, low water, cold/rain, tired) */
+  careNeed: number
+  /** 0 .. 1 (work/study/pomodoro concentration mode) */
+  focus: number
+  /** 0 .. 1 (curiosity, sharing, outings, exploring) */
+  curiosity: number
+  /** 0 .. 1 (social longing / bond warmth / long gap) */
+  socialPull: number
+  /** 0 .. 1 (time-sensitive urgency: due open loop, sudden weather shift) */
+  urgency: number
+  /** -1 (in refractory cooldown) .. +1 (fresh / unmentioned) */
+  novelty: number
+}
+
+export interface ResonanceState {
+  /** Exponential moving average of recent conversational form (emotional inertia) */
+  emaForm?: DynamicFormVector
+  /** Last timestamp Aibo autonomously initiated a proactive topic */
+  lastProactiveAt?: number
+  /** Refractory timestamps per atomId so she never repeats proactive topics */
+  proactiveHistory?: Record<string, number>
+  /** Number of consecutive proactive openers unanswered by the user (No-Nag Backoff) */
+  unansweredProactiveCount?: number
+  /** Short label of the last autonomous topic she brought up */
+  lastProactiveSummary?: string
+}
+
+export interface ChatArchiveDigest {
+  id: string
+  createdAt: number
+  fromTs: number
+  toTs: number
+  turnCount: number
+  topics: string[]
+  summary: string
+  starredQuotes: string[]
+}
+
 export interface PetAppState {
   version: number
   settings: PetSettings
@@ -344,4 +389,6 @@ export interface PetAppState {
   gomokuStats: BoardGameStats
   chessStats: BoardGameStats
   wishlist: WishItem[]
+  resonance?: ResonanceState
+  chatArchives?: ChatArchiveDigest[]
 }

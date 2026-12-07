@@ -653,3 +653,49 @@ export async function testApiConnection(settings: PetSettings): Promise<string> 
     window.clearTimeout(timer)
   }
 }
+
+/**
+ * Generates a natural 1–2 bubble proactive topic opener initiated autonomously from the
+ * Resonance Field (zero tool schemas, preserves bond-stage voice and LINE rhythm).
+ */
+export async function generateProactivePetOpener(params: {
+  settings: PetSettings
+  pet: PetProfile
+  memories: MemoryNote[]
+  topicSeed: string
+  fallbackWhisper: string
+  likedVoicePairs?: Array<{ user: string; aibo: string }>
+}): Promise<GeneratePetReplyResult> {
+  const { settings, pet, memories, topicSeed, fallbackWhisper, likedVoicePairs } = params
+  if (!hasConfiguredKey(settings)) {
+    await new Promise((r) => setTimeout(r, 320))
+    const stage = getBondStage(pet.bond)
+    const demoLine = fallbackWhisper.trim() || stage.starterPrompts[0] || '欸，突然想到你'
+    return { bubbles: [demoLine], modelUsed: 'demo' }
+  }
+
+  const systemPrompt = buildPetSystemPrompt({
+    pet,
+    memories,
+    coreMemories: memories.filter((m) => !m.supersededById).slice(0, 3),
+    likedVoicePairs,
+    subconsciousNote: topicSeed,
+  })
+
+  const raw = await callLightweightText({
+    settings,
+    systemPrompt,
+    userPrompt:
+      '（對方剛點進來，你剛心裡突然浮現上面的念頭，主動跟他說 1～2 句簡短自然的話，像真的傳 LINE 開話題一樣，可選用 ||| 斷成兩則短訊）',
+    temperature: Math.min(1, Math.max(0.7, settings.temperature)),
+    maxOutputTokens: 140,
+    isBackground: false,
+    usePrimaryModel: true,
+  })
+
+  const bubbles = parsePetReply(raw)
+  return {
+    bubbles: bubbles.length > 0 ? bubbles : [fallbackWhisper || '欸，在忙嗎？'],
+    modelUsed: getActiveModelId(settings),
+  }
+}

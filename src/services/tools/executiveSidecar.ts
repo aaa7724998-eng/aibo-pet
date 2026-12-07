@@ -226,6 +226,7 @@ export async function runExecutiveSidecar(params: {
   state: PetAppState
   userText: string
   queryVector?: number[] | null
+  toolFormBoosts?: Record<string, number>
   forceSearch?: boolean
   nowMs?: number
   handlers: ToolActionHandlers
@@ -238,6 +239,7 @@ export async function runExecutiveSidecar(params: {
     state,
     userText,
     queryVector = null,
+    toolFormBoosts,
     forceSearch = false,
     nowMs = Date.now(),
     handlers,
@@ -283,6 +285,7 @@ export async function runExecutiveSidecar(params: {
   const candidates = routeToolsForTurn({
     userText: clean,
     queryVector,
+    toolFormBoosts,
     forceSearch: false,
     topK: 4,
   })

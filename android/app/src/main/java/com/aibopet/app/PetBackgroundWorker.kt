@@ -51,6 +51,7 @@ class PetBackgroundWorker(
             ?: "https://generativelanguage.googleapis.com"
         val weatherHint = prefs.getString("weatherHint", "") ?: ""
         val cachedSleepHint = prefs.getString("sleepHint", "") ?: ""
+        val resonanceTopic = prefs.getString("resonanceTopic", "") ?: ""
         val slot = inputData.getString("slot") ?: detectSlot()
         val isTest = inputData.getBoolean("isTest", false)
 
@@ -81,6 +82,7 @@ class PetBackgroundWorker(
                 bondStage = bondStage,
                 sleepHint = liveSleepHint,
                 weatherHint = weatherHint,
+                resonanceTopic = resonanceTopic,
                 slot = slot,
             )
         } else {
@@ -165,6 +167,7 @@ class PetBackgroundWorker(
         bondStage: BondStage,
         sleepHint: String,
         weatherHint: String,
+        resonanceTopic: String,
         slot: String,
     ): String? {
         val timeDesc = when (slot) {
@@ -175,6 +178,7 @@ class PetBackgroundWorker(
         val extra = buildString {
             if (sleepHint.isNotBlank()) append("（$sleepHint）")
             if (weatherHint.isNotBlank()) append("（天氣：$weatherHint）")
+            if (resonanceTopic.isNotBlank()) append("（心裡剛浮現的念頭：$resonanceTopic）")
         }
         val prompt =
             "你是養在對方手機裡的小寵物「$petName」，語氣像小貓般自然真實，現在熟度狀態：${PetStageRules.toneDescription(bondStage)}。" +

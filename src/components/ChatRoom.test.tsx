@@ -94,4 +94,48 @@ describe('ChatRoom', () => {
     fireEvent.click(screen.getByLabelText('撤銷 +350ml（今日 1150ml）'))
     expect(props.onUndoToolChip).toHaveBeenCalledWith('a1', 'chip_1')
   })
+
+  it('windows long chat history to latest 28 turns and loads older turns on demand', () => {
+    const manyTurns: ChatTurn[] = Array.from({ length: 40 }, (_, i) => ({
+      id: `turn_${i}`,
+      role: i % 2 === 0 ? 'user' : 'assistant',
+      bubbles: [`訊息編號_${i}`],
+      createdAt: 1_700_000_000_000 + i * 1000,
+    }))
+    renderRoom(manyTurns)
+
+    expect(screen.getByText('訊息編號_39')).toBeTruthy()
+    expect(screen.queryByText('訊息編號_0')).toBeNull()
+    fireEvent.click(screen.getByText(/載入更早的對話（還有 12 則）/))
+    expect(screen.getByText('訊息編號_0')).toBeTruthy()
+  })
+
+  it('filters turns via search bar and renders proactive badge', () => {
+    const onArchiveOldTurns = vi.fn()
+    const list: ChatTurn[] = [
+      ...Array.from({ length: 24 }, (_, i) => ({
+        id: `m_${i}`,
+        role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+        bubbles: [`普通閒聊_${i}`],
+        createdAt: 1_700_000_000_000 + i * 1000,
+      })),
+      {
+        id: 'pro_1',
+        role: 'assistant',
+        bubbles: ['外面降溫了要不要吃火鍋'],
+        createdAt: 1_700_000_050_000,
+        isProactive: true,
+      },
+    ]
+    renderRoom(list, { onArchiveOldTurns })
+    expect(screen.getByText('✨ 突然想到你')).toBeTruthy()
+
+    fireEvent.click(screen.getByLabelText('搜尋與整理聊天紀錄'))
+    fireEvent.change(screen.getByLabelText('搜尋聊天紀錄'), { target: { value: '火鍋' } })
+    expect(screen.getByText('外面降溫了要不要吃火鍋')).toBeTruthy()
+    expect(screen.queryByText('普通閒聊_23')).toBeNull()
+
+    fireEvent.click(screen.getByText(/整理舊對話/))
+    expect(onArchiveOldTurns).toHaveBeenCalledTimes(1)
+  })
 })

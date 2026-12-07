@@ -110,6 +110,7 @@ class PetBackgroundPlugin : Plugin() {
             .putString("baseUrl", call.getString("baseUrl", "https://generativelanguage.googleapis.com") ?: "https://generativelanguage.googleapis.com")
             .putString("weatherHint", call.getString("weatherHint", "") ?: "")
             .putString("sleepHint", call.getString("sleepHint", "") ?: "")
+            .putString("resonanceTopic", call.getString("resonanceTopic", "") ?: "")
             .apply()
 
         PetSecretStore.saveApiKey(context, call.getString("apiKey", "") ?: "")

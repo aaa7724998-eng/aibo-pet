@@ -1,0 +1,164 @@
+import type { ChatArchiveDigest, ChatTurn, MemoryNote } from '../types/pet'
+import { uid } from '../utils/id'
+import { extractEntitiesLocal, integrateMemoryIntoGraph } from './associativeMemory'
+import { inferMemoryCategory, isDuplicateMemory } from './memoryObserver'
+
+export interface ArchiveOldTurnsResult {
+  archivedCount: number
+  remainingTurns: ChatTurn[]
+  digest: ChatArchiveDigest | null
+  updatedMemories: MemoryNote[]
+  extractedMemoriesCount: number
+}
+
+function turnText(turn: ChatTurn): string {
+  return turn.bubbles
+    .map((b) => b.trim())
+    .filter(Boolean)
+    .join(' ')
+}
+
+function formatShortRange(fromTs: number, toTs: number): string {
+  const fmt = (ts: number) => {
+    const d = new Date(ts)
+    return `${d.getMonth() + 1}/${d.getDate()}`
+  }
+  const a = fmt(fromTs)
+  const b = fmt(toTs)
+  return a === b ? a : `${a}～${b}`
+}
+
+/**
+ * Compresses older chat turns into a compact `ChatArchiveDigest` while keeping:
+ * 1. The latest `keepRecent` turns untouched in the active chat room.
+ * 2. Any `★ liked` assistant turns (and their preceding user turn) so organic voice learning
+ *    and fine-tuning ratings are never lost.
+ * 3. Any explicit "我喜歡 / 我討厭" cues in archived user turns promoted into Hippocampus.
+ */
+export function archiveOlderTurns(params: {
+  turns: ChatTurn[]
+  memories: MemoryNote[]
+  keepRecent?: number
+  nowMs?: number
+}): ArchiveOldTurnsResult {
+  const { turns, memories, keepRecent = 20, nowMs = Date.now() } = params
+  const cleanTurns = turns.filter((t) => !t.isPending)
+  if (cleanTurns.length <= keepRecent + 4) {
+    return {
+      archivedCount: 0,
+      remainingTurns: turns,
+      digest: null,
+      updatedMemories: memories,
+      extractedMemoriesCount: 0,
+    }
+  }
+
+  const splitIndex = Math.max(0, cleanTurns.length - keepRecent)
+  const older = cleanTurns.slice(0, splitIndex)
+  const recent = cleanTurns.slice(splitIndex)
+
+  // Preserve starred assistant turns and their immediate preceding user prompt
+  const preservedIndices = new Set<number>()
+  for (let i = 0; i < older.length; i++) {
+    const t = older[i]
+    if (t.role === 'assistant' && t.liked && !t.isError) {
+      preservedIndices.add(i)
+      if (i > 0 && older[i - 1].role === 'user') preservedIndices.add(i - 1)
+    }
+  }
+
+  const toArchive = older.filter((_, i) => !preservedIndices.has(i))
+  if (toArchive.length < 4) {
+    return {
+      archivedCount: 0,
+      remainingTurns: turns,
+      digest: null,
+      updatedMemories: memories,
+      extractedMemoriesCount: 0,
+    }
+  }
+
+  const preserved = older.filter((_, i) => preservedIndices.has(i))
+  const remainingTurns = [...preserved, ...recent]
+
+  // Collect top entities / recurring topics across archived turns
+  const topicFreq = new Map<string, number>()
+  const starredQuotes: string[] = []
+  let updatedMemories = memories
+  let extractedMemoriesCount = 0
+
+  for (const t of toArchive) {
+    const txt = turnText(t)
+    if (!txt) continue
+    for (const ent of extractEntitiesLocal(txt, 4)) {
+      topicFreq.set(ent, (topicFreq.get(ent) ?? 0) + 1)
+    }
+    if (t.role === 'user') {
+      const mLike = txt.match(/我(?:很|超|最)?喜歡([^，。！!？?]{2,14})/)
+      if (mLike?.[1]) {
+        const note = `喜歡${mLike[1].trim()}`
+        if (!isDuplicateMemory(note, updatedMemories)) {
+          updatedMemories = integrateMemoryIntoGraph({
+            newMemory: {
+              id: uid('mem'),
+              text: note,
+              createdAt: t.createdAt,
+              source: 'auto',
+              tier: 'archival',
+              kind: 'profile',
+              category: inferMemoryCategory(note),
+              entities: extractEntitiesLocal(note, 4),
+            },
+            existing: updatedMemories,
+            nowMs,
+          })
+          extractedMemoriesCount++
+        }
+      }
+    }
+  }
+
+  for (const t of preserved) {
+    if (t.role === 'assistant' && t.liked) {
+      const q = turnText(t).slice(0, 36)
+      if (q) starredQuotes.push(q)
+    }
+  }
+
+  const topics = Array.from(topicFreq.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([k]) => k)
+
+  const fromTs = toArchive[0].createdAt
+  const toTs = toArchive[toArchive.length - 1].createdAt
+  const userSample = toArchive
+    .filter((t) => t.role === 'user')
+    .map(turnText)
+    .filter((s) => s.length >= 4)
+    .slice(-2)
+    .map((s) => s.slice(0, 20))
+
+  const topicLine = topics.length > 0 ? `聊到了 ${topics.slice(0, 4).join('、')}` : '聊了不少生活日常'
+  const sampleLine = userSample.length > 0 ? `（例如「${userSample.join('」、「')}」）` : ''
+  const summary = `${formatShortRange(fromTs, toTs)} 共 ${toArchive.length} 則對話，${topicLine}${sampleLine}`
+
+  const digest: ChatArchiveDigest = {
+    id: uid('arch'),
+    createdAt: nowMs,
+    fromTs,
+    toTs,
+    turnCount: toArchive.length,
+    topics,
+    summary: summary.slice(0, 120),
+    starredQuotes: starredQuotes.slice(0, 3),
+  }
+
+  return {
+    archivedCount: toArchive.length,
+    remainingTurns,
+    digest,
+    updatedMemories,
+    extractedMemoriesCount,
+  }
+}

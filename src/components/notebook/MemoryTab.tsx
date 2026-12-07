@@ -7,10 +7,19 @@ import {
   inferMemoryCategory,
   MEMORY_CATEGORY_META,
 } from '../../services/memoryObserver'
-import type { ChatTurn, DiaryEntry, MemoryCategory, MemoryNote, PetProfile } from '../../types/pet'
+import type {
+  ChatTurn,
+  DiaryEntry,
+  MemoryCategory,
+  MemoryNote,
+  PetAppState,
+  PetProfile,
+} from '../../types/pet'
 import { ALL_CATEGORIES } from './helpers'
+import { ResonanceCard } from './ResonanceCard'
 
 export interface MemoryTabProps {
+  appState?: PetAppState
   pet: PetProfile
   memories: MemoryNote[]
   diary: DiaryEntry[]
@@ -34,12 +43,14 @@ export interface MemoryTabProps {
   onToggleMemoryTier: (id: string) => void
   onBackfillVectors: () => void
   onConsolidateMemories?: () => void
+  onTriggerProactiveChat?: () => void
   onExportMarkdown: (filename: string, content: string) => void
   onCopyText: (text: string, successLabel: string) => void
   onToggleLikeTurn: (turnId: string) => void
 }
 
 export function MemoryTab({
+  appState,
   pet,
   memories,
   diary,
@@ -63,6 +74,7 @@ export function MemoryTab({
   onToggleMemoryTier,
   onBackfillVectors,
   onConsolidateMemories,
+  onTriggerProactiveChat,
   onExportMarkdown,
   onCopyText,
   onToggleLikeTurn,
@@ -88,6 +100,12 @@ export function MemoryTab({
 
   return (
     <>
+      {appState && (
+        <ResonanceCard
+          appState={appState}
+          onTriggerProactiveChat={onTriggerProactiveChat}
+        />
+      )}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
         <div className="field-group">
           <label className="field-label" htmlFor="pet-name-input">

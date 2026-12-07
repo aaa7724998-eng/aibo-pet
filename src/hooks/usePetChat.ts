@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { generatePetReply } from '../services/aiClient'
+import { generatePetReply, generateProactivePetOpener } from '../services/aiClient'
 import { integrateMemoryIntoGraph } from '../services/associativeMemory'
 import { getBondStage } from '../services/bondStages'
 import { assembleAmbientContext } from '../services/contextAssembler'
@@ -25,6 +25,7 @@ import {
   inferUserStyleHint,
 } from '../services/promptBuilder'
 import { inferExpressionFromReply } from '../services/replyParser'
+import { evaluateProactiveEmergence, resonateWithTurn } from '../services/resonanceField'
 import { runExecutiveSidecar } from '../services/tools/executiveSidecar'
 import type { ToolActionHandlers } from '../services/tools/types'
 import { speakPetText, stopPetSpeech, subscribeLipSync } from '../services/ttsService'
@@ -227,11 +228,21 @@ export function usePetChat({
         const likedVoicePairs = extractLikedVoicePairs(snap.turns, 2)
         const userStyleHint = inferUserStyleHint(turnsForModel)
 
+        const resonanceHit = text
+          ? resonateWithTurn({
+              state: snap,
+              userText: text,
+              queryVector: recall.queryVector,
+              nowMs: now,
+            })
+          : null
+
         const exec = text
           ? await runExecutiveSidecar({
               state: snap,
               userText: text,
               queryVector: recall.queryVector,
+              toolFormBoosts: resonanceHit?.toolFormBoosts,
               forceSearch,
               nowMs: now,
               handlers: toolHandlersRef.current,
@@ -239,6 +250,12 @@ export function usePetChat({
               onSlowToolEnd: () => setIsSearching(false),
             })
           : { sensoryNote: '', searchFact: '', chips: [], ranTools: [], usedExecutiveLlm: false }
+
+        const combinedSubconsciousNote = [exec.sensoryNote, resonanceHit?.implicitContextNote]
+          .map((s) => s?.trim())
+          .filter(Boolean)
+          .join('；')
+          .slice(0, 140)
 
         const effectivePet = immediateNewName
           ? { ...snap.pet, ownerName: immediateNewName }
@@ -263,7 +280,7 @@ export function usePetChat({
           weatherHint: ambient.weatherHint,
           sleepHint: ambient.sleepHint,
           extraContext: ambient.extraContext,
-          subconsciousNote: exec.sensoryNote,
+          subconsciousNote: combinedSubconsciousNote,
           searchFact: exec.searchFact,
           turns: turnsForModel,
         })
@@ -307,6 +324,15 @@ export function usePetChat({
                     }
                   : {}),
               },
+              ...(isLast
+                ? {
+                    resonance: {
+                      ...(prev.resonance ?? {}),
+                      ...(resonanceHit ? { emaForm: resonanceHit.turnForm } : {}),
+                      unansweredProactiveCount: 0,
+                    },
+                  }
+                : {}),
               ...(needMemPatch
                 ? {
                     memories: prev.memories.map((m) => {
@@ -495,6 +521,85 @@ export function usePetChat({
     [setState, showToast, stateRef]
   )
 
+  const tryProactiveOpener = useCallback(
+    async (force = false): Promise<boolean> => {
+      if (sendingLockRef.current) return false
+      const snap = stateRef.current
+      const now = Date.now()
+      const evalRes = evaluateProactiveEmergence({ state: snap, nowMs: now, force })
+      if (!evalRes.shouldFire || !evalRes.topicSeed) return false
+
+      sendingLockRef.current = true
+      const assistantId = uid('msg')
+      setIsReplying(true)
+      setState((prev) => ({
+        ...prev,
+        turns: [
+          ...prev.turns,
+          {
+            id: assistantId,
+            role: 'assistant' as const,
+            bubbles: [],
+            createdAt: now,
+            isPending: true,
+            isProactive: true,
+          },
+        ].slice(-120),
+      }))
+
+      try {
+        const res = await generateProactivePetOpener({
+          settings: snap.settings,
+          pet: snap.pet,
+          memories: snap.memories,
+          topicSeed: evalRes.topicSeed,
+          fallbackWhisper: evalRes.homeWhisper,
+          likedVoicePairs: extractLikedVoicePairs(snap.turns, 2),
+        })
+        const bubbles = res.bubbles
+        const expr = inferExpressionFromReply(bubbles.join(' '), '')
+        for (let i = 0; i < bubbles.length; i++) {
+          if (i > 0) await sleep(Math.min(850, Math.max(420, bubbles[i].length * 26)))
+          const isLast = i === bubbles.length - 1
+          const visible = bubbles.slice(0, i + 1)
+          setState((prev) => {
+            const finishedAt = Date.now()
+            const nextHistory = { ...(prev.resonance?.proactiveHistory ?? {}) }
+            for (const aid of evalRes.firedAtomIds) nextHistory[aid] = finishedAt
+            return {
+              ...prev,
+              pet: { ...prev.pet, activeExpression: expr },
+              ...(isLast
+                ? {
+                    resonance: {
+                      ...(prev.resonance ?? {}),
+                      lastProactiveAt: finishedAt,
+                      proactiveHistory: nextHistory,
+                      unansweredProactiveCount: (prev.resonance?.unansweredProactiveCount ?? 0) + 1,
+                      lastProactiveSummary: evalRes.homeWhisper,
+                    },
+                  }
+                : {}),
+              turns: prev.turns.map((t) =>
+                t.id === assistantId
+                  ? { ...t, bubbles: visible, isPending: !isLast, createdAt: finishedAt, isProactive: true }
+                  : t
+              ),
+            }
+          })
+        }
+        return true
+      } catch {
+        setState((prev) => ({ ...prev, turns: prev.turns.filter((t) => t.id !== assistantId) }))
+        return false
+      } finally {
+        sendingLockRef.current = false
+        setIsReplying(false)
+      }
+    },
+    [setState, stateRef]
+  )
+
   return {
     isReplying,
     isSearching,
@@ -504,6 +609,7 @@ export function usePetChat({
     handleToggleLikeTurn,
     handleToggleFixTurn,
     handleUndoToolChip,
+    tryProactiveOpener,
     stopPetSpeech,
   }
 }

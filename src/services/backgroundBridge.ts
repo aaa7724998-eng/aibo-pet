@@ -32,6 +32,7 @@ interface PetBackgroundPluginInterface {
     baseUrl: string
     weatherHint: string
     sleepHint: string
+    resonanceTopic?: string
   }) => Promise<{ synced: boolean }>
   consumePendingOverlayActions: () => Promise<{ snackCount: number; petCount: number }>
   requestOverlayPermission: () => Promise<{ granted: boolean; openedSettings?: boolean }>
@@ -122,6 +123,7 @@ export async function syncNativePetConfig(opts: {
   baseUrl: string
   weatherHint: string
   sleepHint: string
+  resonanceTopic?: string
 }): Promise<void> {
   if (!Capacitor.isNativePlatform()) return
   try {

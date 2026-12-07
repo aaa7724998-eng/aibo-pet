@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+### Added
+- **統一心智共振場（`services/resonanceField.ts`）**：以 256 維語義 ＋ 8 維生活動能形態（含 EMA 情緒慣性）統一編碼記憶、懸念、願望與即時生理／天氣脈搏，即使沒提關鍵字也能跨資料共鳴。
+- **主動開話題引擎（`evaluateProactiveEmergence` + `generateProactivePetOpener`）**：進聊天室、首頁低語與 Android 背景推播（`PetBackgroundWorker.kt`）都能依門檻放電自然主動開頭，並內建三道防洗版煞車（未回鎖定、3 小時冷卻、16 小時話題不應期）。
+- **小本本「心智共振雷達」（`ResonanceCard.tsx`）**：即時顯示 8 維形態、浮現張力、發亮念頭，並提供一鍵實測主動開話題。
+- **長對話管理（`chatArchive.ts`、`ChatHistoryTools.tsx`）**：視窗化漸進載入（預設最新 28 則＋無跳動載入更早對話）、關鍵字與分類篩選（★收藏／📷照片／✨主動說）、一鍵「整理舊對話」壓縮封存摘要並保留收藏與記憶。
+
+### Fixed
+- **修復打字／開鍵盤／上傳照片時聊天室往上跳動**（`useChatScrollPin.ts`、`chat.css`、`redesign-v2.css`）：移除造成高度跳動的 `content-visibility: auto` 與自動 `scroll-behavior: smooth`，加上 `overflow-anchor: none`、`visualViewport` 鍵盤偵測（開啟鍵盤時收起底部 Dock 84px 留白）、`ResizeObserver` 與圖片 `onLoad` 釘底。
+
 ## 0.3.0
 ### Added
 - **雙腦解耦工具引擎（`services/tools/*`）**：

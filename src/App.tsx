@@ -25,6 +25,7 @@ import {
   useWarmUpPanels,
 } from './lazyPanels'
 import { isNativeAndroid } from './services/nativeBridge'
+import { evaluateProactiveEmergence } from './services/resonanceField'
 import { canEmbedWithGemini } from './services/vectorMemory'
 
 export default function App() {
@@ -137,9 +138,28 @@ export default function App() {
     syncPomoPreset(stateRef.current.pomodoro.focusPresetMin)
   }, [hydratedFromIdb, stateRef, syncPomoPreset])
 
+  const { tryProactiveOpener } = chat
+  useEffect(() => {
+    if (!hydratedFromIdb || activeTab !== 'chat') return
+    const timer = window.setTimeout(() => {
+      void tryProactiveOpener(false)
+    }, 450)
+    return () => window.clearTimeout(timer)
+  }, [hydratedFromIdb, activeTab, tryProactiveOpener])
+
+  const handleTriggerProactiveChat = useCallback(() => {
+    goChat()
+    window.setTimeout(() => {
+      void tryProactiveOpener(true)
+    }, 220)
+  }, [goChat, tryProactiveOpener])
+
   const hasKey = hasConfiguredKey(state.settings)
   const { unreadDiaryCount, unreadPostcardCount, totalUnreadJournal, likedTurns, lastChatSnippet } =
     useAppDerived(state)
+  const homeResonance = evaluateProactiveEmergence({ state })
+  const effectiveHomeWhisper =
+    store.whisper || (homeResonance.shouldFire ? homeResonance.homeWhisper : '')
 
   const openLifeSection = useCallback((section?: CareTab) => {
     setVisualTab('life')
@@ -240,7 +260,7 @@ export default function App() {
             pomoSecondsLeft={isHomeVisible ? care.pomoSecondsLeft : 0}
             activeTrip={state.outing.activeTrip}
             tripSecondsLeft={isHomeVisible ? outing.tripSecondsLeft : 0}
-            whisper={isHomeVisible ? store.whisper : ''}
+            whisper={isHomeVisible ? effectiveHomeWhisper : ''}
             lastChatSnippet={lastChatSnippet}
             levelUpPulse={store.levelUpPulse}
             hasApiKey={hasKey}
@@ -258,6 +278,7 @@ export default function App() {
             <ChatRoom
               pet={state.pet}
               turns={state.turns}
+              archives={state.chatArchives}
               activeTrip={state.outing.activeTrip}
               isReplying={chat.isReplying}
               isSearching={chat.isSearching}
@@ -270,6 +291,7 @@ export default function App() {
               onToggleLikeTurn={chat.handleToggleLikeTurn}
               onToggleFixTurn={chat.handleToggleFixTurn}
               onUndoToolChip={chat.handleUndoToolChip}
+              onArchiveOldTurns={() => store.handleArchiveOldTurns(20)}
               onBackHome={goHome}
               onOpenSettings={openSettings}
               onQuickWater={onQuickWater}
@@ -358,6 +380,7 @@ export default function App() {
                 onChangeTab={setJournalTab}
                 hasApiKey={hasKey}
                 onOpenSettings={openSettings}
+                appState={state}
                 pet={state.pet}
                 memories={state.memories}
                 diary={state.diary}
@@ -381,6 +404,7 @@ export default function App() {
                 onToggleMemoryTier={store.handleToggleMemoryTier}
                 onBackfillVectors={onBackfillVectors}
                 onConsolidateMemories={() => void store.handleConsolidateMemories(true)}
+                onTriggerProactiveChat={handleTriggerProactiveChat}
                 onExportMarkdown={onExportMarkdown}
                 onCopyText={onCopyText}
                 onAddWish={store.handleAddWish}

@@ -98,6 +98,11 @@ export function createInitialPetState(now = Date.now()): PetAppState {
         createdAt: now - 1000,
       },
     ],
+    resonance: {
+      unansweredProactiveCount: 0,
+      proactiveHistory: {},
+    },
+    chatArchives: [],
   }
 }
 
@@ -262,6 +267,11 @@ export function mergeWithDefaults(raw: Partial<PetAppState> | null | undefined):
     gomokuStats,
     chessStats,
     wishlist,
+    resonance: {
+      ...(base.resonance ?? {}),
+      ...(raw.resonance ?? {}),
+    },
+    chatArchives: Array.isArray(raw.chatArchives) ? raw.chatArchives.slice(0, 30) : [],
   }
 }
 

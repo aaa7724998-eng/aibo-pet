@@ -16,16 +16,22 @@ import {
   VolumeX,
   X,
 } from 'lucide-react'
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useMemo, useRef, useState } from 'react'
 import { getBondStage } from '../services/bondStages'
 import { hapticLight } from '../services/nativeBridge'
-import type { ActiveTrip, ChatImage, ChatTurn, PetProfile } from '../types/pet'
+import type { ActiveTrip, ChatArchiveDigest, ChatImage, ChatTurn, PetProfile } from '../types/pet'
 import { formatShortTime } from '../utils/id'
 import { compressImageFile } from '../utils/image'
+import { ChatHistoryTools, type ChatFilterKind } from './chat/ChatHistoryTools'
+import { useChatScrollPin } from './chat/useChatScrollPin'
+
+const INITIAL_VISIBLE_TURNS = 28
+const LOAD_MORE_STEP = 30
 
 interface ChatRoomProps {
   pet: PetProfile
   turns: ChatTurn[]
+  archives?: ChatArchiveDigest[]
   activeTrip: ActiveTrip | null
   isReplying: boolean
   isSearching: boolean
@@ -38,6 +44,7 @@ interface ChatRoomProps {
   onToggleLikeTurn: (turnId: string) => void
   onToggleFixTurn?: (turnId: string) => void
   onUndoToolChip?: (turnId: string, chipId: string) => void
+  onArchiveOldTurns?: () => void
   onBackHome: () => void
   onOpenSettings: () => void
   onQuickWater: () => void
@@ -68,6 +75,7 @@ function formatDividerLabel(ts: number): string {
 export const ChatRoom = memo(function ChatRoom({
   pet,
   turns,
+  archives = [],
   activeTrip,
   isReplying,
   isSearching,
@@ -80,6 +88,7 @@ export const ChatRoom = memo(function ChatRoom({
   onToggleLikeTurn,
   onToggleFixTurn,
   onUndoToolChip,
+  onArchiveOldTurns,
   onBackHome,
   onOpenSettings,
   onQuickWater,
@@ -91,42 +100,59 @@ export const ChatRoom = memo(function ChatRoom({
   const [pendingImages, setPendingImages] = useState<ChatImage[]>([])
   const [searchMode, setSearchMode] = useState(false)
   const [quickDockOpen, setQuickDockOpen] = useState(false)
-  const [showScrollBottom, setShowScrollBottom] = useState(false)
+  const [toolsOpen, setToolsOpen] = useState(false)
+  const [historyQuery, setHistoryQuery] = useState('')
+  const [historyFilter, setHistoryFilter] = useState<ChatFilterKind>('all')
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_TURNS)
   const [previewPhotoUrl, setPreviewPhotoUrl] = useState<string | null>(null)
   const [expandedChipId, setExpandedChipId] = useState<string | null>(null)
-  const scrollRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   const stage = getBondStage(pet.bond)
+  const isFiltering = historyQuery.trim().length > 0 || historyFilter !== 'all'
 
-  const scrollToBottom = useCallback((smooth = true) => {
-    const el = scrollRef.current
-    if (!el) return
-    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' })
-  }, [])
+  const filteredTurns = useMemo(() => {
+    const q = historyQuery.trim().toLowerCase()
+    if (!q && historyFilter === 'all') return turns
+    return turns.filter((t) => {
+      if (historyFilter === 'liked' && !t.liked) return false
+      if (historyFilter === 'photos' && (!t.images || t.images.length === 0)) return false
+      if (historyFilter === 'proactive' && !t.isProactive) return false
+      if (q) {
+        const joined = t.bubbles.join(' ').toLowerCase()
+        if (!joined.includes(q)) return false
+      }
+      return true
+    })
+  }, [turns, historyQuery, historyFilter])
 
-  useEffect(() => {
-    const el = scrollRef.current
-    if (!el) return
-    el.scrollTop = el.scrollHeight
-  }, [])
+  const displayedTurns = useMemo(() => {
+    if (isFiltering || filteredTurns.length <= visibleCount) return filteredTurns
+    return filteredTurns.slice(-visibleCount)
+  }, [filteredTurns, isFiltering, visibleCount])
 
-  useEffect(() => {
-    const el = scrollRef.current
-    if (!el) return
-    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-    if (distFromBottom < 240 || isReplying) {
-      el.scrollTop = el.scrollHeight
-    }
-  }, [turns, isReplying])
+  const hiddenCount = isFiltering ? 0 : Math.max(0, filteredTurns.length - displayedTurns.length)
+  const lastTurn = displayedTurns[displayedTurns.length - 1]
+  const lastTurnKey = lastTurn
+    ? `${lastTurn.id}:${lastTurn.bubbles.length}:${lastTurn.isPending ? 1 : 0}:${lastTurn.toolChips?.length ?? 0}`
+    : ''
 
-  const handleScroll = () => {
-    const el = scrollRef.current
-    if (!el) return
-    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-    setShowScrollBottom(distFromBottom > 180)
-  }
+  const {
+    scrollRef,
+    composerRef,
+    showScrollBottom,
+    handleScroll,
+    forcePinBottom,
+    scrollToBottom,
+    preserveScrollOnPrepend,
+    handleMediaLoaded,
+  } = useChatScrollPin({
+    turnCount: displayedTurns.length,
+    lastTurnKey,
+    isReplying,
+    pendingImageCount: pendingImages.length,
+  })
 
   const handlePickFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return
@@ -137,13 +163,17 @@ export const ChatRoom = memo(function ChatRoom({
       }
     }
     if (fileRef.current) fileRef.current.value = ''
+    forcePinBottom()
   }
 
   const submit = () => {
     const clean = input.trim()
     if ((!clean && pendingImages.length === 0) || isReplying) return
     void hapticLight()
-    onSend(clean, pendingImages, searchMode)
+    if (isFiltering) {
+      setHistoryQuery('')
+      setHistoryFilter('all')
+    }
     setInput('')
     setPendingImages([])
     setSearchMode(false)
@@ -151,6 +181,8 @@ export const ChatRoom = memo(function ChatRoom({
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto'
     }
+    forcePinBottom()
+    onSend(clean, pendingImages, searchMode)
   }
 
   const liveSubtitle = isSearching
@@ -185,6 +217,20 @@ export const ChatRoom = memo(function ChatRoom({
         </button>
 
         <div className="chat-header-actions">
+          {(turns.length > 0 || archives.length > 0) && (
+            <button
+              type="button"
+              className={`room-icon-orb ${toolsOpen || isFiltering ? 'attention' : ''}`}
+              onClick={() => {
+                void hapticLight()
+                setToolsOpen((v) => !v)
+              }}
+              aria-label="搜尋與整理聊天紀錄"
+              title="搜尋／篩選／封存舊對話"
+            >
+              <Search size={15} />
+            </button>
+          )}
           <button
             type="button"
             className="room-icon-orb"
@@ -209,6 +255,18 @@ export const ChatRoom = memo(function ChatRoom({
         </div>
       </header>
 
+      <ChatHistoryTools
+        open={toolsOpen}
+        query={historyQuery}
+        onChangeQuery={setHistoryQuery}
+        filter={historyFilter}
+        onChangeFilter={setHistoryFilter}
+        totalTurns={turns.length}
+        archives={archives}
+        onArchiveOldTurns={onArchiveOldTurns}
+        onClose={() => setToolsOpen(false)}
+      />
+
       {!hasApiKey && (
         <div className="demo-banner">
           <span>目前是本地體驗模式，貼上免費 Gemini API Key 就能跟她自然聊起來</span>
@@ -220,31 +278,65 @@ export const ChatRoom = memo(function ChatRoom({
 
       <div className="chat-scroll-shell">
         <div ref={scrollRef} className="chat-scroll" onScroll={handleScroll}>
-          {turns.length === 0 ? (
-            <div className="chat-empty">
-              <h2 className="chat-empty-title">{pet.name} 剛窩進這個小角落</h2>
-              <p className="chat-empty-desc">
-                {stage.level === 1
-                  ? '她現在還不太認識你，有點好奇又有點怕生。隨口打聲招呼、或拍張照給她看，慢慢聊熟就好。'
-                  : `她現在處於「${stage.title}」階段，隨口說句什麼她就會探出頭來。`}
-              </p>
-              <div className="starter-row">
-                {stage.starterPrompts.map((text) => (
-                  <button
-                    key={text}
-                    type="button"
-                    className="starter-chip"
-                    onClick={() => onSend(text, [], false)}
-                    disabled={isReplying}
-                  >
-                    {text}
-                  </button>
-                ))}
-              </div>
+          {(hiddenCount > 0 || (onArchiveOldTurns && turns.length >= 60 && !isFiltering)) && (
+            <div className="chat-load-older-wrap">
+              {hiddenCount > 0 && (
+                <button
+                  type="button"
+                  className="chat-load-older-btn"
+                  onClick={() =>
+                    preserveScrollOnPrepend(() =>
+                      setVisibleCount((prev) => prev + LOAD_MORE_STEP)
+                    )
+                  }
+                >
+                  ⬆️ 載入更早的對話（還有 {hiddenCount} 則）
+                </button>
+              )}
+              {onArchiveOldTurns && turns.length >= 60 && !isFiltering && (
+                <button
+                  type="button"
+                  className="chat-archive-nudge"
+                  onClick={onArchiveOldTurns}
+                >
+                  🧹 對話變多了，一鍵封存舊紀錄
+                </button>
+              )}
             </div>
+          )}
+
+          {displayedTurns.length === 0 ? (
+            isFiltering ? (
+              <div className="chat-empty">
+                <h2 className="chat-empty-title">找不到符合條件的對話</h2>
+                <p className="chat-empty-desc">換個關鍵字或清除篩選條件看看喔。</p>
+              </div>
+            ) : (
+              <div className="chat-empty">
+                <h2 className="chat-empty-title">{pet.name} 剛窩進這個小角落</h2>
+                <p className="chat-empty-desc">
+                  {stage.level === 1
+                    ? '她現在還不太認識你，有點好奇又有點怕生。隨口打聲招呼、或拍張照給她看，慢慢聊熟就好。'
+                    : `她現在處於「${stage.title}」階段，隨口說句什麼她就會探出頭來。`}
+                </p>
+                <div className="starter-row">
+                  {stage.starterPrompts.map((text) => (
+                    <button
+                      key={text}
+                      type="button"
+                      className="starter-chip"
+                      onClick={() => onSend(text, [], false)}
+                      disabled={isReplying}
+                    >
+                      {text}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )
           ) : (
-            turns.map((turn, turnIdx) => {
-              const prevTurn = turnIdx > 0 ? turns[turnIdx - 1] : null
+            displayedTurns.map((turn, turnIdx) => {
+              const prevTurn = turnIdx > 0 ? displayedTurns[turnIdx - 1] : null
               const showTimeDivider =
                 prevTurn !== null && turn.createdAt - prevTurn.createdAt > 45 * 60_000
               const spokenFull = turn.bubbles.join('，')
@@ -257,6 +349,9 @@ export const ChatRoom = memo(function ChatRoom({
                     </div>
                   )}
                   <div className={`turn-group ${turn.role}`}>
+                    {turn.isProactive && !turn.isPending && (
+                      <span className="proactive-tag">✨ 突然想到你</span>
+                    )}
                     {turn.actionNote && <span className="turn-action-note">{turn.actionNote}</span>}
 
                     {turn.images && turn.images.length > 0 && (
@@ -273,6 +368,7 @@ export const ChatRoom = memo(function ChatRoom({
                               src={img.previewUrl}
                               alt="分享的照片"
                               className="turn-photo"
+                              onLoad={handleMediaLoaded}
                               loading="lazy"
                               decoding="async"
                             />
@@ -481,7 +577,7 @@ export const ChatRoom = memo(function ChatRoom({
         </div>
       )}
 
-      <div className="chat-composer">
+      <div ref={composerRef} className="chat-composer">
         <input
           ref={fileRef}
           type="file"
@@ -540,6 +636,8 @@ export const ChatRoom = memo(function ChatRoom({
           }
           onFocus={() => {
             setQuickDockOpen(false)
+            if (window.scrollY !== 0) window.scrollTo(0, 0)
+            forcePinBottom()
           }}
           onChange={(e) => {
             setInput(e.target.value)

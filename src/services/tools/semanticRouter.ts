@@ -90,6 +90,7 @@ export function clearToolPrototypeCacheForTests(): void {
 export function routeToolsForTurn(params: {
   userText: string
   queryVector?: number[] | null
+  toolFormBoosts?: Record<string, number>
   forceSearch?: boolean
   topK?: number
   tools?: PetToolDefinition[]
@@ -97,6 +98,7 @@ export function routeToolsForTurn(params: {
   const {
     userText,
     queryVector = null,
+    toolFormBoosts = {},
     forceSearch = false,
     topK = 4,
     tools = listRegisteredTools(),
@@ -128,10 +130,14 @@ export function routeToolsForTurn(params: {
       }
     }
 
-    const score =
+    const baseScore =
       lexicalScore > 0 && semanticScore > 0
         ? Math.min(1, Math.max(lexicalScore, semanticScore) + 0.08)
         : Math.max(lexicalScore, semanticScore)
+
+    // Form boost only strengthens an already-signaled candidate (never causes casual-chat false triggers)
+    const formBoost = baseScore >= 0.3 ? (toolFormBoosts[tool.id] ?? 0) : 0
+    const score = Math.min(1, baseScore + formBoost)
 
     if (
       lexicalScore >= 0.65 ||
