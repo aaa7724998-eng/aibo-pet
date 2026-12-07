@@ -17,11 +17,13 @@ export interface GeneratePetReplyOptions {
   memories: MemoryNote[]
   coreMemories?: MemoryNote[]
   recalledMemories?: MemoryNote[]
+  wovenMemoryHints?: string[]
   likedVoicePairs?: Array<{ user: string; aibo: string }>
   userStyleHint?: string
   weatherHint?: string
   sleepHint?: string
   extraContext?: string
+  subconsciousNote?: string
   searchFact?: string
   turns: ChatTurn[]
   signal?: AbortSignal
@@ -475,11 +477,13 @@ export async function generatePetReply(
     memories,
     coreMemories,
     recalledMemories,
+    wovenMemoryHints,
     likedVoicePairs,
     userStyleHint,
     weatherHint,
     sleepHint,
     extraContext,
+    subconsciousNote,
     searchFact,
     turns,
     signal,
@@ -487,6 +491,12 @@ export async function generatePetReply(
 
   if (!hasConfiguredKey(settings)) {
     await new Promise((r) => setTimeout(r, 420))
+    if (subconsciousNote?.trim()) {
+      return {
+        bubbles: ['好喔，幫你處理好了', '有需要再叫我'],
+        modelUsed: 'demo',
+      }
+    }
     return { bubbles: generateDemoPetReply(pet, turns), modelUsed: 'demo' }
   }
 
@@ -495,11 +505,13 @@ export async function generatePetReply(
     memories,
     coreMemories,
     recalledMemories,
+    wovenMemoryHints,
     likedVoicePairs,
     userStyleHint,
     weatherHint,
     sleepHint,
     extraContext,
+    subconsciousNote,
     searchFact,
   })
   const history = buildConversationHistory(turns, 16)

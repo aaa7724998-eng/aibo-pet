@@ -1,5 +1,6 @@
-import { FileText, Copy, Heart, Pin, Plus, Sparkles, Star, Trash2 } from 'lucide-react'
+import { FileText, Copy, Heart, Link2, Pin, Plus, Sparkles, Star, Trash2 } from 'lucide-react'
 import { useMemo } from 'react'
+import { countMemoryGraphLinks } from '../../services/associativeMemory'
 import { BOND_STAGES, getBondStage } from '../../services/bondStages'
 import {
   buildMemoriesMarkdown,
@@ -15,6 +16,7 @@ export interface MemoryTabProps {
   diary: DiaryEntry[]
   likedTurns: ChatTurn[]
   isBackfillingVectors: boolean
+  isConsolidatingMemories?: boolean
   canUseVectorEmbed: boolean
   newNote: string
   setNewNote: (v: string) => void
@@ -31,6 +33,7 @@ export interface MemoryTabProps {
   onDeleteMemory: (id: string) => void
   onToggleMemoryTier: (id: string) => void
   onBackfillVectors: () => void
+  onConsolidateMemories?: () => void
   onExportMarkdown: (filename: string, content: string) => void
   onCopyText: (text: string, successLabel: string) => void
   onToggleLikeTurn: (turnId: string) => void
@@ -42,6 +45,7 @@ export function MemoryTab({
   diary,
   likedTurns,
   isBackfillingVectors,
+  isConsolidatingMemories = false,
   canUseVectorEmbed,
   newNote,
   setNewNote,
@@ -58,6 +62,7 @@ export function MemoryTab({
   onDeleteMemory,
   onToggleMemoryTier,
   onBackfillVectors,
+  onConsolidateMemories,
   onExportMarkdown,
   onCopyText,
   onToggleLikeTurn,
@@ -71,6 +76,7 @@ export function MemoryTab({
   const coreCount = memories.filter((m) => m.tier === 'core' || m.source === 'manual').length
   const vectorizedCount = memories.filter((m) => Array.isArray(m.embedding) && m.embedding.length > 0).length
   const missingVectorCount = Math.max(0, memories.length - vectorizedCount)
+  const totalLinkCount = useMemo(() => countMemoryGraphLinks(memories), [memories])
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault()
@@ -193,14 +199,14 @@ export function MemoryTab({
             海馬迴記憶庫（{memories.length}）
           </div>
           <span className="field-hint">
-            核心 {coreCount} · 向量 {vectorizedCount}/{memories.length}
+            核心 {coreCount} · 向量 {vectorizedCount}/{memories.length} · 🔗 {totalLinkCount} 條連結
           </span>
         </div>
         <div className="field-hint">
-          每次對話固定只取前 6 條核心＋最相關 3 條海馬迴記憶，點 📌 可切換是否釘選為核心。
+          每次對話依 2-Hop 聯想海馬迴自然喚醒關聯記憶與願望，點 📌 可釘選為核心。
         </div>
 
-        {/* Utility bar: Vector backfill + Markdown/Copy export */}
+        {/* Utility bar: Vector backfill + Graph consolidation + Markdown/Copy export */}
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
           {canUseVectorEmbed && missingVectorCount > 0 && (
             <button
@@ -212,6 +218,18 @@ export function MemoryTab({
             >
               <Sparkles size={12} />
               {isBackfillingVectors ? '補建向量中…' : `補建 ${missingVectorCount} 條語義向量`}
+            </button>
+          )}
+          {onConsolidateMemories && memories.length >= 2 && (
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+              disabled={isConsolidatingMemories}
+              onClick={onConsolidateMemories}
+            >
+              <Link2 size={12} />
+              {isConsolidatingMemories ? '整理聯想中…' : '整理海馬迴連結'}
             </button>
           )}
           <button
@@ -308,8 +326,15 @@ export function MemoryTab({
               const meta = MEMORY_CATEGORY_META[cat]
               const isCore = m.tier === 'core' || (m.tier === undefined && m.source === 'manual')
               const hasVec = Array.isArray(m.embedding) && m.embedding.length > 0
+              const linkCount = m.links?.length ?? 0
+              const isActiveLoop = Boolean(m.openLoopDueAt && !m.openLoopResolvedAt && !m.supersededById)
+              const isSuperseded = Boolean(m.supersededById)
               return (
-                <div key={m.id} className="memory-item">
+                <div
+                  key={m.id}
+                  className="memory-item"
+                  style={isSuperseded ? { opacity: 0.58 } : undefined}
+                >
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div className="mem-meta-row">
                       <span className="mem-badge">
@@ -323,8 +348,31 @@ export function MemoryTab({
                           🧠
                         </span>
                       )}
+                      {linkCount > 0 && (
+                        <span className="mem-vec-tag" title={`已連結 ${linkCount} 條關聯記憶`}>
+                          🔗 {linkCount}
+                        </span>
+                      )}
+                      {isActiveLoop && (
+                        <span className="mem-vec-tag" title="時間到了會順口關心">
+                          🔔 惦記中
+                        </span>
+                      )}
+                      {isSuperseded && (
+                        <span className="mem-vec-tag" title="已有較新狀態取代這條紀錄">
+                          歷史
+                        </span>
+                      )}
                     </div>
-                    <div style={{ marginTop: 3, lineHeight: 1.45 }}>{m.text}</div>
+                    <div
+                      style={{
+                        marginTop: 3,
+                        lineHeight: 1.45,
+                        textDecoration: isSuperseded ? 'line-through' : undefined,
+                      }}
+                    >
+                      {m.text}
+                    </div>
                   </div>
                   <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
                     <button

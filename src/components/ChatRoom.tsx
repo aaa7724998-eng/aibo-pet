@@ -37,6 +37,7 @@ interface ChatRoomProps {
   onStopSpeech: () => void
   onToggleLikeTurn: (turnId: string) => void
   onToggleFixTurn?: (turnId: string) => void
+  onUndoToolChip?: (turnId: string, chipId: string) => void
   onBackHome: () => void
   onOpenSettings: () => void
   onQuickWater: () => void
@@ -78,6 +79,7 @@ export const ChatRoom = memo(function ChatRoom({
   onStopSpeech,
   onToggleLikeTurn,
   onToggleFixTurn,
+  onUndoToolChip,
   onBackHome,
   onOpenSettings,
   onQuickWater,
@@ -91,6 +93,7 @@ export const ChatRoom = memo(function ChatRoom({
   const [quickDockOpen, setQuickDockOpen] = useState(false)
   const [showScrollBottom, setShowScrollBottom] = useState(false)
   const [previewPhotoUrl, setPreviewPhotoUrl] = useState<string | null>(null)
+  const [expandedChipId, setExpandedChipId] = useState<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -300,6 +303,48 @@ export const ChatRoom = memo(function ChatRoom({
                             <span className="typing-dot" />
                           </>
                         )}
+                      </div>
+                    )}
+
+                    {!turn.isPending && turn.toolChips && turn.toolChips.length > 0 && (
+                      <div className="whisper-chip-row" aria-label="順手完成的小動作">
+                        {turn.toolChips.map((chip) => {
+                          const expanded = expandedChipId === chip.id && Boolean(chip.detail)
+                          return (
+                            <div key={chip.id} className="whisper-chip-wrap">
+                              <span className={`whisper-chip ${chip.undone ? 'undone' : ''}`}>
+                                <button
+                                  type="button"
+                                  className="whisper-chip-main"
+                                  onClick={() => {
+                                    if (!chip.detail) return
+                                    setExpandedChipId((cur) => (cur === chip.id ? null : chip.id))
+                                  }}
+                                  aria-expanded={chip.detail ? expanded : undefined}
+                                >
+                                  <span>{chip.icon}</span>
+                                  <span>{chip.undone ? `已撤銷 · ${chip.label}` : chip.label}</span>
+                                </button>
+                                {!chip.undone && chip.undoAction && onUndoToolChip && (
+                                  <button
+                                    type="button"
+                                    className="whisper-chip-undo"
+                                    onClick={() => {
+                                      void hapticLight()
+                                      onUndoToolChip(turn.id, chip.id)
+                                    }}
+                                    aria-label={`撤銷 ${chip.label}`}
+                                  >
+                                    撤銷
+                                  </button>
+                                )}
+                              </span>
+                              {expanded && chip.detail && (
+                                <div className="whisper-chip-detail">{chip.detail}</div>
+                              )}
+                            </div>
+                          )
+                        })}
                       </div>
                     )}
 

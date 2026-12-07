@@ -8,6 +8,7 @@ import {
   useState,
 } from 'react'
 import { generatePetReply } from '../services/aiClient'
+import { integrateMemoryIntoGraph } from '../services/associativeMemory'
 import { getBondStage } from '../services/bondStages'
 import { assembleAmbientContext } from '../services/contextAssembler'
 import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
@@ -24,7 +25,8 @@ import {
   inferUserStyleHint,
 } from '../services/promptBuilder'
 import { inferExpressionFromReply } from '../services/replyParser'
-import { runSearchSidecar, shouldRunSearchSidecar } from '../services/searchSidecar'
+import { runExecutiveSidecar } from '../services/tools/executiveSidecar'
+import type { ToolActionHandlers } from '../services/tools/types'
 import { speakPetText, stopPetSpeech, subscribeLipSync } from '../services/ttsService'
 import type { ChatImage, ChatTurn, MemoryNote, PetAppState } from '../types/pet'
 import { uid } from '../utils/id'
@@ -34,17 +36,27 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms))
 }
 
+export interface ToolChipUndoHandlers {
+  onUndoWater?: () => void
+  onDeleteWish?: (wishId: string) => void
+  onToggleWishDone?: (wishId: string) => void
+  onResetPomodoro?: () => void
+  onDeleteMemory?: (memId: string) => void
+}
+
 interface UsePetChatParams {
   stateRef: MutableRefObject<PetAppState>
   setState: Dispatch<SetStateAction<PetAppState>>
   showToast: (text: string) => void
   applyBondGain: (delta: number, extraPatch?: PetPatchInput) => void
   triggerLevelUpCelebration: (petName: string, stageTitle: string) => void
+  toolHandlers?: ToolActionHandlers
+  undoHandlers?: ToolChipUndoHandlers
 }
 
 /**
- * Manages chat turns, search sidecar, hippocampus recall, multi-bubble pacing,
- * background memory observer, organic voice starring, and TTS lip-sync playback.
+ * Manages chat turns, Dual-Brain subconscious executive sidecar, associative hippocampus recall,
+ * multi-bubble pacing, background memory graph observer, organic voice starring, and TTS lip-sync.
  */
 export function usePetChat({
   stateRef,
@@ -52,11 +64,20 @@ export function usePetChat({
   showToast,
   applyBondGain,
   triggerLevelUpCelebration,
+  toolHandlers,
+  undoHandlers,
 }: UsePetChatParams) {
   const [isReplying, setIsReplying] = useState(false)
   const [isSearching, setIsSearching] = useState(false)
   const [speakingTurnId, setSpeakingTurnId] = useState<string | null>(null)
   const sendingLockRef = useRef(false)
+  const toolHandlersRef = useRef<ToolActionHandlers>(toolHandlers ?? {})
+  const undoHandlersRef = useRef<ToolChipUndoHandlers>(undoHandlers ?? {})
+
+  useEffect(() => {
+    toolHandlersRef.current = toolHandlers ?? {}
+    undoHandlersRef.current = undoHandlers ?? {}
+  }, [toolHandlers, undoHandlers])
 
   useEffect(() => {
     return subscribeLipSync((_mouth, speaking, turnId) => {
@@ -187,9 +208,15 @@ export function usePetChat({
           queryText: text,
           settings: snap.settings,
           recentTurns: snap.turns,
+          crossModal: {
+            wishlist: snap.wishlist,
+            diary: snap.diary,
+            postcards: snap.outing.postcards,
+          },
           nowMs: now,
           coreLimit: 2,
           recalledLimit: 2,
+          wantQueryVector: true,
         })
 
         const ambient = assembleAmbientContext({
@@ -200,19 +227,18 @@ export function usePetChat({
         const likedVoicePairs = extractLikedVoicePairs(snap.turns, 2)
         const userStyleHint = inferUserStyleHint(turnsForModel)
 
-        let searchFact = ''
-        if (text && shouldRunSearchSidecar(text, forceSearch)) {
-          setIsSearching(true)
-          try {
-            const fact = await runSearchSidecar(text, snap.settings, {
-              city: snap.weather.current?.city || snap.weather.manualCity || undefined,
-              now: new Date(now),
+        const exec = text
+          ? await runExecutiveSidecar({
+              state: snap,
+              userText: text,
+              queryVector: recall.queryVector,
+              forceSearch,
+              nowMs: now,
+              handlers: toolHandlersRef.current,
+              onSlowToolStart: () => setIsSearching(true),
+              onSlowToolEnd: () => setIsSearching(false),
             })
-            if (fact) searchFact = fact
-          } finally {
-            setIsSearching(false)
-          }
-        }
+          : { sensoryNote: '', searchFact: '', chips: [], ranTools: [], usedExecutiveLlm: false }
 
         const effectivePet = immediateNewName
           ? { ...snap.pet, ownerName: immediateNewName }
@@ -231,12 +257,14 @@ export function usePetChat({
           memories: snap.memories,
           coreMemories: recall.core,
           recalledMemories: recall.recalled,
+          wovenMemoryHints: recall.wovenHints,
           likedVoicePairs,
           userStyleHint,
           weatherHint: ambient.weatherHint,
           sleepHint: ambient.sleepHint,
           extraContext: ambient.extraContext,
-          searchFact,
+          subconsciousNote: exec.sensoryNote,
+          searchFact: exec.searchFact,
           turns: turnsForModel,
         })
 
@@ -247,6 +275,7 @@ export function usePetChat({
         const bubbles = replyRes.bubbles
         const fullReply = bubbles.join(' ')
         const expr = inferExpressionFromReply(fullReply, text)
+        const resolvedOpenLoopId = recall.openLoopHit?.id ?? null
 
         for (let i = 0; i < bubbles.length; i++) {
           if (i > 0) {
@@ -261,6 +290,10 @@ export function usePetChat({
             const mentionedIds = isLast
               ? new Set(detectMentionedMemoryIds(fullReply, prev.memories))
               : null
+            const needMemPatch =
+              isLast &&
+              ((mentionedIds && mentionedIds.size > 0) || Boolean(resolvedOpenLoopId))
+
             return {
               ...prev,
               pet: {
@@ -274,17 +307,23 @@ export function usePetChat({
                     }
                   : {}),
               },
-              ...(mentionedIds && mentionedIds.size > 0
+              ...(needMemPatch
                 ? {
-                    memories: prev.memories.map((m) =>
-                      mentionedIds.has(m.id)
-                        ? {
-                            ...m,
-                            lastMentionedAt: finishedAt,
-                            mentionCount: (m.mentionCount ?? 0) + 1,
-                          }
-                        : m
-                    ),
+                    memories: prev.memories.map((m) => {
+                      const touched = mentionedIds?.has(m.id)
+                      const isResolvedLoop = resolvedOpenLoopId === m.id
+                      if (!touched && !isResolvedLoop) return m
+                      return {
+                        ...m,
+                        ...(touched
+                          ? {
+                              lastMentionedAt: finishedAt,
+                              mentionCount: (m.mentionCount ?? 0) + 1,
+                            }
+                          : {}),
+                        ...(isResolvedLoop ? { openLoopResolvedAt: finishedAt } : {}),
+                      }
+                    }),
                   }
                 : {}),
               turns: prev.turns.map((t) =>
@@ -294,6 +333,7 @@ export function usePetChat({
                       bubbles: visibleBubbles,
                       isPending: !isLast,
                       createdAt: finishedAt,
+                      ...(isLast && exec.chips.length > 0 ? { toolChips: exec.chips } : {}),
                     }
                   : t
               ),
@@ -331,33 +371,37 @@ export function usePetChat({
                 triggerLevelUpCelebration(prev.pet.name, afterStage.title)
               }
 
-              const addedMemories: MemoryNote[] = []
+              let nextMemories = prev.memories
+              let addedCount = 0
               for (const item of obs.newMemories) {
                 if (
-                  !isDuplicateMemory(
-                    item.text,
-                    [...prev.memories, ...addedMemories],
-                    item.embedding
-                  )
+                  item.supersedesText ||
+                  !isDuplicateMemory(item.text, nextMemories, item.embedding)
                 ) {
-                  addedMemories.push({
+                  const newNote: MemoryNote = {
                     id: uid('mem'),
                     text: item.text,
                     createdAt: Date.now(),
                     source: 'auto',
-                    // Auto memories rotate newest-first into core slots while manual/pinned stay pinned in core
                     tier: 'archival',
                     kind: item.kind ?? 'profile',
                     category: item.category ?? inferMemoryCategory(item.text),
                     embedding: item.embedding,
                     embeddingModel: item.embeddingModel,
+                    entities: item.entities,
+                    openLoopDueAt: item.openLoopDueAt,
+                  }
+                  nextMemories = integrateMemoryIntoGraph({
+                    newMemory: newNote,
+                    existing: nextMemories,
+                    causalTargetText: item.causalTargetText,
+                    supersedesText: item.supersedesText,
                   })
+                  if (addedCount === 0) firstSavedMemory = item.text
+                  addedCount++
                 }
               }
 
-              if (addedMemories.length > 0) {
-                firstSavedMemory = addedMemories[0].text
-              }
               if (obs.detectedOwnerName && obs.detectedOwnerName !== prev.pet.ownerName) {
                 newlySavedName = obs.detectedOwnerName
               }
@@ -370,8 +414,7 @@ export function usePetChat({
                   bond: nextBond,
                   ownerName: obs.detectedOwnerName || prev.pet.ownerName,
                 },
-                memories:
-                  addedMemories.length > 0 ? [...addedMemories, ...prev.memories] : prev.memories,
+                memories: nextMemories,
                 dailyLogs: leveledUp
                   ? updateDailyLogMap(prev.dailyLogs, logDayKey, (cur) => ({
                       ...cur,
@@ -409,6 +452,49 @@ export function usePetChat({
     [applyBondGain, setState, showToast, stateRef, triggerLevelUpCelebration]
   )
 
+  const handleUndoToolChip = useCallback(
+    (turnId: string, chipId: string) => {
+      const turn = stateRef.current.turns.find((t) => t.id === turnId)
+      const chip = turn?.toolChips?.find((c) => c.id === chipId)
+      if (!chip || chip.undone || !chip.undoAction) return
+
+      const u = undoHandlersRef.current
+      switch (chip.undoAction.kind) {
+        case 'undo_water':
+          u.onUndoWater?.()
+          break
+        case 'delete_wish':
+          if (chip.undoAction.targetId) u.onDeleteWish?.(chip.undoAction.targetId)
+          break
+        case 'uncomplete_wish':
+          if (chip.undoAction.targetId) u.onToggleWishDone?.(chip.undoAction.targetId)
+          break
+        case 'reset_pomodoro':
+          u.onResetPomodoro?.()
+          break
+        case 'delete_memory':
+          if (chip.undoAction.targetId) u.onDeleteMemory?.(chip.undoAction.targetId)
+          break
+      }
+
+      setState((prev) => ({
+        ...prev,
+        turns: prev.turns.map((t) =>
+          t.id === turnId
+            ? {
+                ...t,
+                toolChips: t.toolChips?.map((c) =>
+                  c.id === chipId ? { ...c, undone: true } : c
+                ),
+              }
+            : t
+        ),
+      }))
+      showToast('↩️ 已撤銷剛剛的順手動作')
+    },
+    [setState, showToast, stateRef]
+  )
+
   return {
     isReplying,
     isSearching,
@@ -417,6 +503,7 @@ export function usePetChat({
     handleSpeakTurn,
     handleToggleLikeTurn,
     handleToggleFixTurn,
+    handleUndoToolChip,
     stopPetSpeech,
   }
 }

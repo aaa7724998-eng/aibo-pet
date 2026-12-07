@@ -23,6 +23,7 @@ function renderRoom(turns: ChatTurn[], overrides: Record<string, unknown> = {}) 
     onStopSpeech: vi.fn(),
     onToggleLikeTurn: vi.fn(),
     onToggleFixTurn: vi.fn(),
+    onUndoToolChip: vi.fn(),
     onBackHome: vi.fn(),
     onOpenSettings: vi.fn(),
     onQuickWater: vi.fn(),
@@ -65,5 +66,32 @@ describe('ChatRoom', () => {
     renderRoom([turns[0], { ...turns[1], isError: true }])
     expect(screen.queryByLabelText('收藏這句自然語氣')).toBeNull()
     expect(screen.queryByLabelText('標記這句待精修')).toBeNull()
+  })
+
+  it('renders Whisper Chips, toggles detail, and triggers 1-tap undo', () => {
+    const props = renderRoom([
+      turns[0],
+      {
+        ...turns[1],
+        toolChips: [
+          {
+            id: 'chip_1',
+            toolId: 'log_water',
+            icon: '💧',
+            label: '+350ml（今日 1150ml）',
+            detail: '順手記錄溫開水 350ml',
+            undoAction: { kind: 'undo_water' },
+          },
+        ],
+      },
+    ])
+
+    const mainBtn = screen.getByText('+350ml（今日 1150ml）').closest('button')!
+    expect(screen.queryByText('順手記錄溫開水 350ml')).toBeNull()
+    fireEvent.click(mainBtn)
+    expect(screen.getByText('順手記錄溫開水 350ml')).toBeTruthy()
+
+    fireEvent.click(screen.getByLabelText('撤銷 +350ml（今日 1150ml）'))
+    expect(props.onUndoToolChip).toHaveBeenCalledWith('a1', 'chip_1')
   })
 })

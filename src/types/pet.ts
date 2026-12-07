@@ -54,6 +54,19 @@ export interface PetSettings {
   theme: 'system' | 'light' | 'dark'
 }
 
+export interface TurnToolChip {
+  id: string
+  toolId: string
+  icon: string
+  label: string
+  detail?: string
+  undoAction?: {
+    kind: 'undo_water' | 'delete_wish' | 'uncomplete_wish' | 'reset_pomodoro' | 'delete_memory'
+    targetId?: string
+  }
+  undone?: boolean
+}
+
 export interface ChatTurn {
   id: string
   role: 'user' | 'assistant'
@@ -70,12 +83,26 @@ export interface ChatTurn {
   needsFix?: boolean
   /** Optional subtle action note (e.g. fed a snack, petted, or looked up info) */
   actionNote?: string
+  /** Subtle whisper chips for silent actions executed by the subconscious executive brain */
+  toolChips?: TurnToolChip[]
 }
 
 export type MemoryTier = 'core' | 'archival'
 export type MemoryKind = 'profile' | 'episode'
 
 export type MemoryCategory = 'identity' | 'preference' | 'habit' | 'goal' | 'event' | 'dislike'
+
+export type MemoryRelationKind = 'related' | 'causal' | 'supersedes' | 'cross_modal'
+
+export interface MemoryLink {
+  targetId: string
+  relation: MemoryRelationKind
+  /** 0..1 associative strength */
+  weight: number
+  /** Optional short connective phrase, e.g. "加班後容易頭痛" */
+  note?: string
+  updatedAt?: number
+}
 
 export interface MemoryNote {
   id: string
@@ -89,6 +116,16 @@ export interface MemoryNote {
   mentionCount?: number
   embedding?: number[]
   embeddingModel?: string
+  /** Extracted key concepts/entities for multi-hop association (<= 5) */
+  entities?: string[]
+  /** Associative edges connecting related/causal/superseded memories */
+  links?: MemoryLink[]
+  /** If superseded by a newer memory (e.g. job change), auto-demoted during recall */
+  supersededById?: string
+  /** Optional follow-up timestamp for an unresolved future/ongoing event ("週四簡報") */
+  openLoopDueAt?: number
+  /** Timestamp when this open loop was naturally followed up or closed */
+  openLoopResolvedAt?: number
 }
 
 export interface WeatherSnapshot {
@@ -166,6 +203,8 @@ export interface SleepState {
   isSleeping: boolean
   sleepStartedAt: number | null
   sessions: SleepSession[]
+  /** Timestamp of the most recent sleep memory consolidation pass */
+  lastConsolidatedAt?: number
 }
 
 export interface BoardGameStats {

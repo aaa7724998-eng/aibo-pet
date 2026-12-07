@@ -1,6 +1,7 @@
 import { hasConfiguredKey } from '../config/models'
 import type { DiaryEntry, MemoryCategory, MemoryKind, MemoryNote, PetSettings } from '../types/pet'
 import { callLightweightText } from './aiClient'
+import { extractEntitiesLocal } from './associativeMemory'
 import { cosineSimilarity, embedTextForMemory } from './vectorMemory'
 
 export interface ExtractedMemory {
@@ -9,6 +10,10 @@ export interface ExtractedMemory {
   category?: MemoryCategory
   embedding?: number[]
   embeddingModel?: string
+  entities?: string[]
+  supersedesText?: string
+  causalTargetText?: string
+  openLoopDueAt?: number
 }
 
 export interface BackgroundObserveResult {
@@ -229,9 +234,26 @@ export function shouldObserveTurn(userText: string, previousPetPrompt = ''): boo
 }
 
 /**
+ * Detects an upcoming personal event mentioned in natural text (e.g. "明天要面試", "後天簡報")
+ * and returns a gentle follow-up timestamp.
+ */
+export function detectLocalOpenLoopDueAt(text: string, nowMs = Date.now()): number | undefined {
+  const clean = text.trim()
+  if (!/(?:面試|簡報|考試|報告|看醫生|手術|比賽|出發|出國|旅行|約會|上台|開會|提案|體檢)/.test(clean)) {
+    return undefined
+  }
+  if (/明天/.test(clean)) return nowMs + 24 * 3_600_000
+  if (/後天/.test(clean)) return nowMs + 48 * 3_600_000
+  if (/大後天/.test(clean)) return nowMs + 72 * 3_600_000
+  if (/下週|下禮拜|週末/.test(clean)) return nowMs + 72 * 3_600_000
+  if (/今晚|今天晚上|等一下|待會/.test(clean)) return nowMs + 6 * 3_600_000
+  return undefined
+}
+
+/**
  * Quiet background observer that runs AFTER the main reply is displayed.
  * Combines deterministic name extraction + Gemini JSON-mode extraction + 256-dim embeddings
- * (with semantic deduplication and memory categories) so names and durable habits are never lost.
+ * (with semantic deduplication, entity linking, and open-loop detection) so names and durable habits are never lost.
  */
 export async function observeTurnInBackground(params: {
   settings: PetSettings
@@ -279,22 +301,30 @@ export async function observeTurnInBackground(params: {
       ? `\nAibo 上一句問：${previousPetPrompt.trim().slice(0, 120)}\n`
       : ''
 
-  const prompt = `你是 Aibo 的長期記憶筆記員。請從下方這輪對話抽出「關於對方的名字/暱稱」以及「值得記住的個人資訊」。
+  const prompt = `你是 Aibo 的長期記憶筆記員。請從下方這輪對話抽出「關於對方的名字/暱稱」以及「值得記住的個人資訊與關聯」。
 只輸出一個合法 JSON 物件：
 {
   "ownerName": null 或 "對方親口告訴你的名字或暱稱（沒提到就填 null）",
   "memories": [
-    { "text": "簡短白話一句，20字以內", "kind": "profile 或 episode", "category": "identity|preference|habit|goal|event|dislike" }
+    {
+      "text": "簡短白話一句，20字以內",
+      "kind": "profile 或 episode",
+      "category": "identity|preference|habit|goal|event|dislike",
+      "entities": ["1到3個核心關鍵詞"],
+      "supersedesText": null 或 "若這條更新/推翻了某條已知記憶，填入該舊記憶片段",
+      "causalTargetText": null 或 "若跟某條已知記憶有因果/情緒關聯，填入該舊記憶片段",
+      "openLoopInHours": null 或 數字（若是未來幾天內值得順口關心的事，例如明天面試填 24）
+    }
   ],
   "warmth": 1 到 4 的整數（普通閒聊 1-2，真誠分享生活或關心寵物 3-4）
 }
 分類說明：
-- "profile"：長期喜好、性格習慣、身分或與 Aibo 的關係（例如：喜歡早起、放假喜歡在家耍廢、會幫 Aibo 開發和更新功能）
-- "episode"：近期狀態或短期事件（例如：這兩天連假、最近在趕專案、週末要去旅行）
+- "profile"：長期喜好、性格習慣、身分或與 Aibo 的關係（例如：喜歡早起、放假喜歡在家耍廢）
+- "episode"：近期狀態或短期事件（例如：這兩天連假、最近在趕專案、明天要面試）
 規則：
 - 名字放進 ownerName（不要重複放進 memories）。
 - 純打招呼或完全沒有對方個人資訊時，memories 填 []。
-- 不要重複【已知記憶】裡已經有的意思。
+- 不要重複【已知記憶】裡已經有的意思（除非狀態改變需要用 supersedesText 更新）。
 - 最多 2 條，每條 20 字以內，只寫客觀白話。
 
 【已知記憶】
@@ -310,7 +340,7 @@ Aibo 回：${petReply.slice(0, 180)}`
       systemPrompt: '你是精準的 JSON 記憶筆記員，只輸出合法 JSON，不輸出任何多餘文字。',
       userPrompt: prompt,
       temperature: 0.1,
-      maxOutputTokens: 320,
+      maxOutputTokens: 380,
       responseMimeType: 'application/json',
       isBackground: true,
     })
@@ -320,12 +350,18 @@ Aibo 回：${petReply.slice(0, 180)}`
       return { newMemories: [], detectedOwnerName: localDetectedName, bondDelta: 2 }
     }
 
+    const nowMs = Date.now()
     const rawMems = Array.isArray(parsed.memories) ? parsed.memories : []
     const newMemories: ExtractedMemory[] = []
     for (const item of rawMems) {
       let rawText = ''
       let kind: MemoryKind = 'profile'
       let cat: MemoryCategory | undefined
+      let entities: string[] | undefined
+      let supersedesText: string | undefined
+      let causalTargetText: string | undefined
+      let openLoopDueAt: number | undefined
+
       if (typeof item === 'string') {
         rawText = item
       } else if (item && typeof item === 'object' && typeof (item as Record<string, unknown>).text === 'string') {
@@ -335,19 +371,42 @@ Aibo 回：${petReply.slice(0, 180)}`
         if (typeof obj.category === 'string' && VALID_CATEGORIES.has(obj.category as MemoryCategory)) {
           cat = obj.category as MemoryCategory
         }
+        if (Array.isArray(obj.entities)) {
+          const cleanEnts = obj.entities
+            .filter((e): e is string => typeof e === 'string')
+            .map((e) => e.trim().slice(0, 14))
+            .filter((e) => e.length >= 2)
+            .slice(0, 5)
+          if (cleanEnts.length > 0) entities = cleanEnts
+        }
+        if (typeof obj.supersedesText === 'string' && obj.supersedesText.trim().length >= 2) {
+          supersedesText = obj.supersedesText.trim().slice(0, 36)
+        }
+        if (typeof obj.causalTargetText === 'string' && obj.causalTargetText.trim().length >= 2) {
+          causalTargetText = obj.causalTargetText.trim().slice(0, 36)
+        }
+        if (typeof obj.openLoopInHours === 'number' && Number.isFinite(obj.openLoopInHours)) {
+          const hrs = Math.max(2, Math.min(240, obj.openLoopInHours))
+          openLoopDueAt = nowMs + hrs * 3_600_000
+        }
       } else {
         continue
       }
       const text = rawText.trim().slice(0, 40)
-      if (!text || isDuplicateMemory(text, existingMemories)) continue
+      if (!text || (!supersedesText && isDuplicateMemory(text, existingMemories))) continue
       const emb = await embedTextForMemory(text, settings, 'document')
-      if (isDuplicateMemory(text, existingMemories, emb?.vector)) continue
+      if (!supersedesText && isDuplicateMemory(text, existingMemories, emb?.vector)) continue
+      const mergedEntities = entities && entities.length > 0 ? entities : extractEntitiesLocal(text, 5)
       newMemories.push({
         text,
         kind,
         category: cat ?? inferMemoryCategory(text),
         embedding: emb?.vector,
         embeddingModel: emb?.model,
+        entities: mergedEntities,
+        supersedesText,
+        causalTargetText,
+        openLoopDueAt: openLoopDueAt ?? detectLocalOpenLoopDueAt(`${clean} ${text}`, nowMs),
       })
       if (newMemories.length >= 2) break
     }

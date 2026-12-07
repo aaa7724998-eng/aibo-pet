@@ -1,0 +1,187 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { buildPetSystemPrompt } from '../promptBuilder'
+import { createInitialPetState } from '../storage'
+import {
+  clearCustomToolsForTests,
+  getToolById,
+  registerCustomTool,
+  unregisterCustomTool,
+} from './builtinTools'
+import { distillToolOutcomesToSensoryNote, runExecutiveSidecar } from './executiveSidecar'
+import {
+  clearToolPrototypeCacheForTests,
+  routeToolsForTurn,
+  setToolPrototypeVectorForTests,
+} from './semanticRouter'
+import type { PetToolDefinition } from './types'
+
+const NOW = 1_735_000_000_000
+
+afterEach(() => {
+  clearCustomToolsForTests()
+  clearToolPrototypeCacheForTests()
+})
+
+describe('Semantic Tool Router + Subconscious Executive Sidecar', () => {
+  it('bypasses Executive Brain completely (0 tools) on ordinary casual chat', () => {
+    const casualTurns = [
+      '今天好累喔',
+      '哈哈真的假的',
+      '早安安',
+      '好想喝珍奶但忍住了',
+      '晚安先去睡囉',
+    ]
+    for (const msg of casualTurns) {
+      expect(routeToolsForTurn({ userText: msg })).toHaveLength(0)
+    }
+  })
+
+  it('routes via co-vector semantic similarity even with zero lexical overlap', () => {
+    const pomoTool = getToolById('start_pomodoro')!
+    // Unit-normalized prototype vector aligned with query vector
+    setToolPrototypeVectorForTests(pomoTool, [1, 0, 0, 0])
+    const candidates = routeToolsForTurn({
+      userText: '我要進入心流狀態衝一波了', // no lexical trigger words
+      queryVector: [0.96, 0.28, 0, 0], // cosine = 0.96 -> semanticScore = 1.0
+      topK: 4,
+    })
+    expect(candidates.some((c) => c.tool.id === 'start_pomodoro')).toBe(true)
+    expect(candidates[0].semanticScore).toBeGreaterThan(0.7)
+  })
+
+  it('executes log_water, distills natural sensory note (zero JSON/tool names), and emits undoable chip', async () => {
+    const state = createInitialPetState(NOW)
+    state.hydration.todayMl = 800
+    state.hydration.goalMl = 2000
+    const onLogWater = vi.fn()
+
+    const outcome = await runExecutiveSidecar({
+      state,
+      userText: '剛剛喝了 350ml 溫開水',
+      nowMs: NOW,
+      handlers: { onLogWater },
+      skipRemotePlanner: true,
+    })
+
+    expect(outcome.ranTools).toEqual(['log_water'])
+    expect(onLogWater).toHaveBeenCalledWith(350, expect.any(String))
+    expect(outcome.sensoryNote).toContain('350ml')
+    expect(outcome.sensoryNote).not.toMatch(/\{|\}|log_water|JSON/i)
+    expect(outcome.chips).toHaveLength(1)
+    expect(outcome.chips[0].undoAction?.kind).toBe('undo_water')
+  })
+
+  it('executes start_pomodoro, add_wish, set_reminder_loop, and query_life_history cleanly', async () => {
+    const state = createInitialPetState(NOW)
+    state.sleep.sessions = [
+      {
+        id: 's1',
+        startTimeMs: NOW - 8 * 3_600_000,
+        endTimeMs: NOW,
+        durationMin: 460,
+        score: 86,
+        source: 'companion',
+      },
+    ]
+
+    const onStartPomodoro = vi.fn()
+    const pomoRes = await runExecutiveSidecar({
+      state,
+      userText: '幫我開 30 分鐘番茄鐘寫報告',
+      nowMs: NOW,
+      handlers: { onStartPomodoro },
+      skipRemotePlanner: true,
+    })
+    expect(onStartPomodoro).toHaveBeenCalledWith(30, expect.stringContaining('報告'))
+    expect(pomoRes.chips[0]?.undoAction?.kind).toBe('reset_pomodoro')
+
+    const onAddWish = vi.fn(() => 'wish_99')
+    const wishRes = await runExecutiveSidecar({
+      state,
+      userText: '把「去京都看楓葉」放進願望瓶',
+      nowMs: NOW,
+      handlers: { onAddWish },
+      skipRemotePlanner: true,
+    })
+    expect(onAddWish).toHaveBeenCalledWith('去京都看楓葉', 'user')
+    expect(wishRes.chips[0]?.undoAction).toEqual({ kind: 'delete_wish', targetId: 'wish_99' })
+
+    const onAddReminderLoop = vi.fn(() => 'mem_loop_1')
+    const remRes = await runExecutiveSidecar({
+      state,
+      userText: '明天提醒我帶雨傘出門',
+      nowMs: NOW,
+      handlers: { onAddReminderLoop },
+      skipRemotePlanner: true,
+    })
+    expect(onAddReminderLoop).toHaveBeenCalledWith('帶雨傘出門', NOW + 24 * 3_600_000)
+    expect(remRes.chips[0]?.undoAction).toEqual({ kind: 'delete_memory', targetId: 'mem_loop_1' })
+
+    const histRes = await runExecutiveSidecar({
+      state,
+      userText: '我最近睡得怎麼樣',
+      nowMs: NOW,
+      handlers: {},
+      skipRemotePlanner: true,
+    })
+    expect(histRes.ranTools).toEqual(['query_life_history'])
+    expect(histRes.sensoryNote).toContain('86分')
+  })
+
+  it('supports Phase 3 runtime plugin registration without modifying Voice Cortex', async () => {
+    const customSpy = vi.fn()
+    const customTool: PetToolDefinition = {
+      id: 'play_lofi_music',
+      title: '播放 Lo-Fi 音樂',
+      description: '播放輕鬆音樂',
+      triggerPhrases: ['放點音樂聽'],
+      lexicalTrigger: /放點音樂|播音樂/i,
+      strongTrigger: /放點音樂/i,
+      permission: 'silent',
+      parameters: { type: 'object', properties: {} },
+      extractDeterministicArgs: () => ({}),
+      execute: async () => {
+        customSpy()
+        return {
+          ok: true,
+          sensorySnippet: '你幫他輕輕放了一首舒服的音樂',
+          chip: { id: 'c_music', toolId: 'play_lofi_music', icon: '🎵', label: '已播放 Lo-Fi' },
+        }
+      },
+    }
+
+    registerCustomTool(customTool)
+    const state = createInitialPetState(NOW)
+    const res = await runExecutiveSidecar({
+      state,
+      userText: '放點音樂聽聽',
+      nowMs: NOW,
+      handlers: {},
+      skipRemotePlanner: true,
+    })
+    expect(customSpy).toHaveBeenCalledTimes(1)
+    expect(res.ranTools).toEqual(['play_lofi_music'])
+    expect(unregisterCustomTool('play_lofi_music')).toBe(true)
+  })
+
+  it('keeps Voice Cortex prompt 100% schema-free when injecting distilled notes & woven memories', () => {
+    const state = createInitialPetState(NOW)
+    const distilled = distillToolOutcomesToSensoryNote([
+      { ok: true, sensorySnippet: '你剛順手幫他記了喝 350ml（今天喝超過一半了）' },
+    ])
+    const prompt = buildPetSystemPrompt({
+      pet: state.pet,
+      memories: [],
+      wovenMemoryHints: ['從「想喝珍奶」順著想起：這陣子正在認真減糖（而且願望瓶裡還留著「少喝手搖」）'],
+      subconsciousNote: distilled,
+      now: new Date(NOW),
+    })
+
+    expect(prompt).toContain('順手幫他記了喝 350ml')
+    expect(prompt).toContain('願望瓶裡還留著')
+    // Naturalness Firewall invariants: zero tool schemas, zero JSON, zero [OS]
+    expect(prompt).not.toContain('function_declarations')
+    expect(prompt).not.toContain('log_water')
+    expect(prompt).not.toContain('[OS]')
+  })
+})
