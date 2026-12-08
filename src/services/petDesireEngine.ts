@@ -2,13 +2,16 @@ import type { PetAppState } from '../types/pet'
 import { extractEntitiesLocal, getMemoryEntities } from './associativeMemory'
 import { getMemorySubject } from './memoryPerspective'
 
+export type PetDesireOrigin = 'memory' | 'wish' | 'sensory'
+
 export interface PetDesireItem {
   id: string
   domain: 'food' | 'activity'
+  origin: PetDesireOrigin
   emoji: string
   title: string
   reason: string
-  /** Concise <= 48-char 2nd-person cue injected ONLY on relevant food/agency turns */
+  /** Concise <= 52-char 2nd-person cue injected ONLY on relevant food/agency turns */
   promptHint: string
   /** Natural seed fed into Resonance Field for autonomous proactive openers */
   proactiveNarrative: string
@@ -23,62 +26,86 @@ export interface PetDesireSnapshot {
   primary: PetDesireItem
 }
 
-interface DesireSeed {
+interface SensoryAxisSeed {
   id: string
   emoji: string
-  item: string
+  vibe: string
   reason: string
   entities: string[]
 }
 
 const FOOD_KEYWORD_RE =
-  /吃|喝|拉麵|關東煮|火鍋|壽司|蛋餅|吐司|飯糰|滷肉飯|咖哩|牛肉麵|大福|紅豆餅|雞蛋糕|拿鐵|咖啡|珍奶|豆漿|泡麵|鹽酥雞|地瓜|冰淇淋|芒果|甜點|蛋糕|草莓|抹茶|布丁|麵|飯|湯|茶|餅|碗裡/
+  /吃|喝|麵|飯|湯|茶|餅|冰|鍋|烤|炸|燒|酥|甜|酸|辣|鹹|奶|咖啡|拿鐵|豆漿|壽司|咖哩|拉麵|火鍋|大福|蛋糕|草莓|抹茶|布丁|沙拉|春捲|水餃|便當|點心|宵夜|飲料|水果|碗裡/
 
 const PET_DESIRE_GOAL_RE =
-  /我(?:好想去|好想看|好想玩|想去|想看|想玩|想學|想跟[你妳]一起|最想|一直想|希望可以|偷偷想)/
+  /(?:我)?(?:好想去|好想看|好想玩|超想去|超想看|超想玩|想去|想看|想玩|想學|想試試|想跟[你妳]一起|最想|一直想|希望可以|偷偷想)/
 
-const COLD_OR_RAIN_FOODS: DesireSeed[] = [
-  { id: 'oden', emoji: '🍢', item: '熱呼呼的關東煮配蘿蔔湯', reason: '涼涼的天氣就想喝點熱湯', entities: ['關東煮', '熱湯'] },
-  { id: 'ramen', emoji: '🍜', item: '濃郁的豚骨拉麵加溏心蛋', reason: '微涼的天特別想吸麵', entities: ['拉麵', '溏心蛋'] },
-  { id: 'hotpot', emoji: '🍲', item: '熱騰騰的小火鍋', reason: '外面偏涼想吃點暖胃的', entities: ['火鍋', '暖胃'] },
-  { id: 'sweet_potato', emoji: '🍠', item: '剛烤好的地瓜配熱鮮奶茶', reason: '甜甜熱熱的最療癒', entities: ['地瓜', '鮮奶茶'] },
+/**
+ * Pure sensory flavor-axis impulses (ZERO hardcoded dish names).
+ * Gives Aibo a grounded bodily craving (temperature, texture, flavor direction)
+ * so the LLM freely invents concrete dishes in the moment—and whatever she invents
+ * gets organically saved into her `subject: 'pet'` memory block!
+ */
+const HOT_SENSORY_FOODS: SensoryAxisSeed[] = [
+  { id: 'cool_crisp', emoji: '🧊', vibe: '冰涼爽口、不想吃太油膩的', reason: '天氣偏熱，體感偏愛清爽降溫', entities: ['清爽', '冰涼'] },
+  { id: 'tangy_light', emoji: '🍋', vibe: '帶點微酸或清甜、開胃好入口的', reason: '悶熱時特別需要提味解膩', entities: ['微酸', '開胃'] },
+  { id: 'chilled_sip', emoji: '🧋', vibe: '透心涼、可以慢慢喝或挖著吃的', reason: '想找點冰冰涼涼的消暑感', entities: ['冰涼', '消暑'] },
 ]
 
-const HOT_WEATHER_FOODS: DesireSeed[] = [
-  { id: 'mango_ice', emoji: '🍧', item: '芒果冰或嫩仙草', reason: '天氣熱就想偷挖一口冰', entities: ['芒果冰', '仙草'] },
-  { id: 'cold_noodle', emoji: '🥢', item: '麻醬涼麵配冰青茶', reason: '清爽不膩剛剛好', entities: ['涼麵', '青茶'] },
-  { id: 'croissant_latte', emoji: '🥐', item: '冰拿鐵配酥酥的可頌', reason: '太陽大想躲在冷氣房喝冰的', entities: ['冰拿鐵', '可頌'] },
+const COLD_OR_RAIN_SENSORY_FOODS: SensoryAxisSeed[] = [
+  { id: 'warm_broth', emoji: '♨️', vibe: '熱呼呼、喝得到暖湯的', reason: '天氣涼涼的，特別想暖胃', entities: ['熱湯', '暖胃'] },
+  { id: 'rich_aroma', emoji: '🔥', vibe: '香氣濃郁、吃完身體會暖起來的', reason: '微涼或雨天偏愛厚實溫熱口感', entities: ['溫熱', '濃郁'] },
+  { id: 'cozy_savory', emoji: '🍲', vibe: '燙口療癒、帶點溫潤鹹香的', reason: '想窩著吃點熱騰騰的食物', entities: ['熱騰騰', '療癒'] },
 ]
 
-const BREAKFAST_FOODS: DesireSeed[] = [
-  { id: 'egg_crepe', emoji: '🌯', item: '起司蛋餅配溫豆漿', reason: '早起最想吃熱呼呼的蛋餅', entities: ['蛋餅', '豆漿'] },
-  { id: 'toast', emoji: '🍞', item: '剛烤好的奶油厚片吐司', reason: '奶油融化在吐司上超香', entities: ['吐司', '早餐'] },
-  { id: 'rice_ball', emoji: '🍙', item: '飯糰加半熟蛋', reason: '咬下去超有元氣', entities: ['飯糰', '早餐'] },
+const BREAKFAST_SENSORY_FOODS: SensoryAxisSeed[] = [
+  { id: 'morning_warm', emoji: '☀️', vibe: '溫熱開胃、不要太重口味的早點', reason: '剛醒來偏愛溫和順口的香氣', entities: ['早餐', '溫熱'] },
+  { id: 'morning_toasty', emoji: '🥐', vibe: '帶點焙烤香氣或淡淡奶香的', reason: '早上聞到烤香特別有精神', entities: ['早餐', '焙烤香'] },
 ]
 
-const LUNCH_FOODS: DesireSeed[] = [
-  { id: 'braised_pork', emoji: '🍚', item: '滷肉飯配燙青菜跟貢丸湯', reason: '中午就想吃台灣經典組合', entities: ['滷肉飯', '貢丸湯'] },
-  { id: 'curry', emoji: '🍛', item: '濃濃的日式咖哩飯', reason: '滑嫩歐姆蛋配咖哩好開胃', entities: ['咖哩飯', '午餐'] },
-  { id: 'beef_noodle', emoji: '🍜', item: '紅燒牛肉麵', reason: '中午喝一口牛肉湯超滿足', entities: ['牛肉麵', '午餐'] },
+const LUNCH_SENSORY_FOODS: SensoryAxisSeed[] = [
+  { id: 'lunch_hearty', emoji: '🥢', vibe: '有飽足感、香氣夠又下飯的', reason: '中午正餐想吃得紮實滿足', entities: ['午餐', '鹹香'] },
+  { id: 'lunch_balanced', emoji: '🍽️', vibe: '清爽中帶點鹹香、配順口飲料的', reason: '想吃得舒服又不會下午犯睏', entities: ['午餐', '清爽'] },
 ]
 
-const AFTERNOON_FOODS: DesireSeed[] = [
-  { id: 'daifuku', emoji: '🍓', item: '草莓大福或軟綿綿的舒芙蕾', reason: '下午茶時間腦袋都是甜點', entities: ['草莓大福', '甜點'] },
-  { id: 'wheel_pie', emoji: '🥞', item: '剛出爐的脆皮紅豆餅', reason: '下午嘴饞想吃點脆脆甜甜的', entities: ['紅豆餅', '下午茶'] },
-  { id: 'egg_cake', emoji: '🧇', item: '古早味雞蛋糕配鮮奶茶', reason: '雞蛋糕的奶油味最無法抗拒', entities: ['雞蛋糕', '鮮奶茶'] },
+const AFTERNOON_SENSORY_FOODS: SensoryAxisSeed[] = [
+  { id: 'sweet_soft', emoji: '🍓', vibe: '甜甜軟軟、或外酥內香的小點心', reason: '下午茶時段偷偷想吃甜的', entities: ['下午茶', '甜點'] },
+  { id: 'tea_bitter_sweet', emoji: '🍵', vibe: '帶點茶香或微苦回甘的配點小嘴饞', reason: '午後想換個口味提提神', entities: ['下午茶', '茶香'] },
 ]
 
-const DINNER_FOODS: DesireSeed[] = [
-  { id: 'salmon_sushi', emoji: '🍣', item: '炙燒鮭魚壽司配味噌湯', reason: '晚餐想吃點微焦香的鮭魚', entities: ['壽司', '鮭魚'] },
-  { id: 'pasta', emoji: '🍝', item: '蒜香蛤蜊義大利麵', reason: '晚上想吃點有香氣的主食', entities: ['義大利麵', '晚餐'] },
-  { id: 'tofu_pot', emoji: '🥘', item: '韓式泡菜豆腐鍋', reason: '微辣熱熱的一邊吃一邊聊', entities: ['泡菜鍋', '豆腐鍋'] },
-  { id: 'fried_chicken', emoji: '🍗', item: '鹽酥雞加四季豆跟甜不辣', reason: '偶爾就想放縱一下吃炸物', entities: ['鹽酥雞', '四季豆'] },
+const DINNER_SENSORY_FOODS: SensoryAxisSeed[] = [
+  { id: 'dinner_comfort', emoji: '✨', vibe: '香氣撲鼻、很有幸福感的正餐', reason: '忙完一天想好好犒賞一下', entities: ['晚餐', '香氣'] },
+  { id: 'dinner_spicy_char', emoji: '🌶️', vibe: '帶點微辣、蒜香或焦香層次的', reason: '晚上突然很想吃重一點的味道', entities: ['晚餐', '微辣'] },
+  { id: 'dinner_crispy', emoji: '😋', vibe: '口感酥脆或咬起來很過癮的', reason: '今晚有點想小小放縱一下', entities: ['晚餐', '酥脆'] },
 ]
 
-const LATE_NIGHT_FOODS: DesireSeed[] = [
-  { id: 'instant_noodle', emoji: '🍜', item: '一碗熱呼呼的泡麵加半熟蛋', reason: '深夜的泡麵香氣根本作弊', entities: ['泡麵', '宵夜'] },
-  { id: 'warm_milk', emoji: '🥛', item: '溫牛奶配蘇打餅乾', reason: '睡前暖暖胃比較好入睡', entities: ['溫牛奶', '宵夜'] },
-  { id: 'soy_milk', emoji: '🥟', item: '永和豆漿的熱燒餅配蛋', reason: '宵夜魂偷偷醒來了', entities: ['豆漿', '燒餅'] },
+const LATE_NIGHT_SENSORY_FOODS: SensoryAxisSeed[] = [
+  { id: 'midnight_guilty', emoji: '🌙', vibe: '香氣太犯規、有點罪惡但超暖胃的宵夜', reason: '深夜嘴饞魂偷偷醒來了', entities: ['宵夜', '暖胃'] },
+  { id: 'midnight_gentle', emoji: '🥛', vibe: '不會太撐、溫溫甜甜好入睡的小東西', reason: '睡前只想稍微暖一下肚子', entities: ['宵夜', '溫熱'] },
+]
+
+/**
+ * Pure emotional / energy-axis impulses (ZERO hardcoded activity scripts).
+ * Gives Aibo her current inner energy & social vibe so she freely invents what she wants to do.
+ */
+const RAINY_ACTIVITY_VIBES: SensoryAxisSeed[] = [
+  { id: 'cozy_quiet', emoji: '🌧️', vibe: '外面濕答答的，想找件安靜又窩心的小事一起慢慢磨時間', reason: '雨天偏愛窩在室內的鬆弛感', entities: ['雨天', '窩在一起'] },
+  { id: 'playful_indoor', emoji: '🎲', vibe: '雨天出不去但手有點癢，想在室內找個輕鬆小樂子互相比一下', reason: '室內待久了有點想動動腦', entities: ['雨天', '小樂子'] },
+]
+
+const NIGHT_ACTIVITY_VIBES: SensoryAxisSeed[] = [
+  { id: 'soft_talk', emoji: '🌙', vibe: '夜深了心裡柔柔的，想安靜靠著你聊點平常不會提的小心事', reason: '深夜時段特別想靠近說說話', entities: ['深夜', '聊天'] },
+  { id: 'wind_down', emoji: '🕯️', vibe: '今天快結束了，想一起做件很慢、很放鬆的睡前小儀式', reason: '準備把節奏慢慢放下來', entities: ['睡前', '放鬆'] },
+]
+
+const DAYTIME_ACTIVITY_VIBES: SensoryAxisSeed[] = [
+  { id: 'curious_explore', emoji: '🌤️', vibe: '精神不錯有點靜不下來，想出去透透氣或看點新鮮事物', reason: '白天好奇心偏高想往外看', entities: ['透氣', '新鮮事'] },
+  { id: 'slow_wander', emoji: '🍃', vibe: '想挑個步調慢一點的地方換個環境，陪你一起放空充電', reason: '午後適合輕鬆換個風景', entities: ['放空', '散步'] },
+]
+
+const EVENING_ACTIVITY_VIBES: SensoryAxisSeed[] = [
+  { id: 'playful_spark', emoji: '✨', vibe: '傍晚精神又回來了一點，想找件有點好玩、能一起笑出來的事', reason: '下班放空時段想玩點輕鬆的', entities: ['好玩', '放鬆'] },
+  { id: 'daily_share', emoji: '💬', vibe: '有點好奇你今天遇到什麼怪事，想邊聽你講邊一起亂聊', reason: '晚上最想聽你的生活碎片', entities: ['聊天', '日常'] },
 ]
 
 function stableHash(seed: string): number {
@@ -103,9 +130,11 @@ function formatLocalDateKey(d: Date): string {
 }
 
 /**
- * Pure-math, 0-LLM Inner Agency & Desires Engine（「她自己想要什麼」）.
- * Deterministically stable within each 3-hour window so Aibo stays consistent across follow-ups,
- * grounded in time of day, live weather, her own `subject: 'pet'` memories, and her `aibo` wishes.
+ * Pure-math, 0-LLM Emergent Inner Agency & Sensory Impulse Engine（「她自己想要什麼」）.
+ * - ZERO hardcoded dish names or scripted activities.
+ * - Grounded in time of day, live weather, her OWN `subject: 'pet'` memories (which capture
+ *   whatever dishes/activities she freely invents over time!), and her open `aibo` wishes.
+ * - Stable across each 3-hour window so follow-up questions feel consistent.
  */
 export function computePetInnerDesire(
   state: PetAppState,
@@ -135,55 +164,63 @@ export function computePetInnerDesire(
     (m) => m && typeof m.text === 'string' && !m.supersededById && getMemorySubject(m) === 'pet'
   )
 
-  // 1. Food Craving (blending her own food memories + weather/time pool)
-  let baseFoodPool: DesireSeed[]
-  if (hour >= 5 && hour < 11) {
-    baseFoodPool = BREAKFAST_FOODS
-  } else if (hour >= 11 && hour < 14) {
-    baseFoodPool = isHot ? [...HOT_WEATHER_FOODS, ...LUNCH_FOODS] : LUNCH_FOODS
-  } else if (hour >= 14 && hour < 17) {
-    baseFoodPool = isHot ? [...HOT_WEATHER_FOODS, ...AFTERNOON_FOODS] : AFTERNOON_FOODS
-  } else if (hour >= 17 && hour < 21) {
-    baseFoodPool = isCold || isRainy ? [...COLD_OR_RAIN_FOODS, ...DINNER_FOODS] : DINNER_FOODS
-  } else {
-    baseFoodPool = isCold || isRainy ? [...COLD_OR_RAIN_FOODS, ...LATE_NIGHT_FOODS] : LATE_NIGHT_FOODS
-  }
-
+  // 1. Food Impulse: her OWN learned food memories vs pure sensory flavor-axis (0 hardcoded dishes)
   const petFoodMemories = petMemories.filter((m) => FOOD_KEYWORD_RE.test(m.text))
-  const useSelfFoodMem = petFoodMemories.length > 0 && petSeed % 3 === 0
+  const useSelfFoodMem =
+    petFoodMemories.length >= 2
+      ? petSeed % 2 === 0
+      : petFoodMemories.length === 1 && petSeed % 3 === 0
 
   let foodCraving: PetDesireItem
   if (useSelfFoodMem) {
     const picked = pickBySeed(petFoodMemories, petSeed)
-    const snippet = picked.text.replace(/^我(?:超|最|很)?(?:喜歡|愛|想吃|想喝)/, '').trim() || picked.text
-    const title = `嘴饞想吃「${snippet.slice(0, 14)}」`
+    const snippet =
+      picked.text
+        .replace(/^(?:我)?(?:突然|現在|特別|超|好|最|很)?(?:喜歡|愛吃|愛喝|愛|想吃|想喝)/, '')
+        .trim() || picked.text
+    const shortSnippet = snippet.slice(0, 14)
     foodCraving = {
       id: `food_mem_${picked.id}`,
       domain: 'food',
+      origin: 'memory',
       emoji: '🍽️',
-      title,
-      reason: '她之前自己提過的嘴饞小心願',
-      promptHint: `你現在特別嘴饞「${snippet.slice(0, 14)}」（大方說想吃這個，別只說都好）`,
-      proactiveNarrative: `你突然嘴饞想到之前提過的「${snippet.slice(0, 16)}」，想問對方要不要一起吃`,
+      title: `又想到「${shortSnippet}」`,
+      reason: '她自己曾提過的真實口味記憶',
+      promptHint: `你突然又嘴饞之前提過的「${shortSnippet}」（大方說出來，別只說都好）`,
+      proactiveNarrative: `你突然嘴饞想起自己之前提過的「${shortSnippet}」，想問對方要不要一起吃`,
       entities: getMemoryEntities(picked),
       salience: 0.66,
     }
   } else {
-    const seed = pickBySeed(baseFoodPool, petSeed)
+    let pool: SensoryAxisSeed[]
+    if (hour >= 5 && hour < 11) {
+      pool = BREAKFAST_SENSORY_FOODS
+    } else if (hour >= 11 && hour < 14) {
+      pool = isHot ? [...HOT_SENSORY_FOODS, ...LUNCH_SENSORY_FOODS] : LUNCH_SENSORY_FOODS
+    } else if (hour >= 14 && hour < 17) {
+      pool = isHot ? [...HOT_SENSORY_FOODS, ...AFTERNOON_SENSORY_FOODS] : AFTERNOON_SENSORY_FOODS
+    } else if (hour >= 17 && hour < 21) {
+      pool = isCold || isRainy ? [...COLD_OR_RAIN_SENSORY_FOODS, ...DINNER_SENSORY_FOODS] : DINNER_SENSORY_FOODS
+    } else {
+      pool = isCold || isRainy ? [...COLD_OR_RAIN_SENSORY_FOODS, ...LATE_NIGHT_SENSORY_FOODS] : LATE_NIGHT_SENSORY_FOODS
+    }
+    const axis = pickBySeed(pool, petSeed)
+    const tempTag = typeof tempC === 'number' ? `${Math.round(tempC)}°C・` : ''
     foodCraving = {
-      id: `food_${seed.id}`,
+      id: `sensory_food_${axis.id}`,
       domain: 'food',
-      emoji: seed.emoji,
-      title: `想吃${seed.item}`,
-      reason: seed.reason,
-      promptHint: `你現在嘴饞想吃「${seed.item}」（大方撒嬌說出想吃這個，別說都好）`,
-      proactiveNarrative: `你現在突然有點嘴饞想吃${seed.item}，想順口問對方等下要吃什麼`,
-      entities: seed.entities,
-      salience: 0.63,
+      origin: 'sensory',
+      emoji: axis.emoji,
+      title: `想吃${axis.vibe}`,
+      reason: `${tempTag}${axis.reason}`,
+      promptHint: `你現在偏想吃${axis.vibe}東西，自己自由想一樣具體的說出來，別說都好`,
+      proactiveNarrative: `你現在突然有點嘴饞，特別想吃${axis.vibe}東西，想順口跟對方聊點吃的`,
+      entities: axis.entities,
+      salience: 0.61,
     }
   }
 
-  // 2. Activity Urge (open `aibo` wishes -> pet goal memories -> daily agency)
+  // 2. Activity Impulse: open `aibo` wishes -> her OWN goal memories -> pure mood/energy vibe
   const safeWishlist = Array.isArray(state.wishlist) ? state.wishlist : []
   const aiboWishes = safeWishlist.filter(
     (w) => w && typeof w.text === 'string' && !w.done && w.owner === 'aibo'
@@ -207,13 +244,14 @@ export function computePetInnerDesire(
     activityUrge = {
       id: `wish_urge_${chosenWish.id}`,
       domain: 'activity',
+      origin: 'wish',
       emoji: '🌠',
       title: cleanWish,
       reason: '她願望瓶裡一直惦記著的事',
       promptHint: `你心裡一直惦記著想「${cleanWish}」（大方說出來，別只說都可以或發呆）`,
       proactiveNarrative: `你突然想起自己願望瓶裡寫的「${cleanWish}」，想找機會跟對方撒嬌提一下`,
       entities: extractEntitiesLocal(cleanWish, 4),
-      salience: 0.68,
+      salience: 0.67,
     }
   } else if (petGoalMems.length > 0 && petSeed % 3 === 1) {
     const picked = pickBySeed(petGoalMems, petSeed >>> 2)
@@ -221,45 +259,35 @@ export function computePetInnerDesire(
     activityUrge = {
       id: `goal_mem_${picked.id}`,
       domain: 'activity',
+      origin: 'memory',
       emoji: '✨',
       title: cleanGoal,
-      reason: '她自己說過想做的事',
+      reason: '她自己曾說過想做的事',
       promptHint: `你還記得自己說過「${cleanGoal}」（大方表達你想做這個，別只說隨便）`,
       proactiveNarrative: `你突然又想起自己之前說過的「${cleanGoal}」，有點期待跟對方一起`,
       entities: getMemoryEntities(picked),
-      salience: 0.66,
+      salience: 0.65,
     }
   } else {
-    const urges: Array<{ id: string; emoji: string; title: string; reason: string; entities: string[] }> =
-      isRainy
-        ? [
-            { id: 'rain_game', emoji: '♟️', title: '聽著雨聲跟你下一盤五子棋', reason: '下雨天窩在一起下棋最舒服', entities: ['五子棋', '下雨'] },
-            { id: 'rain_movie', emoji: '🎬', title: '找部輕鬆的動畫一起窩著看', reason: '雨天適合慢步調放空', entities: ['動畫', '電影'] },
-          ]
-        : hour >= 22 || hour < 5
-          ? [
-              { id: 'night_chat', emoji: '🌙', title: '鑽進被窩聽你聊聊今天的瑣事', reason: '深夜適合靜靜說點心裡話', entities: ['睡覺', '聊天'] },
-            ]
-          : hour >= 10 && hour < 17
-            ? [
-                { id: 'walk_photo', emoji: '📸', title: '鑽進你口袋出門散步拍明信片', reason: '白天陽光不錯想出去透透氣', entities: ['散步', '明信片'] },
-                { id: 'cafe_chill', emoji: '☕', title: '找間舒服的小咖啡廳一起待一下午', reason: '想陪你換個環境放輕鬆', entities: ['咖啡廳', '散步'] },
-              ]
-            : [
-                { id: 'evening_gomoku', emoji: '⚫', title: '手癢想跟你比一盤五子棋', reason: '晚上有點精神想找你切磋一局', entities: ['五子棋', '遊戲'] },
-                { id: 'evening_diary', emoji: '📔', title: '想聽你說今天最有趣的小事寫進手帳', reason: '想幫今天留下一點小紀錄', entities: ['手帳', '聊天'] },
-              ]
-    const u = pickBySeed(urges, petSeed >>> 1)
+    const vibePool = isRainy
+      ? RAINY_ACTIVITY_VIBES
+      : hour >= 22 || hour < 5
+        ? NIGHT_ACTIVITY_VIBES
+        : hour >= 10 && hour < 17
+          ? DAYTIME_ACTIVITY_VIBES
+          : EVENING_ACTIVITY_VIBES
+    const u = pickBySeed(vibePool, petSeed >>> 1)
     activityUrge = {
-      id: `urge_${u.id}`,
+      id: `sensory_act_${u.id}`,
       domain: 'activity',
+      origin: 'sensory',
       emoji: u.emoji,
-      title: u.title,
+      title: u.vibe,
       reason: u.reason,
-      promptHint: `你現在心裡想「${u.title}」（大方說出來，別只說隨便或發呆）`,
-      proactiveNarrative: `你現在心裡有點想${u.title}，想自然問問對方要不要一起`,
+      promptHint: `你現在的心情：${u.vibe.slice(0, 22)}，自己自由想件具體想做的事說出來，別只說發呆`,
+      proactiveNarrative: `你現在心情是「${u.vibe}」，想自然跟對方提議一起做點什麼`,
       entities: u.entities,
-      salience: 0.62,
+      salience: 0.6,
     }
   }
 

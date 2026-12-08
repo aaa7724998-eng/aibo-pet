@@ -322,16 +322,24 @@ export function MemoryTab({
                 }}
               >
                 <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink)' }}>
-                  ✨ 她此刻的小念頭（{pet.name} 自己想要什麼）
+                  ✨ 她此刻的小念頭（{pet.name} 當下體感與喜好）
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--ink)', lineHeight: 1.45 }}>
                   <div>
-                    {innerDesire.foodCraving.emoji} <strong>嘴饞：</strong>
+                    {innerDesire.foodCraving.emoji}{' '}
+                    <strong>{innerDesire.foodCraving.origin === 'memory' ? '記憶嘴饞：' : '味覺傾向：'}</strong>
                     {innerDesire.foodCraving.title}
                     <span className="field-hint"> · {innerDesire.foodCraving.reason}</span>
                   </div>
                   <div style={{ marginTop: 3 }}>
-                    {innerDesire.activityUrge.emoji} <strong>想做：</strong>
+                    {innerDesire.activityUrge.emoji}{' '}
+                    <strong>
+                      {innerDesire.activityUrge.origin === 'wish'
+                        ? '願望惦記：'
+                        : innerDesire.activityUrge.origin === 'memory'
+                          ? '記憶心願：'
+                          : '心情衝動：'}
+                    </strong>
                     {innerDesire.activityUrge.title}
                     <span className="field-hint"> · {innerDesire.activityUrge.reason}</span>
                   </div>

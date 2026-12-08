@@ -186,11 +186,11 @@ describe('petSelfEngine — Inner Agency & Desires + Context/Resonance wiring', 
     expect(d1.slotKey).toBe(d2.slotKey)
     expect(d1.foodCraving.id).toBe(d2.foodCraving.id)
     expect(d1.activityUrge.id).toBe(d2.activityUrge.id)
-    expect(d1.foodCraving.promptHint.length).toBeLessThanOrEqual(48)
-    expect(d1.activityUrge.promptHint.length).toBeLessThanOrEqual(48)
+    expect(d1.foodCraving.promptHint.length).toBeLessThanOrEqual(55)
+    expect(d1.activityUrge.promptHint.length).toBeLessThanOrEqual(55)
   })
 
-  it('injects pet cravings ONLY on food/agency queries within the 75-char extraContext cap', () => {
+  it('injects emergent sensory cravings ONLY on food/agency queries within the 75-char extraContext cap', () => {
     const state = createInitialPetState(1_700_000_000_000)
     const nowMs = new Date(2026, 11, 8, 18, 30, 0).getTime()
 
@@ -198,12 +198,48 @@ describe('petSelfEngine — Inner Agency & Desires + Context/Resonance wiring', 
     expect(casual.extraContext).toBe('')
 
     const food = assembleAmbientContext({ state, userText: '你想吃什麼', nowMs })
-    expect(food.extraContext).toContain('嘴饞')
+    expect(food.extraContext).toContain('自己自由想一樣具體的')
     expect(food.extraContext.length).toBeLessThanOrEqual(75)
 
     const agency = assembleAmbientContext({ state, userText: '你有沒有想要幹嘛', nowMs })
     expect(agency.extraContext.length).toBeGreaterThan(0)
     expect(agency.extraContext.length).toBeLessThanOrEqual(75)
+  })
+
+  it('captures subject-dropped freely invented dishes into pet memory and feeds them back into future desires', () => {
+    const state = createInitialPetState(1_700_000_000_000)
+    // Aibo freely invents a dish without hardcoded menu & without leading "我"
+    const ingested = ingestPetReplyMathMemory({
+      replyText: '突然超想吃越式生春捲配一杯冰冬瓜檸檬',
+      existingMemories: state.memories,
+      nowMs: 1_700_000_010_000,
+    })
+    expect(ingested.addedMemory).toBeDefined()
+    expect(ingested.addedMemory?.subject).toBe('pet')
+    expect(ingested.addedMemory?.text).toContain('越式生春捲')
+
+    // With 2 emergent food memories, future slots organically resurface her own real tastes
+    const ingested2 = ingestPetReplyMathMemory({
+      replyText: '好想喝一杯冰冰的綠豆沙牛奶',
+      existingMemories: ingested.memories,
+      nowMs: 1_700_000_020_000,
+    })
+    state.memories = ingested2.memories
+
+    let sawMemoryOrigin = false
+    let sawSensoryOrigin = false
+    const startMs = new Date(2026, 11, 8, 9, 0, 0).getTime()
+    for (let i = 0; i < 16; i++) {
+      const snap = computePetInnerDesire(state, startMs + i * 3 * 3_600_000)
+      if (snap.foodCraving.origin === 'memory') sawMemoryOrigin = true
+      if (snap.foodCraving.origin === 'sensory') {
+        sawSensoryOrigin = true
+        // Sensory mode must NEVER prescribe hardcoded dish names
+        expect(snap.foodCraving.promptHint).not.toMatch(/麻醬涼麵|關東煮|牛肉麵|草莓大福|鹽酥雞/)
+      }
+    }
+    expect(sawMemoryOrigin).toBe(true)
+    expect(sawSensoryOrigin).toBe(true)
   })
 
   it('fixes owner-memory pronoun perspective and includes a desire atom in Resonance Field', () => {

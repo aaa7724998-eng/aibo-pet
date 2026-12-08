@@ -27,7 +27,7 @@ const ALREADY_HAS_OWNER_SUBJECT_RE = /^(?:他|她|對方|主人|我們)/
 const ALREADY_HAS_PET_SUBJECT_RE = /^(?:你|妳|我們)/
 
 const PREDICATE_START_RE =
-  /^(?:不?喜歡|最愛|愛|討厭|怕|不敢|過敏|習慣|常|每天|平常|偶爾|正在|已經|準備|打算|想|要|會|能|有|沒有|沒|是|住|在|剛|睡|早起|熬夜|失眠|加班|上班|工作|運動|跑步|減糖|減肥|答應|承諾|幫|給|買|吃|喝|看|去|玩|寫|做)/
+  /^(?:(?:突然|特別|超|好|有點|一直|最)?(?:不?喜歡|愛|想)|討厭|怕|不敢|過敏|習慣|常|每天|平常|偶爾|正在|已經|準備|打算|要|會|能|有|沒有|沒|是|住|在|剛|睡|早起|熬夜|失眠|加班|上班|工作|運動|跑步|減糖|減肥|答應|承諾|幫|給|買|吃|喝|看|去|玩|寫|做)/
 
 /**
  * Deterministically converts a stored memory into Aibo's 2nd-person system-prompt perspective

@@ -49,11 +49,11 @@ const OWNER_ECHO_OR_SYSTEM_RE =
 const PASSIVE_DEFLECTION_RE =
   /只要是你|我都好|都可以|隨便都可以|你決定就好|看你想|你開心就好|陪你是應該的|貼在你旁邊發呆|只想發呆|發呆就好|黏著你就好|沒關係啦?|不客氣|不用謝|幹嘛突然|晚安喔?|早安喔?|快去睡|快去吃|去休息|去整理行李|記得喝水|記得帶傘|辛苦了|加油喔?|好啊好啊|沒問題啦?$/
 
-/** Authentic first-person self-preference / craving / desire / vulnerability / promise signals */
+/** Authentic first-person (or natural subject-dropped) self-preference / craving / desire / vulnerability / promise signals */
 const PET_PREFERENCE_RE =
-  /我(?:最愛|超喜歡|超愛|很喜歡|有點喜歡|喜歡|愛吃|愛喝|超想吃|好想吃|想吃|想喝|討厭|不敢|怕)/
+  /我(?:最愛|超喜歡|超愛|很喜歡|有點喜歡|喜歡|愛吃|愛喝|超想吃|好想吃|想吃|想喝|討厭|不敢|怕)|(?:^|[，,、\s])(?:突然|現在|特別|超|好|有點|一直|最){0,2}(?:想吃|想喝|愛吃|愛喝|最愛吃|最愛喝)(?![什麼啥哪])/
 const PET_DESIRE_GOAL_RE =
-  /我(?:好想去|好想看|好想玩|想去|想看|想玩|想學|想跟[你妳]一起|最想|一直想|希望可以|偷偷想)/
+  /我(?:好想去|好想看|好想玩|想去|想看|想玩|想學|想試試|想跟[你妳]一起|最想|一直想|希望可以|偷偷想)|(?:^|[，,、\s])(?:突然|現在|好|超|有點|一直|特別){0,2}(?:想去|想看|想玩|想試試|想跟[你妳]一起)(?![什麼啥哪])/
 const PET_VULNERABILITY_RE =
   /我會(?:睡不著|怕黑|害怕|寂寞|孤單|吃醋|害羞|緊張|想你)|一定要抱緊我|不然我會|其實我(?:有點|超|很|一直|最)|偷偷告訴你/
 const PET_PROMISE_RE =
