@@ -6,6 +6,7 @@ import {
   extractLocalOwnerName,
   inferMemoryCategory,
 } from './memoryObserver'
+import { getMemorySubject } from './memoryPerspective'
 import { cosineSimilarity } from './vectorMemory'
 
 const DAY_MS = 86_400_000
@@ -135,7 +136,7 @@ export function cleanUtteranceForMemory(raw: string): string {
   let s = raw
     .replace(/\s+/g, ' ')
     .replace(
-      /^(?:對了|其實|然後|那個|欸|誒|嗯+|哈哈+|喔+|是啊|好啦|我也不知道[誒欸啊]?|不知道[誒欸啊]?)[\s，,、。]+/g,
+      /^(?:沒有啊|沒啊|沒有啦|對了|其實|然後|那個|欸|誒|嗯+|哈哈+|喔+|是啊|好啦|就是|我也不知道[誒欸啊]?|不知道[誒欸啊]?)[\s，,、。]+/g,
       ''
     )
     .replace(/[\s，,]*打字打錯(?:哈哈)?$/g, '')
@@ -466,7 +467,7 @@ export function ingestTurnMathMemory(params: {
 
   for (let i = 0; i < existingMemories.length; i++) {
     const m = existingMemories[i]
-    if (m.supersededById) continue
+    if (m.supersededById || getMemorySubject(m) !== 'owner') continue
 
     const bgSim = bigramCosineSimilarity(cand.text, m.text)
     const mEnts = getMemoryEntities(m)
@@ -521,6 +522,7 @@ export function ingestTurnMathMemory(params: {
 
     const reinforced: MemoryNote = {
       ...target,
+      subject: 'owner',
       text: nextText,
       kind: nextKind,
       entities: mergedEntities,
@@ -550,6 +552,7 @@ export function ingestTurnMathMemory(params: {
     createdAt: nowMs,
     lastSeenAt: nowMs,
     source: 'auto',
+    subject: 'owner',
     tier: 'archival',
     kind: cand.kind,
     category: cand.category,

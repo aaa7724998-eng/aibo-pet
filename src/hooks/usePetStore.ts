@@ -156,48 +156,53 @@ export function usePetStore() {
     return () => window.clearTimeout(timer)
   }, [hydratedFromIdb, state.settings.geminiApiKey])
 
-  const handleAddMemory = useCallback((rawText: string, category?: MemoryCategory) => {
-    const text = rawText.trim()
-    if (!text) return
-    const memId = uid('mem')
-    let added = false
-    setState((prev) => {
-      if (isDuplicateMemory(text, prev.memories)) return prev
-      added = true
-      const newMem: MemoryNote = {
-        id: memId,
-        text,
-        createdAt: Date.now(),
-        source: 'manual',
-        tier: 'core',
-        category: category ?? inferMemoryCategory(text),
-        entities: extractEntitiesLocal(text, 5),
-      }
-      return {
-        ...prev,
-        memories: integrateMemoryIntoGraph({
-          newMemory: newMem,
-          existing: prev.memories,
-        }),
-      }
-    })
-    void embedTextForMemory(text, stateRef.current.settings, 'document').then((emb) => {
-      if (!emb) return
+  const handleAddMemory = useCallback(
+    (rawText: string, category?: MemoryCategory, subject: 'owner' | 'pet' = 'owner') => {
+      const text = rawText.trim()
+      if (!text) return
+      const memId = uid('mem')
+      let added = false
       setState((prev) => {
-        if (!added && !prev.memories.some((m) => m.id === memId)) return prev
-        const target = prev.memories.find((m) => m.id === memId)
-        if (!target) return prev
-        const others = prev.memories.filter((m) => m.id !== memId)
+        const sameBlock = prev.memories.filter((m) => (m.subject ?? 'owner') === subject)
+        if (isDuplicateMemory(text, sameBlock)) return prev
+        added = true
+        const newMem: MemoryNote = {
+          id: memId,
+          text,
+          createdAt: Date.now(),
+          source: 'manual',
+          subject,
+          tier: 'core',
+          category: category ?? inferMemoryCategory(text),
+          entities: extractEntitiesLocal(text, 5),
+        }
         return {
           ...prev,
           memories: integrateMemoryIntoGraph({
-            newMemory: { ...target, embedding: emb.vector, embeddingModel: emb.model },
-            existing: others,
+            newMemory: newMem,
+            existing: prev.memories,
           }),
         }
       })
-    })
-  }, [])
+      void embedTextForMemory(text, stateRef.current.settings, 'document').then((emb) => {
+        if (!emb) return
+        setState((prev) => {
+          if (!added && !prev.memories.some((m) => m.id === memId)) return prev
+          const target = prev.memories.find((m) => m.id === memId)
+          if (!target) return prev
+          const others = prev.memories.filter((m) => m.id !== memId)
+          return {
+            ...prev,
+            memories: integrateMemoryIntoGraph({
+              newMemory: { ...target, embedding: emb.vector, embeddingModel: emb.model },
+              existing: others,
+            }),
+          }
+        })
+      })
+    },
+    []
+  )
 
   const handleAddReminderLoop = useCallback((rawText: string, dueAtMs: number): string | void => {
     const text = rawText.trim().slice(0, 36)
@@ -209,6 +214,7 @@ export function usePetStore() {
         text,
         createdAt: Date.now(),
         source: 'auto',
+        subject: 'owner',
         tier: 'archival',
         kind: 'episode',
         category: 'event',

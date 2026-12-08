@@ -1,5 +1,5 @@
 import { FileText, Copy, Heart, Link2, Pin, Plus, Sparkles, Star, Trash2 } from 'lucide-react'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { countMemoryGraphLinks } from '../../services/associativeMemory'
 import { BOND_STAGES, getBondStage } from '../../services/bondStages'
 import {
@@ -7,11 +7,13 @@ import {
   inferMemoryCategory,
   MEMORY_CATEGORY_META,
 } from '../../services/memoryObserver'
+import { partitionMemoriesBySubject } from '../../services/memoryPerspective'
 import type {
   ChatTurn,
   DiaryEntry,
   MemoryCategory,
   MemoryNote,
+  MemorySubject,
   PetAppState,
   PetProfile,
 } from '../../types/pet'
@@ -81,16 +83,25 @@ export function MemoryTab({
   onCopyText,
   onToggleLikeTurn,
 }: MemoryTabProps) {
+  const [activeSubject, setActiveSubject] = useState<MemorySubject>('owner')
+  const { ownerMemories, petMemories } = useMemo(
+    () => partitionMemoriesBySubject(memories),
+    [memories]
+  )
+  const scopedMemories = activeSubject === 'owner' ? ownerMemories : petMemories
+
   const filteredMemories = useMemo(() => {
-    if (catFilter === 'all') return memories
-    return memories.filter((m) => (m.category ?? inferMemoryCategory(m.text)) === catFilter)
-  }, [catFilter, memories])
+    if (catFilter === 'all') return scopedMemories
+    return scopedMemories.filter((m) => (m.category ?? inferMemoryCategory(m.text)) === catFilter)
+  }, [catFilter, scopedMemories])
 
   const currentStage = getBondStage(pet.bond)
-  const coreCount = memories.filter((m) => m.tier === 'core' || m.source === 'manual').length
-  const vectorizedCount = memories.filter((m) => Array.isArray(m.embedding) && m.embedding.length > 0).length
-  const missingVectorCount = Math.max(0, memories.length - vectorizedCount)
-  const totalLinkCount = useMemo(() => countMemoryGraphLinks(memories), [memories])
+  const coreCount = ownerMemories.filter((m) => m.tier === 'core' || m.source === 'manual').length
+  const vectorizedCount = ownerMemories.filter(
+    (m) => Array.isArray(m.embedding) && m.embedding.length > 0
+  ).length
+  const missingVectorCount = Math.max(0, ownerMemories.length - vectorizedCount)
+  const totalLinkCount = useMemo(() => countMemoryGraphLinks(ownerMemories), [ownerMemories])
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault()
@@ -219,114 +230,194 @@ export function MemoryTab({
             海馬迴記憶庫（{memories.length}）
           </div>
           <span className="field-hint">
-            核心 {coreCount} · 向量 {vectorizedCount}/{memories.length} · 🔗 {totalLinkCount} 條連結
+            核心 {coreCount} · 向量 {vectorizedCount}/{ownerMemories.length} · 🔗 {totalLinkCount} 條連結
           </span>
         </div>
-        <div className="field-hint">
-          每次對話依 2-Hop 聯想海馬迴自然喚醒關聯記憶與願望，點 📌 可釘選為核心。
-        </div>
 
-        {/* Utility bar: Vector backfill + Graph consolidation + Markdown/Copy export */}
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
-          {canUseVectorEmbed && missingVectorCount > 0 && (
-            <button
-              type="button"
-              className="btn-secondary"
-              style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
-              disabled={isBackfillingVectors}
-              onClick={onBackfillVectors}
-            >
-              <Sparkles size={12} />
-              {isBackfillingVectors ? '補建向量中…' : `補建 ${missingVectorCount} 條語義向量`}
-            </button>
-          )}
-          {onRebuildMathMemories && (
-            <button
-              type="button"
-              className="btn-secondary"
-              style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
-              onClick={onRebuildMathMemories}
-              title="純數學從現有歷史對話掃描回溯記憶與連結，0 API 消耗"
-            >
-              🧮 從對話重建記憶
-            </button>
-          )}
-          {onConsolidateMemories && memories.length >= 2 && (
-            <button
-              type="button"
-              className="btn-secondary"
-              style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
-              disabled={isConsolidatingMemories}
-              onClick={onConsolidateMemories}
-            >
-              <Link2 size={12} />
-              {isConsolidatingMemories ? '整理聯想中…' : '整理海馬迴連結'}
-            </button>
-          )}
+        {/* Two-block subject switcher: Owner's words vs Pet's words */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr',
+            gap: 6,
+            marginTop: 8,
+            padding: 4,
+            borderRadius: 12,
+            background: 'var(--bg-soft)',
+            border: '1px solid var(--border)',
+          }}
+        >
           <button
             type="button"
-            className="btn-secondary"
-            style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+            aria-pressed={activeSubject === 'owner'}
             onClick={() => {
-              const md = buildMemoriesMarkdown(pet.name, memories, diary)
-              const date = new Date().toISOString().slice(0, 10)
-              onExportMarkdown(`aibo-notebook-${date}.md`, md)
+              setActiveSubject('owner')
+              setCatFilter('all')
+            }}
+            style={{
+              border: 0,
+              borderRadius: 9,
+              padding: '7px 8px',
+              fontSize: 12,
+              fontWeight: activeSubject === 'owner' ? 700 : 500,
+              background: activeSubject === 'owner' ? 'var(--surface-card, #fff)' : 'transparent',
+              color: activeSubject === 'owner' ? 'var(--ink)' : 'var(--ink-muted)',
+              boxShadow: activeSubject === 'owner' ? '0 1px 4px rgba(0,0,0,0.08)' : 'none',
+              cursor: 'pointer',
             }}
           >
-            <FileText size={12} /> 匯出 Markdown
+            🧑 我的記憶（{ownerMemories.length}）
           </button>
           <button
             type="button"
-            className="btn-secondary"
-            style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+            aria-pressed={activeSubject === 'pet'}
             onClick={() => {
-              const md = buildMemoriesMarkdown(pet.name, memories, diary)
-              onCopyText(md, '已複製小本本與手帳內容')
+              setActiveSubject('pet')
+              setCatFilter('all')
+            }}
+            style={{
+              border: 0,
+              borderRadius: 9,
+              padding: '7px 8px',
+              fontSize: 12,
+              fontWeight: activeSubject === 'pet' ? 700 : 500,
+              background: activeSubject === 'pet' ? 'var(--surface-card, #fff)' : 'transparent',
+              color: activeSubject === 'pet' ? 'var(--ink)' : 'var(--ink-muted)',
+              boxShadow: activeSubject === 'pet' ? '0 1px 4px rgba(0,0,0,0.08)' : 'none',
+              cursor: 'pointer',
             }}
           >
-            <Copy size={12} /> 複製文字
+            🐱 {pet.name} 的記憶（{petMemories.length}）
           </button>
         </div>
 
-        {/* Add memory with category */}
-        <form className="memory-add-row" onSubmit={handleAdd} style={{ marginTop: 8 }}>
-          <select
-            className="text-input"
-            style={{ width: 88, padding: '8px 6px', fontSize: 12 }}
-            value={newCategory}
-            onChange={(e) => setNewCategory(e.target.value as MemoryCategory)}
-            aria-label="記憶分類"
+        {activeSubject === 'owner' ? (
+          <>
+            <div className="field-hint" style={{ marginTop: 6 }}>
+              專記你說過的話（主詞都是你）；送給 {pet.name} 時會自動轉換視角，不會再把「我」跟她搞混。點 📌 可釘選為核心。
+            </div>
+
+            {/* Utility bar: Vector backfill + Graph consolidation + Markdown/Copy export */}
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+              {canUseVectorEmbed && missingVectorCount > 0 && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                  disabled={isBackfillingVectors}
+                  onClick={onBackfillVectors}
+                >
+                  <Sparkles size={12} />
+                  {isBackfillingVectors ? '補建向量中…' : `補建 ${missingVectorCount} 條語義向量`}
+                </button>
+              )}
+              {onRebuildMathMemories && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                  onClick={onRebuildMathMemories}
+                  title="純數學從現有歷史對話掃描回溯記憶與連結，0 API 消耗"
+                >
+                  🧮 從對話重建記憶
+                </button>
+              )}
+              {onConsolidateMemories && ownerMemories.length >= 2 && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                  disabled={isConsolidatingMemories}
+                  onClick={onConsolidateMemories}
+                >
+                  <Link2 size={12} />
+                  {isConsolidatingMemories ? '整理聯想中…' : '整理海馬迴連結'}
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                onClick={() => {
+                  const md = buildMemoriesMarkdown(pet.name, memories, diary)
+                  const date = new Date().toISOString().slice(0, 10)
+                  onExportMarkdown(`aibo-notebook-${date}.md`, md)
+                }}
+              >
+                <FileText size={12} /> 匯出 Markdown
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                onClick={() => {
+                  const md = buildMemoriesMarkdown(pet.name, memories, diary)
+                  onCopyText(md, '已複製小本本與手帳內容')
+                }}
+              >
+                <Copy size={12} /> 複製文字
+              </button>
+            </div>
+
+            {/* Add memory with category (Owner block) */}
+            <form className="memory-add-row" onSubmit={handleAdd} style={{ marginTop: 8 }}>
+              <select
+                className="text-input"
+                style={{ width: 88, padding: '8px 6px', fontSize: 12 }}
+                value={newCategory}
+                onChange={(e) => setNewCategory(e.target.value as MemoryCategory)}
+                aria-label="記憶分類"
+              >
+                {ALL_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {MEMORY_CATEGORY_META[cat].emoji} {MEMORY_CATEGORY_META[cat].label}
+                  </option>
+                ))}
+              </select>
+              <input
+                className="text-input"
+                value={newNote}
+                onChange={(e) => setNewNote(e.target.value)}
+                placeholder="手動記一條關於你的事，例如：喜歡喝無糖拿鐵"
+                maxLength={80}
+              />
+              <button type="submit" className="btn-primary" aria-label="新增記憶">
+                <Plus size={15} />
+              </button>
+            </form>
+          </>
+        ) : (
+          <div
+            className="field-hint"
+            style={{
+              marginTop: 8,
+              padding: '10px 12px',
+              borderRadius: 12,
+              background: 'var(--bg-soft)',
+              border: '1px dashed var(--border)',
+              lineHeight: 1.55,
+            }}
           >
-            {ALL_CATEGORIES.map((cat) => (
-              <option key={cat} value={cat}>
-                {MEMORY_CATEGORY_META[cat].emoji} {MEMORY_CATEGORY_META[cat].label}
-              </option>
-            ))}
-          </select>
-          <input
-            className="text-input"
-            value={newNote}
-            onChange={(e) => setNewNote(e.target.value)}
-            placeholder="手動記一條，例如：喜歡喝無糖拿鐵"
-            maxLength={80}
-          />
-          <button type="submit" className="btn-primary" aria-label="新增記憶">
-            <Plus size={15} />
-          </button>
-        </form>
+            <div style={{ fontWeight: 700, color: 'var(--ink)', marginBottom: 4 }}>
+              🐱 {pet.name} 說過的話（主詞區塊預留・未來啟用自動記錄）
+            </div>
+            這個區塊專門用來記錄 {pet.name} 自己說過的喜好、心情與對你的承諾，與「我的記憶」完全分開、互不搞混主詞。
+            目前先專注打磨「我的記憶」區塊，之後就會開啟她的自動記憶引擎。
+          </div>
+        )}
 
         {/* Category filter chips */}
-        {memories.length > 0 && (
+        {scopedMemories.length > 0 && (
           <div className="mem-cat-filter">
             <button
               type="button"
               className={`mem-cat-chip ${catFilter === 'all' ? 'active' : ''}`}
               onClick={() => setCatFilter('all')}
             >
-              全部 ({memories.length})
+              全部 ({scopedMemories.length})
             </button>
             {ALL_CATEGORIES.map((cat) => {
-              const cnt = memories.filter(
+              const cnt = scopedMemories.filter(
                 (m) => (m.category ?? inferMemoryCategory(m.text)) === cat
               ).length
               if (cnt === 0) return null
@@ -345,11 +436,13 @@ export function MemoryTab({
         )}
 
         {filteredMemories.length === 0 ? (
-          <p className="field-hint" style={{ marginTop: 8 }}>
-            {memories.length === 0
-              ? '目前還是空白的，多跟她聊聊生活或喜好，她會悄悄記在這裡。'
-              : '這個分類下還沒有記憶喔。'}
-          </p>
+          activeSubject === 'owner' ? (
+            <p className="field-hint" style={{ marginTop: 8 }}>
+              {ownerMemories.length === 0
+                ? '目前還是空白的，多跟她聊聊生活或喜好，她會悄悄記在這裡。'
+                : '這個分類下還沒有記憶喔。'}
+            </p>
+          ) : null
         ) : (
           <div className="memory-list" style={{ marginTop: 8 }}>
             {filteredMemories.map((m) => {

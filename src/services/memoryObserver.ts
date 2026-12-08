@@ -57,15 +57,17 @@ export function buildMemoriesMarkdown(
   memories: MemoryNote[],
   diary: DiaryEntry[]
 ): string {
+  const ownerMems = memories.filter((m) => (m.subject ?? 'owner') !== 'pet')
+  const petMems = memories.filter((m) => m.subject === 'pet')
   const lines: string[] = [
     `# ${petName} 的小本本備份`,
     `匯出時間：${new Date().toLocaleString('zh-TW')}`,
     '',
-    `## 記得關於你的事（共 ${memories.length} 條）`,
+    `## 我的記憶・我說過的話（共 ${ownerMems.length} 條）`,
     '',
   ]
-  const core = memories.filter((m) => m.tier === 'core' || m.source === 'manual')
-  const archival = memories.filter((m) => !core.includes(m))
+  const core = ownerMems.filter((m) => m.tier === 'core' || m.source === 'manual')
+  const archival = ownerMems.filter((m) => !core.includes(m))
 
   if (core.length > 0) {
     lines.push('### 核心記憶')
@@ -78,6 +80,14 @@ export function buildMemoriesMarkdown(
   if (archival.length > 0) {
     lines.push('### 海馬迴封存')
     for (const m of archival) {
+      const cat = MEMORY_CATEGORY_META[m.category ?? inferMemoryCategory(m.text)]
+      lines.push(`- [${cat.label}] ${m.text}`)
+    }
+    lines.push('')
+  }
+  if (petMems.length > 0) {
+    lines.push(`## ${petName} 的記憶・她說過的話（共 ${petMems.length} 條）`, '')
+    for (const m of petMems) {
       const cat = MEMORY_CATEGORY_META[m.category ?? inferMemoryCategory(m.text)]
       lines.push(`- [${cat.label}] ${m.text}`)
     }

@@ -82,4 +82,18 @@ describe('NotebookDrawer', () => {
     expect(onAddWish).toHaveBeenCalledTimes(1)
     expect(onAddWish.mock.calls[0][0]).toBe('一起去看海')
   })
+
+  it('shows separated Owner and Pet memory blocks inside the Memory tab', () => {
+    render(<Harness spies={{ onAddWish: vi.fn() }} />)
+    fireEvent.click(screen.getByRole('tab', { name: /海馬迴/ }))
+
+    const ownerBtn = screen.getByRole('button', { name: /我的記憶/ })
+    const petBtn = screen.getByRole('button', { name: /Aibo 的記憶/ })
+    expect(ownerBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(petBtn.getAttribute('aria-pressed')).toBe('false')
+
+    fireEvent.click(petBtn)
+    expect(petBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByText(/未來啟用自動記錄/)).toBeTruthy()
+  })
 })

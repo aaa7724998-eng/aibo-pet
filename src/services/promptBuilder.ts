@@ -1,6 +1,10 @@
 import type { ChatTurn, MemoryNote, PetProfile } from '../types/pet'
 import { type FewShotPair, getBondStage } from './bondStages'
 import { describeRichTimeContext } from './contextAssembler'
+import {
+  formatMemoryForPetPerspective,
+  partitionMemoriesBySubject,
+} from './memoryPerspective'
 
 /**
  * Converts an AI-perspective `pendingTouchHint` (where 對方 = user, 你 = pet)
@@ -143,6 +147,12 @@ export function buildPetSystemPrompt(params: {
     .filter(Boolean)
     .slice(0, 2)
 
+  const { ownerMemories: coreOwner, petMemories: corePet } = partitionMemoriesBySubject(effectiveCore)
+  const { ownerMemories: recalledOwner, petMemories: recalledPet } =
+    partitionMemoriesBySubject(effectiveRecalled)
+  const petSelfMemories = [...corePet, ...recalledPet].slice(0, 4)
+  const perspectiveOpts = { ownerName: pet.ownerName }
+
   let memorySection = ''
   if (
     memories.length === 0 &&
@@ -152,11 +162,20 @@ export function buildPetSystemPrompt(params: {
   ) {
     memorySection = '\n你才剛認識對方，還不了解他。'
   } else {
-    if (effectiveCore.length > 0) {
-      memorySection += `\n你平常知道關於對方的事：\n${effectiveCore.map((m) => `- ${m.text}`).join('\n')}`
+    if (coreOwner.length > 0) {
+      memorySection += `\n你平常知道關於對方的事：\n${coreOwner
+        .map((m) => `- ${formatMemoryForPetPerspective(m, perspectiveOpts)}`)
+        .join('\n')}`
     }
-    if (effectiveRecalled.length > 0) {
-      memorySection += `\n聊到這裡，你剛好想到：\n${effectiveRecalled.map((m) => `- ${m.text}`).join('\n')}`
+    if (recalledOwner.length > 0) {
+      memorySection += `\n聊到這裡，你剛好想到：\n${recalledOwner
+        .map((m) => `- ${formatMemoryForPetPerspective(m, perspectiveOpts)}`)
+        .join('\n')}`
+    }
+    if (petSelfMemories.length > 0) {
+      memorySection += `\n你曾說過關於自己的事：\n${petSelfMemories
+        .map((m) => `- ${formatMemoryForPetPerspective(m, perspectiveOpts)}`)
+        .join('\n')}`
     }
     if (effectiveWoven.length > 0) {
       memorySection += `\n心裡順帶浮現的小聯想（自然融入就好，別硬背）：\n${effectiveWoven.map((w) => `- ${w}`).join('\n')}`

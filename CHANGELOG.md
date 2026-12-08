@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.4
+### Added
+- **雙區塊記憶架構（`MemorySubject: 'owner' | 'pet'`、`memoryPerspective.ts`、`MemoryTab.tsx`）**：
+  - 小本本海馬迴拆成 **「🧑 我的記憶（我說過的話）」** 與 **「🐱 {petName} 的記憶（她說過的話・預留區塊）」** 兩大獨立區塊；目前優先專注記錄與重建使用者說過的話，未來可直接啟用她的獨立記憶區塊而互不干擾。
+  - Markdown 匯出同步依「我的記憶」與「她的記憶」分區輸出。
+
+### Fixed
+- **徹底修復記憶主詞搞反問題（`memoryPerspective.ts`、`promptBuilder.ts`、`associativeMemory.ts`）**：
+  - 送給模型的每一條記憶與 2-Hop 聯想皆先經過純數學視角轉換（`formatMemoryForPetPerspective`）：使用者說的「我喜歡宅在家裡」「我幫你更新了」會自動轉成她視角的「他喜歡宅在家裡」「他幫你更新了」（同時保護「我們」不被誤換），既有舊備份裡的記憶也立即生效、不再把你的喜好當成她自己的。
+
 ## 0.4.3
 ### Fixed
 - **消除維基百科亂配雜訊（`searchSidecar.ts`）**：當 Gemini 免費層 Google Search Grounding 回傳 HTTP 429／額度受限時，不再把「現在查查看吧」「今天天氣怎麼樣」這類口語整句丟給維基百科全文搜尋（徹底杜絕出現網劇／演唱會無關條目）；改為先嘗試免費 Android 原生 **Google News 繁中 RSS**，維基百科僅允許明確百科詞條且標題重疊驗證通過，若額度受限則誠實顯示 `⚠️ Google 聯網額度受限（429）` 狀態膠囊。

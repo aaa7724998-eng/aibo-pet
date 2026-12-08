@@ -6,6 +6,7 @@ import type {
   PostcardItem,
   WishItem,
 } from '../types/pet'
+import { formatMemoryForPetPerspective } from './memoryPerspective'
 import { cosineSimilarity } from './vectorMemory'
 
 export interface CrossModalSources {
@@ -540,9 +541,13 @@ function weaveAssociativeHints(params: {
   if (spreadHits.length > 0) {
     const primary = spreadHits[0]
     const relWord = primary.viaRelation === 'causal' ? '之前還連帶發生過' : '順著想起'
-    const base = primary.viaMemory
-      ? `從「${primary.viaMemory.text.slice(0, 18)}」${relWord}：${primary.memory.text}`
-      : `順著聊到這裡，你剛好聯想到：${primary.memory.text}`
+    const primaryText = formatMemoryForPetPerspective(primary.memory)
+    const viaText = primary.viaMemory
+      ? formatMemoryForPetPerspective(primary.viaMemory).slice(0, 18)
+      : ''
+    const base = viaText
+      ? `從「${viaText}」${relWord}：${primaryText}`
+      : `順著聊到這裡，你剛好聯想到：${primaryText}`
     const extra = crossModalHits[0] ? `（而且${crossModalHits[0].label}）` : ''
     hints.push(`${base}${extra}`.slice(0, 88))
   } else if (crossModalHits.length > 0) {
@@ -550,7 +555,8 @@ function weaveAssociativeHints(params: {
   }
 
   if (openLoopHit && hints.length < 2) {
-    hints.push(`你心裡一直惦記著他之前提過「${openLoopHit.text}」，時間差不多到了可以順口關心一下`.slice(0, 78))
+    const loopText = formatMemoryForPetPerspective(openLoopHit)
+    hints.push(`你心裡一直惦記著他之前提過「${loopText}」，時間差不多到了可以順口關心一下`.slice(0, 78))
   }
 
   return hints.slice(0, 2)

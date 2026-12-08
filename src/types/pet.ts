@@ -100,6 +100,7 @@ export interface ChatTurn {
 
 export type MemoryTier = 'core' | 'archival'
 export type MemoryKind = 'profile' | 'episode'
+export type MemorySubject = 'owner' | 'pet'
 
 export type MemoryCategory = 'identity' | 'preference' | 'habit' | 'goal' | 'event' | 'dislike'
 
@@ -120,6 +121,8 @@ export interface MemoryNote {
   text: string
   createdAt: number
   source: 'auto' | 'manual'
+  /** Whose words/facts this memory belongs to: 'owner' (user's words, default) or 'pet' (Aibo's words) */
+  subject?: MemorySubject
   tier?: MemoryTier
   kind?: MemoryKind
   category?: MemoryCategory
