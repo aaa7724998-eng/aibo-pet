@@ -543,12 +543,12 @@ describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, Gomok
     expect(promptWithStyle).toContain(styleHint)
     expect(promptWithStyle.length).toBeLessThan(700)
 
-    // 3. History preserves ||| only on the most recent 2 assistant turns (prevents 100% 2-bubble echoing)
+    // 3. History preserves ||| only on the most recent 1 assistant turn (prevents 100% 2-bubble echoing)
     const hist = buildConversationHistory(casualTurns, 16)
     const assistantMsgs = hist.filter((m) => m.role === 'assistant')
     expect(assistantMsgs).toHaveLength(3)
     expect(assistantMsgs[0].text).not.toContain('|||')
-    expect(assistantMsgs[1].text).toContain('|||')
+    expect(assistantMsgs[1].text).not.toContain('|||')
     expect(assistantMsgs[2].text).toContain('|||')
 
     // 4. Nearest Taiwan city lookup for GPS weather
@@ -1170,6 +1170,20 @@ describe('Naturalness-First Context Engine (Time, Location, Weather, Care, Sidec
     // Non-search prompt stays tightly bounded AND preserves tool results 100%
     expect(prompt.length).toBeLessThanOrEqual(960)
     expect(prompt).toContain(toolNote)
+
+    // Explicit food/agency intent in extraContext survives when coreOwner/petSelf compete for space
+    const desireExtra = '你現在偏想吃清爽的東西'
+    const desirePrompt = buildPetSystemPrompt({
+      pet: state.pet,
+      memories: [...longCore, ...longPetMemories],
+      coreMemories: longCore,
+      recalledMemories: longRecalled,
+      wovenMemoryHints: ['願望瓶還寫著「想一起去看海邊夕陽」'],
+      extraContext: desireExtra,
+      now,
+    })
+    expect(desirePrompt.length).toBeLessThanOrEqual(960)
+    expect(desirePrompt).toContain(desireExtra)
   })
 
   it('weaves concrete daily clues into fallback diaries and avoids repeating recent diary templates', async () => {

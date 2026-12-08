@@ -577,7 +577,7 @@ export function resonateWithTurn(params: {
   let implicitContextNote = ''
   if (implicitPulses.length > 0 && (turnForm.careNeed >= 0.5 || turnForm.energy <= -0.35 || turnForm.mood <= -0.3)) {
     const joined = implicitPulses.map((p) => p.atom.narrative).join('，加上')
-    implicitContextNote = `你隱約感覺到他狀態跟這些有關（自然關心就好別像報告）：${joined}`.slice(0, 88)
+    implicitContextNote = `你隱約感覺到他狀態跟這些有關：${joined}`.slice(0, 88)
   }
 
   // Form-based soft boosts for Semantic Tool Router
@@ -640,9 +640,16 @@ export function evaluateProactiveEmergence(params: {
     if (!lead) {
       return { topicSeed: '', homeWhisper: '', nativeSeedText: '', firedAtomIds: [] as string[] }
     }
-    const cluster = second && second.score >= 0.46 ? [lead, second] : [lead]
+    const leadEntities = lead.atom.entities ?? []
+    const sharesEntityWithLead =
+      Boolean(second) &&
+      (second?.score ?? 0) >= 0.55 &&
+      (second?.atom.entities ?? []).some((e) =>
+        leadEntities.some((le) => le === e || (e.length >= 2 && le.includes(e)) || (le.length >= 2 && e.includes(le)))
+      )
+    const cluster = sharesEntityWithLead && second ? [lead, second] : [lead]
     const parts = cluster.map((c) => c.atom.narrative)
-    const topicSeed = `你剛自己心裡突然想到：${parts.join('，而且又聯想到')}。自然開個頭跟對方聊一句就好，像真人傳 LINE 一樣輕鬆。`
+    const topicSeed = `你剛心裡突然想到：${parts.join('，剛好也想到')}。自然開個頭聊一句就好。`
     const homeWhisper =
       lead.atom.kind === 'open_loop'
         ? `對了，${lead.atom.label}還順利嗎？`

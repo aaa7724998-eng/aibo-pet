@@ -119,7 +119,7 @@ export function buildConversationHistory(turns: ChatTurn[], maxTurns = 16): Turn
   )
 
   const recentAssistantIndices = new Set<number>()
-  for (let i = clean.length - 1; i >= 0 && recentAssistantIndices.size < 2; i--) {
+  for (let i = clean.length - 1; i >= 0 && recentAssistantIndices.size < 1; i--) {
     if (clean[i].role === 'assistant') recentAssistantIndices.add(i)
   }
 
@@ -669,8 +669,9 @@ export async function generateProactivePetOpener(params: {
   topicSeed: string
   fallbackWhisper: string
   likedVoicePairs?: Array<{ user: string; aibo: string }>
+  recentTurns?: ChatTurn[]
 }): Promise<GeneratePetReplyResult> {
-  const { settings, pet, memories, topicSeed, fallbackWhisper, likedVoicePairs } = params
+  const { settings, pet, memories, topicSeed, fallbackWhisper, likedVoicePairs, recentTurns } = params
   if (!hasConfiguredKey(settings)) {
     await new Promise((r) => setTimeout(r, 320))
     const stage = getBondStage(pet.bond)
@@ -678,19 +679,35 @@ export async function generateProactivePetOpener(params: {
     return { bubbles: [demoLine], modelUsed: 'demo' }
   }
 
+  const ownerCoreMemories = memories
+    .filter((m) => !m.supersededById && m.subject !== 'pet')
+    .slice(0, 2)
+
   const systemPrompt = buildPetSystemPrompt({
     pet,
     memories,
-    coreMemories: memories.filter((m) => !m.supersededById).slice(0, 3),
+    coreMemories: ownerCoreMemories,
     likedVoicePairs,
     subconsciousNote: topicSeed,
   })
 
+  const recentContextLines = (recentTurns ?? [])
+    .filter((t) => !t.isError && !t.isPending && t.bubbles.some((b) => b.trim().length > 0))
+    .slice(-4)
+    .map((t) => {
+      const prefix = t.role === 'user' ? '對方' : '你'
+      return `${prefix}：${t.bubbles.map((b) => b.trim()).filter(Boolean).join(' ').slice(0, 40)}`
+    })
+
+  const contextBlock =
+    recentContextLines.length > 0
+      ? `最近剛聊到的幾句（保持時間感與脈絡，別自相矛盾）：\n${recentContextLines.join('\n')}\n\n`
+      : ''
+
   const raw = await callLightweightText({
     settings,
     systemPrompt,
-    userPrompt:
-      '（對方剛點進來，你剛心裡突然浮現上面的念頭，主動跟他說 1～2 句簡短自然的話，像真的傳 LINE 開話題一樣，可選用 ||| 斷成兩則短訊）',
+    userPrompt: `${contextBlock}（對方剛點進來，你剛心裡突然浮現上面的念頭，自然跟他說 1～2 句簡短的話，像真的傳 LINE 開話題一樣，可選用 ||| 斷成兩則短訊）`,
     temperature: Math.min(1, Math.max(0.7, settings.temperature)),
     maxOutputTokens: 140,
     isBackground: false,

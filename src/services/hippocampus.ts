@@ -1,6 +1,6 @@
 import type { ChatTurn, MemoryNote, PetSettings } from '../types/pet'
 import { type CrossModalSources, runAssociativeSpread } from './associativeMemory'
-import { computeMemoryRetention } from './mathMemoryEngine'
+import { bigramCosineSimilarity, computeMemoryRetention } from './mathMemoryEngine'
 import { canEmbedWithGemini, cosineSimilarity, embedTextForMemory } from './vectorMemory'
 
 export interface HippocampusSelection {
@@ -179,12 +179,23 @@ export function isMemoryRecentlyMentioned(
   if (typeof memory.lastMentionedAt === 'number' && nowMs - memory.lastMentionedAt < MEMORY_COOLDOWN_MS) {
     return true
   }
-  const recentAssistantTexts = recentTurns
+  const allAssistantTexts = recentTurns
     .filter((t) => t.role === 'assistant' && !t.isError && !t.isPending && t.bubbles.length > 0)
-    .slice(-6)
     .map((t) => t.bubbles.join(' '))
 
-  return recentAssistantTexts.some((txt) => computeLexicalScore(txt, memory.text) >= 0.36)
+  if (allAssistantTexts.slice(-6).some((txt) => computeLexicalScore(txt, memory.text) >= 0.36)) {
+    return true
+  }
+  if (memory.subject === 'pet') {
+    return allAssistantTexts
+      .slice(-10)
+      .some(
+        (txt) =>
+          bigramCosineSimilarity(txt, memory.text) >= 0.5 ||
+          computeLexicalScore(txt, memory.text) >= 0.32
+      )
+  }
+  return false
 }
 
 /**

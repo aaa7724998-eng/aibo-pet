@@ -47,7 +47,7 @@ const OWNER_ECHO_OR_SYSTEM_RE =
 
 /** Passive / servile deflections & routine polite fillers (NOT authentic pet desires) */
 const PASSIVE_DEFLECTION_RE =
-  /只要是你|我都好|都可以|隨便都可以|你決定就好|看你想|你開心就好|陪你是應該的|貼在你旁邊發呆|只想發呆|發呆就好|黏著你就好|沒關係啦?|不客氣|不用謝|幹嘛突然|晚安喔?|早安喔?|快去睡|快去吃|去休息|去整理行李|記得喝水|記得帶傘|辛苦了|加油喔?|好啊好啊|沒問題啦?$/
+  /只要是你|我都好|都可以|隨便都可以|你決定就好|看你想|你開心就好|陪你是應該的|貼在你旁邊發呆|只想發呆|發呆就好|黏著你就好|你碗裡|那一口|沒關係啦?|不客氣|不用謝|幹嘛突然|晚安喔?|早安喔?|快去睡|快去吃|去休息|去整理行李|記得喝水|記得帶傘|辛苦了|加油喔?|好啊好啊|沒問題啦?$/
 
 /** Context-less reactive openers that shouldn't beat or masquerade as standalone traits */
 const REACTIVE_ANAPHORA_RE =
@@ -103,8 +103,9 @@ function inferPetCategory(text: string): MemoryCategory {
   return inferMemoryCategory(text)
 }
 
-function inferPetKind(text: string, hasOpenLoop: boolean): MemoryKind {
+function inferPetKind(text: string, hasOpenLoop: boolean, liked = false): MemoryKind {
   if (hasOpenLoop || PET_PROMISE_RE.test(text)) return 'episode'
+  if (PET_VULNERABILITY_RE.test(text) && !liked) return 'episode'
   if (PET_PREFERENCE_RE.test(text) || PET_DESIRE_GOAL_RE.test(text) || PET_VULNERABILITY_RE.test(text)) {
     return 'profile'
   }
@@ -178,7 +179,7 @@ export function evaluatePetUtteranceSalience(params: {
     const candidate: PetMemoryCandidate = {
       text: cleaned,
       salience,
-      kind: inferPetKind(cleaned, Boolean(openLoopDueAt)),
+      kind: inferPetKind(cleaned, Boolean(openLoopDueAt), liked),
       category: inferPetCategory(cleaned),
       entities: extractEntitiesLocal(cleaned, 5),
       openLoopDueAt,

@@ -51,12 +51,19 @@ describe('petSelfEngine — Pet Self-Memory (subject: pet)', () => {
     expect(wish).not.toBeNull()
     expect(wish?.category).toBe('goal')
 
+    expect(
+      evaluatePetUtteranceSalience({
+        replyText: '我想吃你碗裡的那一口 ||| 只要是你點的我都好，快去看看有什麼想吃的。',
+        existingPetMemories: [],
+      })
+    ).toBeNull()
+
     const craving = evaluatePetUtteranceSalience({
-      replyText: '我想吃你碗裡的那一口 ||| 只要是你點的我都好，快去看看有什麼想吃的。',
+      replyText: '突然超想吃麻醬涼麵配冰青茶 ||| 只要是你點的我都好，快去看看有什麼想吃的。',
       existingPetMemories: [],
     })
     expect(craving).not.toBeNull()
-    expect(craving?.text).toBe('我想吃你碗裡的那一口')
+    expect(craving?.text).toBe('突然超想吃麻醬涼麵配冰青茶')
     expect(craving?.category).toBe('preference')
 
     const darkChoc = evaluatePetUtteranceSalience({
@@ -156,13 +163,13 @@ describe('petSelfEngine — Pet Self-Memory (subject: pet)', () => {
       {
         id: 't5',
         role: 'assistant',
-        bubbles: ['我想吃你碗裡的那一口', '只要是你點的我都好'],
+        bubbles: ['突然超想吃麻醬涼麵配冰青茶', '只要是你點的我都好'],
         createdAt: 1_700_000_005_000,
       },
       {
         id: 't6-proactive',
         role: 'assistant',
-        bubbles: ['哎對了，我剛剛突然好想吃你碗裡的那一口喔'],
+        bubbles: ['哎對了，我剛剛突然好想吃麻醬涼麵配冰青茶喔'],
         createdAt: 1_700_000_006_000,
         isProactive: true,
       },
@@ -177,10 +184,10 @@ describe('petSelfEngine — Pet Self-Memory (subject: pet)', () => {
     expect(petMems).toHaveLength(3)
     expect(petMems.some((m) => m.text.includes('抱緊我'))).toBe(true)
     expect(petMems.some((m) => m.text.includes('海邊的夕陽'))).toBe(true)
-    expect(petMems.some((m) => m.text.includes('碗裡的那一口'))).toBe(true)
+    expect(petMems.some((m) => m.text.includes('麻醬涼麵'))).toBe(true)
     // Proactive echo must NOT double-reinforce pet memory
-    const bowlMem = petMems.find((m) => m.text.includes('碗裡的那一口'))
-    expect(bowlMem?.reinforcements).toBe(1)
+    const noodleMem = petMems.find((m) => m.text.includes('麻醬涼麵'))
+    expect(noodleMem?.reinforcements).toBe(1)
     // Echo turn must NOT be captured
     expect(petMems.some((m) => m.text.includes('北港'))).toBe(false)
     // Owner memory preserved untouched

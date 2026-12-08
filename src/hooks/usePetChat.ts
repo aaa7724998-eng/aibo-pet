@@ -295,7 +295,7 @@ export function usePetChat({
           wovenMemoryHints: recall.wovenHints,
           likedVoicePairs,
           userStyleHint,
-          weatherHint: ambient.weatherHint,
+          weatherHint: exec.ranTools.includes('get_weather_detail') ? '' : ambient.weatherHint,
           sleepHint: ambient.sleepHint,
           extraContext: ambient.extraContext,
           subconsciousNote: combinedSubconsciousNote,
@@ -577,16 +577,15 @@ export function usePetChat({
         ],
       }))
 
-      const consumedTouchHint = snap.pet.pendingTouchHint
-
       try {
         const res = await generateProactivePetOpener({
           settings: snap.settings,
-          pet: snap.pet,
+          pet: { ...snap.pet, pendingTouchHint: null },
           memories: snap.memories,
           topicSeed: evalRes.topicSeed,
           fallbackWhisper: evalRes.homeWhisper,
           likedVoicePairs: extractLikedVoicePairs(snap.turns, 2),
+          recentTurns: snap.turns,
         })
         const bubbles = res.bubbles
         const expr = inferExpressionFromReply(bubbles.join(' '), '')
@@ -608,16 +607,11 @@ export function usePetChat({
           setState((prev) => {
             const nextHistory = { ...(prev.resonance?.proactiveHistory ?? {}) }
             for (const aid of evalRes.firedAtomIds) nextHistory[aid] = finishedAt
-            const shouldClearTouchHint =
-              isLast &&
-              Boolean(consumedTouchHint) &&
-              prev.pet.pendingTouchHint === consumedTouchHint
             return {
               ...prev,
               pet: {
                 ...prev.pet,
                 activeExpression: expr,
-                ...(shouldClearTouchHint ? { pendingTouchHint: null } : {}),
               },
               ...(isLast
                 ? {

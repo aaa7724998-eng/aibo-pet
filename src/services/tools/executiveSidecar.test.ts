@@ -294,5 +294,16 @@ describe('Semantic Tool Router + Subconscious Executive Sidecar', () => {
         { id: 'u51', role: 'user', bubbles: ['早安'], createdAt: NOW - 10_000 },
       ])
     ).toBeNull()
+
+    // 4. Casual weather remarks never trigger get_weather_detail
+    const casualWeather = await runExecutiveSidecar({
+      state,
+      userText: '哈哈 這天氣要冷不冷要熱不熱',
+      nowMs: NOW,
+      handlers: {},
+      skipRemotePlanner: true,
+    })
+    expect(casualWeather.ranTools).toEqual([])
+    expect(routeToolsForTurn({ userText: '今天天氣真好' })).toEqual([])
   })
 })

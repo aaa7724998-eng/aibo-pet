@@ -17,28 +17,42 @@ const LINE_LIMIT_ALLOWLIST = {
   'src/services/storage.ts': 1081,
   'src/hooks/useSleepAndCare.ts': 797,
   'src/services/mathMemoryEngine.ts': 786,
-  'src/services/resonanceField.ts': 738,
+  'src/services/resonanceField.ts': 745,
   'src/hooks/usePetStore.ts': 719,
-  'src/services/aiClient.ts': 705,
+  'src/services/aiClient.ts': 722,
   'src/components/ChatRoom.tsx': 685,
-  'src/hooks/usePetChat.ts': 665,
-  'src/services/tools/builtinTools.ts': 608,
+  'src/hooks/usePetChat.ts': 659,
+  'src/services/tools/builtinTools.ts': 613,
   'src/components/notebook/MemoryTab.tsx': 608,
   'src/services/outingSpots.ts': 602,
   'src/services/associativeMemory.ts': 577,
   'src/services/diaryService.ts': 535,
   'src/services/gpsRoamingService.ts': 527,
   'src/App.tsx': 503,
-  'src/services/petSelfEngine.ts': 501,
+  'src/services/petSelfEngine.ts': 502,
   'src/services/gomokuEngine.ts': 492,
   'src/services/navigationService.ts': 473,
-  'src/services/hippocampus.ts': 471,
+  'src/services/hippocampus.ts': 482,
   'src/styles/redesign-v2.css': 1326,
   'src/styles/chat.css': 735,
   'src/styles/app.css': 691,
   'src/styles/drawers.css': 679,
   'src/styles/atmosphere-mobile.css': 523,
 }
+
+const BANNED_PROMPT_META_PHRASES = [
+  '別說都好',
+  '別只說發呆',
+  '別硬背',
+  '別像報告',
+  '別只說隨便',
+]
+
+const PROMPT_FILES_TO_CHECK = [
+  'src/services/promptBuilder.ts',
+  'src/services/petDesireEngine.ts',
+  'src/services/resonanceField.ts',
+]
 
 function walkFiles(dir) {
   const out = []
@@ -85,6 +99,18 @@ for (const absPath of walkFiles(SRC_DIR)) {
 for (const rel of Object.keys(LINE_LIMIT_ALLOWLIST)) {
   if (!fs.existsSync(path.join(ROOT, rel))) {
     errors.push(`[allowlist] Stale entry in LINE_LIMIT_ALLOWLIST: ${rel} does not exist.`)
+  }
+}
+
+// 3. Naturalness Firewall: block regression of banned negative meta-instructions
+for (const rel of PROMPT_FILES_TO_CHECK) {
+  const absPath = path.join(ROOT, rel)
+  if (!fs.existsSync(absPath)) continue
+  const content = fs.readFileSync(absPath, 'utf8')
+  for (const phrase of BANNED_PROMPT_META_PHRASES) {
+    if (content.includes(phrase)) {
+      errors.push(`[naturalness] ${rel} contains banned negative meta-instruction "${phrase}".`)
+    }
   }
 }
 
