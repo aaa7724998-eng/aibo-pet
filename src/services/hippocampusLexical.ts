@@ -97,6 +97,17 @@ const FILLER_BIGRAMS = new Set([
   '這次',
   '之前',
   '以前',
+  '不然',
+  '當然',
+  '快點',
+  '一定',
+  '只有',
+  '只要',
+  '剛才',
+  '上次',
+  '下次',
+  '每次',
+  '起去',
 ])
 
 const BOUNDARY_NOISE_CHAR_RE =
@@ -122,6 +133,9 @@ const DIRECT_RECALL_ASK_RE =
 
 const SELF_PROFILE_QUERY_RE =
   /(?:我|我的)(?:平常|平時|通常|最|比較|都|到底)?(?:喜歡吃什麼|愛吃什麼|不吃什麼|不敢吃什麼|討厭吃什麼|討厭什麼|喜歡做什麼|有什麼習慣|什麼作息|都幾點睡|幾點睡|叫什麼名字|做什麼工作|是什麼職業|住在哪|幾號生日|什麼星座)/
+
+const PET_SELF_QUERY_RE =
+  /(?:^|[\s，,])(?:那)?(?:你|妳)(?:平常|平時|通常|最|比較)?(?:(?:有沒有|有什麼)(?:特別|最|比較)?(?:喜歡|愛|想做|討厭|怕|在意|興趣|嗜好|習慣|願望)|(?:喜歡|最愛|愛吃|愛喝|想吃|想喝|討厭|不敢吃|怕)(?:什麼|啥|吃什麼|喝什麼|做什麼|哪種|哪一個|.{1,8}還是.{1,8}))/
 
 export function extractTokens(text: string): Set<string> {
   const clean = text.toLowerCase().trim()
@@ -197,14 +211,18 @@ export function detectMemoryRecallIntent(queryText: string): MemoryRecallIntent 
 
   const isDirectRecall = DIRECT_RECALL_ASK_RE.test(clean)
   const isSelfQuery = SELF_PROFILE_QUERY_RE.test(clean)
-  if (!isDirectRecall && !isSelfQuery) return null
+  const isPetSelfQuery = PET_SELF_QUERY_RE.test(clean)
+  if (!isDirectRecall && !isSelfQuery && !isPetSelfQuery) return null
 
   const mentionsOwner = /我|我的|我平常|我平時|我喜歡|我討厭|我愛|我不吃|我說過/.test(clean)
-  const mentionsPet = /你自己|妳自己|你的事|妳的事|你平常|妳平常|你之前說|妳之前說/.test(clean)
+  const mentionsPet = /你自己|妳自己|你的事|妳的事|你平常|妳平常|你之前說|妳之前說|你喜歡|妳喜歡/.test(
+    clean
+  )
 
   let scope: 'all' | 'owner' | 'pet' = 'all'
-  if (mentionsOwner && !mentionsPet) scope = 'owner'
-  else if (mentionsPet && !mentionsOwner) scope = 'pet'
+  if (isPetSelfQuery && !isDirectRecall) scope = 'pet'
+  else if (mentionsOwner && !mentionsPet) scope = 'owner'
+  else if ((mentionsPet || isPetSelfQuery) && !mentionsOwner) scope = 'pet'
   else if (isSelfQuery) scope = 'owner'
 
   const foodFocus = /吃|喝|食物|口味|飲料|甜點|餐廳|菜/.test(clean)

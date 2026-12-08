@@ -115,6 +115,7 @@ export function buildPetSystemPrompt(params: {
   sleepHint?: string
   extraContext?: string
   subconsciousNote?: string
+  proactiveSeed?: string
   searchFact?: string
   now?: Date
 }): string {
@@ -130,6 +131,7 @@ export function buildPetSystemPrompt(params: {
     sleepHint = '',
     extraContext = '',
     subconsciousNote = '',
+    proactiveSeed = '',
     searchFact = '',
     now = new Date(),
   } = params
@@ -141,7 +143,7 @@ export function buildPetSystemPrompt(params: {
     : '你還不知道對方叫什麼，先自然叫「你」就好。'
 
   const effectiveCore = coreMemories ? coreMemories.slice(0, 6) : memories.slice(0, 6)
-  const effectiveRecalled = recalledMemories ? recalledMemories.slice(0, 5) : []
+  const effectiveRecalled = recalledMemories ? recalledMemories.slice(0, 6) : []
   const effectiveWoven = wovenMemoryHints
     .map((h) => h.trim())
     .filter(Boolean)
@@ -156,6 +158,9 @@ export function buildPetSystemPrompt(params: {
   const touchLine = pet.pendingTouchHint ? `\n剛剛發生的小互動：${pet.pendingTouchHint}` : ''
   const subconsciousLine = subconsciousNote.trim()
     ? `\n你剛順手做的事：${subconsciousNote.trim()}`
+    : ''
+  const proactiveLine = proactiveSeed.trim()
+    ? `\n你心裡剛浮現的小念頭：${proactiveSeed.trim()}`
     : ''
   const styleLine = userStyleHint.trim() ? `\n- ${userStyleHint.trim()}` : ''
   const searchBlock = searchFact.trim()
@@ -224,7 +229,7 @@ ${stage.voicePrompt}
 - ${ownerLine}${styleLine}
 
 【現在時間與脈絡】
-現在是${timeNote}${ambientSuffix}。${touchLine}${subconsciousLine}${memorySection}${searchBlock}
+現在是${timeNote}${ambientSuffix}。${touchLine}${subconsciousLine}${proactiveLine}${memorySection}${searchBlock}
 
 【你這個階段說話的手感參考（只是語氣範例，不是剛剛發生的對話）】
 ${exampleLines}`.trim()

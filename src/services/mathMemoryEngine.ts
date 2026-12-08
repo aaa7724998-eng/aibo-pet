@@ -31,6 +31,7 @@ export {
 } from './mathMemorySalience'
 
 const TEMPORAL_LINK_TAU_MS = 6 * 3_600_000
+const DATED_MEMORY_RE = /\b\d{1,2}\/\d{1,2}\b|今天|明天|後天|昨晚|今晚/
 
 /**
  * Pure-Math Graph Topology Builder (0 LLM calls):
@@ -163,9 +164,14 @@ export function ingestTurnMathMemory(params: {
   let bestSim = 0
   let bestVecSim = 0
 
+  const candHasDate = DATED_MEMORY_RE.test(cand.text)
+
   for (let i = 0; i < existingMemories.length; i++) {
     const m = existingMemories[i]
     if (m.supersededById || getMemorySubject(m) !== 'owner') continue
+    const memHasDate = DATED_MEMORY_RE.test(m.text)
+    const crossTemporalMismatch =
+      (m.kind === 'profile' && cand.kind === 'episode') || (!memHasDate && candHasDate)
 
     const bgSim = bigramCosineSimilarity(cand.text, m.text)
     const mEnts = getMemoryEntities(m)
@@ -190,7 +196,9 @@ export function ingestTurnMathMemory(params: {
       vecSim = clamp((rawCos - 0.6) / 0.28, 0, 1)
     }
 
-    const sim = Math.min(1, Math.max(vecSim, bgSim + entBoost))
+    if (crossTemporalMismatch && bgSim < 0.48 && vecSim < 0.78) continue
+    const effectiveEntBoost = crossTemporalMismatch ? 0 : entBoost
+    const sim = Math.min(1, Math.max(vecSim, bgSim + effectiveEntBoost))
     if (sim > bestSim) {
       bestSim = sim
       bestVecSim = vecSim
@@ -217,12 +225,16 @@ export function ingestTurnMathMemory(params: {
       nextReinforcements >= 2 && target.category !== 'event' ? 'profile' : target.kind ?? cand.kind
     const nextStability = computeStabilityDays(nextReinforcements, nextKind)
     const mergedEntities = Array.from(new Set([...getMemoryEntities(target), ...cand.entities])).slice(0, 5)
-    const nextText =
-      target.source === 'manual'
-        ? target.text
-        : cand.text.length > target.text.length && cand.salience >= (target.salience ?? 0.5)
-          ? cand.text
-          : target.text
+    const targetHasDate = DATED_MEMORY_RE.test(target.text)
+    const preserveTargetText =
+      target.source === 'manual' ||
+      (target.kind === 'profile' && cand.kind === 'episode') ||
+      (candHasDate && !targetHasDate)
+    const nextText = preserveTargetText
+      ? target.text
+      : cand.text.length > target.text.length && cand.salience >= (target.salience ?? 0.5)
+        ? cand.text
+        : target.text
 
     const reinforced: MemoryNote = {
       ...target,

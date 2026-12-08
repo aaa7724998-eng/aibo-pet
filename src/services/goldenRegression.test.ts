@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { extractEntitiesLocal, integrateMemoryIntoGraph } from './associativeMemory'
 import { computeLexicalScore, selectMemoriesForTurn } from './hippocampus'
+import { cleanUtteranceForMemory, ingestTurnMathMemory } from './mathMemoryEngine'
 import { evaluateUtteranceSalience } from './mathMemorySalience'
 import { runLocalGraphConsolidation } from './memoryConsolidation'
 import { buildPetSystemPrompt } from './promptBuilder'
@@ -313,5 +314,149 @@ describe('Golden Regression Suite (De-identified Production Failure Patterns)', 
     expect(hobbyCand?.kind).toBe('profile')
     expect(noiseCand).toBeNull()
   })
+
+  it('recalls pet-self memories for "你有沒有喜歡的事情 / 你喜歡什麼 / 那你喜歡吃飯還是麵" without mixing owner facts', async () => {
+    const nowMs = new Date('2026-12-08T21:45:00').getTime()
+    const state = createInitialPetState(nowMs)
+    const memories: MemoryNote[] = [
+      {
+        id: 'pet-shoulder',
+        subject: 'pet',
+        kind: 'profile',
+        category: 'preference',
+        text: '我喜歡坐在你肩膀上隨風晃來晃去',
+        source: 'auto',
+        tier: 'archival',
+        createdAt: nowMs - 600_000,
+      },
+      {
+        id: 'pet-noodle',
+        subject: 'pet',
+        kind: 'profile',
+        category: 'preference',
+        text: '我想吃麻醬涼麵配冰青茶',
+        source: 'auto',
+        tier: 'archival',
+        createdAt: nowMs - 3600_000,
+      },
+      {
+        id: 'owner-rice',
+        subject: 'owner',
+        kind: 'profile',
+        category: 'preference',
+        text: '我喜歡吃飯 麵只吃泡麵',
+        source: 'auto',
+        tier: 'archival',
+        createdAt: nowMs - 1200_000,
+      },
+    ]
+    const recentTurns: ChatTurn[] = [
+      { id: 'u1', role: 'user', bubbles: ['剛忙完'], createdAt: nowMs - 120_000 },
+      { id: 'a1', role: 'assistant', bubbles: ['辛苦啦'], createdAt: nowMs - 110_000 },
+    ]
+
+    for (const q of ['你有沒有喜歡的事情', '你喜歡什麼', '那你喜歡吃飯還是麵']) {
+      const sel = await selectMemoriesForTurn({
+        memories,
+        queryText: q,
+        settings: state.settings,
+        recentTurns,
+        nowMs,
+        coreLimit: 3,
+        recalledLimit: 3,
+        skipRemoteEmbedding: true,
+      })
+      expect(sel.recalled.length).toBeGreaterThanOrEqual(1)
+      expect(sel.recalled.every((m) => m.subject === 'pet')).toBe(true)
+    }
+
+    const noodleSel = await selectMemoriesForTurn({
+      memories,
+      queryText: '那你喜歡吃飯還是麵',
+      settings: state.settings,
+      recentTurns,
+      nowMs,
+      coreLimit: 3,
+      recalledLimit: 3,
+      skipRemoteEmbedding: true,
+    })
+    expect(noodleSel.recalled[0]?.id).toBe('pet-noodle')
+  })
+
+  it('frames proactive pet memory clearly as Aibo self and injects proactiveLine cleanly', () => {
+    const nowMs = new Date('2026-12-08T21:43:00').getTime()
+    const state = createInitialPetState(nowMs)
+    state.pet.name = 'Aibo'
+    state.pet.ownerName = 'Cris'
+    state.pet.bond = 85
+    state.wishlist = []
+    state.resonance = {
+      proactiveHistory: {
+        'telemetry:hydration_low:2026-12-08': nowMs,
+      },
+    }
+    state.memories = [
+      {
+        id: 'pet-bitter-choc',
+        subject: 'pet',
+        kind: 'profile',
+        category: 'preference',
+        text: '我要黑巧克力的，越苦越好',
+        source: 'manual',
+        tier: 'core',
+        createdAt: nowMs - 18_000_000,
+      },
+    ]
+
+    const res = evaluateProactiveEmergence({ state, nowMs, force: true })
+    expect(res.topicSeed).toContain('你（Aibo自己）')
+    expect(res.topicSeed).toContain('黑巧克力的，越苦越好')
+
+    const prompt = buildPetSystemPrompt({
+      pet: state.pet,
+      memories: state.memories,
+      coreMemories: state.memories,
+      proactiveSeed: res.topicSeed,
+      now: new Date(nowMs),
+    })
+    expect(prompt).toContain('你心裡剛浮現的小念頭：')
+    expect(prompt).not.toContain('你剛順手做的事：你（Aibo自己）')
+    expect(prompt.length).toBeLessThanOrEqual(960)
+  })
+
+  it('filters choice questions/meta-chatter, strips blame prefix, and protects durable profiles from dated episodes', () => {
+    const nowMs = new Date('2026-12-08T21:45:00').getTime()
+    for (const bad of [
+      '那你喜歡吃飯還是麵',
+      '你有沒有喜歡的事情',
+      '沒注意把你的程式搞壞了 對不起',
+      '我又更新你的記憶功能了',
+    ]) {
+      expect(evaluateUtteranceSalience({ userText: bad, turns: [], memories: [], nowMs })).toBeNull()
+    }
+
+    expect(cleanUtteranceForMemory('黑巧克力是你說的啊 我喜歡甜的')).toBe('我喜歡甜的')
+
+    const earlyProfile: MemoryNote = {
+      id: 'early-prof',
+      subject: 'owner',
+      kind: 'profile',
+      category: 'habit',
+      text: '喜歡早起享受安靜的時光',
+      source: 'auto',
+      tier: 'archival',
+      createdAt: nowMs - 3 * 86_400_000,
+    }
+    const afterWorkDay = ingestTurnMathMemory({
+      userText: '可惜明天早起只能上班',
+      turns: [],
+      existingMemories: [earlyProfile],
+      currentOwnerName: 'Cris',
+      nowMs,
+    })
+    const kept = afterWorkDay.memories.find((m) => m.id === 'early-prof')
+    expect(kept?.text).toBe('喜歡早起享受安靜的時光')
+  })
 })
+
 

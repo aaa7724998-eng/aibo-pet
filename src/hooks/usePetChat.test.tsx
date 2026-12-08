@@ -188,5 +188,46 @@ describe('usePetChat: handleSend integration', () => {
     expect(saved?.embedding).toEqual([0.25, 0.75])
     expect(saved?.embeddingModel).toBe('models/gemini-embedding-001')
   })
+
+  it('preserves mentionCount and lastMentionedAt after post-reply memory ingest runs', async () => {
+    vi.spyOn(storage, 'upsertChatTurnAsync').mockResolvedValue()
+    vi.spyOn(executiveSidecar, 'runExecutiveSidecar').mockResolvedValue({
+      ranTools: [],
+      sensoryNote: '',
+      searchFact: '',
+      chips: [],
+      usedExecutiveLlm: false,
+    })
+    vi.spyOn(aiClient, 'generatePetReply').mockResolvedValue({
+      bubbles: ['當然是麵啊', '我超想吃麻醬涼麵配冰青茶的'],
+      modelUsed: 'gemini-2.5-flash',
+    })
+
+    const { hook } = setup((s) => {
+      s.memories = [
+        {
+          id: 'mem-noodle',
+          subject: 'pet',
+          kind: 'profile',
+          category: 'preference',
+          text: '我想吃麻醬涼麵配冰青茶',
+          source: 'auto',
+          tier: 'archival',
+          createdAt: 1_700_000_000_000 - 86_400_000,
+          mentionCount: 0,
+        },
+      ]
+    })
+
+    await act(async () => {
+      await hook.result.current.chat.handleSend('那你喜歡吃飯還是麵', [], false)
+    })
+
+    const mem = hook.result.current.state.memories.find((m) => m.id === 'mem-noodle')
+    expect(mem?.mentionCount).toBe(1)
+    expect(typeof mem?.lastMentionedAt).toBe('number')
+    expect(mem!.lastMentionedAt).toBeGreaterThan(0)
+  })
 })
+
 

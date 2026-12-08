@@ -47,6 +47,8 @@ export function buildResonanceField(state: PetAppState, nowMs = Date.now()): Res
   const hour = new Date(nowMs).getHours()
   const w = state.weather.current
 
+  const petName = state.pet.name.trim() || 'Aibo'
+  const ownerTag = state.pet.ownerName.trim() ? `對方（${state.pet.ownerName.trim()}）` : '對方'
   const perspectiveOpts = { ownerName: state.pet.ownerName }
   for (const m of state.memories) {
     if (m.supersededById) continue
@@ -72,10 +74,10 @@ export function buildResonanceField(state: PetAppState, nowMs = Date.now()): Res
     const perspectiveText = formatMemoryForPetPerspective(m, perspectiveOpts)
     const narrative = isDueLoop
       ? subject === 'pet'
-        ? `你之前答應過快到時間的事「${perspectiveText}」`
-        : `之前提過快到時間的事「${perspectiveText}」`
+        ? `你（${petName}自己）之前答應過${ownerTag}、快到時間的事：「${perspectiveText}」`
+        : `${ownerTag}之前提過、快到時間的事：${perspectiveText}`
       : subject === 'pet'
-        ? `你之前說過：${perspectiveText}`
+        ? `你（${petName}自己）曾說過自己的喜好或念頭：「${perspectiveText}」`
         : perspectiveText
 
     const outOfTimeWindow =

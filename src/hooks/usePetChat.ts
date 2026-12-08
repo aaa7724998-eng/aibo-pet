@@ -215,40 +215,59 @@ export function usePetChat({
         const expr = inferExpressionFromReply(fullReply, text)
         const resolvedOpenLoopId = recall.openLoopHit?.id ?? null
 
-        for (let i = 0; i < bubbles.length; i++) {
-          if (i > 0) {
-            await sleep(Math.min(950, Math.max(460, bubbles[i].length * 28)))
+        for (let i = 0; i < bubbles.length - 1; i++) {
+          if (i > 0) await sleep(Math.min(950, Math.max(460, bubbles[i].length * 28)))
+          const stepAt = Date.now()
+          const stepParams = {
+            assistantId, visibleBubbles: bubbles.slice(0, i + 1), fullReply, expr,
+            finishedAt: stepAt, isLast: false, resolvedOpenLoopId, resonanceHit, chips: exec.chips,
           }
-          const isLast = i === bubbles.length - 1
-          const visibleBubbles = bubbles.slice(0, i + 1)
-          const finishedAt = Date.now()
-
-          if (isLast) {
-            void upsertChatTurnAsync({
-              id: assistantId,
-              role: 'assistant',
-              bubbles: visibleBubbles,
-              createdAt: finishedAt,
-              isPending: false,
-              ...(exec.chips.length > 0 ? { toolChips: exec.chips } : {}),
-            })
-          }
-
-          setState((prev) =>
-            applyAssistantBubblePatch(prev, {
-              assistantId,
-              visibleBubbles,
-              fullReply,
-              expr,
-              finishedAt,
-              isLast,
-              resolvedOpenLoopId,
-              resonanceHit,
-              chips: exec.chips,
-            })
-          )
+          setState((prev) => applyAssistantBubblePatch(prev, stepParams))
         }
 
+        if (bubbles.length > 1) {
+          await sleep(Math.min(950, Math.max(460, bubbles[bubbles.length - 1].length * 28)))
+        }
+        const finishedAt = Date.now()
+        void upsertChatTurnAsync({
+          id: assistantId, role: 'assistant', bubbles, createdAt: finishedAt,
+          isPending: false, ...(exec.chips.length > 0 ? { toolChips: exec.chips } : {}),
+        })
+
+        const finalBubbleParams = {
+          assistantId, visibleBubbles: bubbles, fullReply, expr,
+          finishedAt, isLast: true, resolvedOpenLoopId, resonanceHit, chips: exec.chips,
+        }
+        const postBubbleSnap = applyAssistantBubblePatch(stateRef.current, finalBubbleParams)
+        const ingest = text
+          ? computePostReplyMemoryIngest({
+              latestSnap: postBubbleSnap, userText: text, previousPetPrompt,
+              queryVector: recall.queryVector, replyBubbles: bubbles, immediateNewName, ingestedAt: finishedAt,
+            })
+          : null
+
+        const beforeStage = getBondStage(postBubbleSnap.pet.bond)
+        const afterStage = ingest ? getBondStage(postBubbleSnap.pet.bond + ingest.bondDelta) : beforeStage
+        const leveledUp = Boolean(ingest && afterStage.level > beforeStage.level)
+        const newlySavedName =
+          ingest?.detectedOwnerName && ingest.detectedOwnerName !== postBubbleSnap.pet.ownerName
+            ? ingest.detectedOwnerName
+            : undefined
+
+        setState((prev) => {
+          const afterBubble = applyAssistantBubblePatch(prev, finalBubbleParams)
+          return ingest
+            ? applyPostReplyBondAndMemoryPatch(afterBubble, {
+                ingest,
+                stageUpLevel: leveledUp ? afterStage.level : null,
+                logDayKey: getDateKeyForTimestamp(finishedAt),
+              })
+            : afterBubble
+        })
+
+        if (leveledUp) {
+          triggerLevelUpCelebration(postBubbleSnap.pet.name, afterStage.title)
+        }
         const latestSettings = stateRef.current.settings
         if (latestSettings.ttsEnabled && latestSettings.ttsAutoSpeak && fullReply.trim()) {
           speakPetText(fullReply, {
@@ -258,36 +277,7 @@ export function usePetChat({
           })
         }
 
-        if (text) {
-          const ingestedAt = Date.now()
-          const ingest = computePostReplyMemoryIngest({
-            latestSnap: stateRef.current,
-            userText: text,
-            previousPetPrompt,
-            queryVector: recall.queryVector,
-            replyBubbles: bubbles,
-            immediateNewName,
-            ingestedAt,
-          })
-
-          let newlySavedName: string | undefined
-          setState((prev) => {
-            const beforeStage = getBondStage(prev.pet.bond)
-            const afterStage = getBondStage(prev.pet.bond + ingest.bondDelta)
-            const leveledUp = afterStage.level > beforeStage.level
-            if (leveledUp) {
-              triggerLevelUpCelebration(prev.pet.name, afterStage.title)
-            }
-            if (ingest.detectedOwnerName && ingest.detectedOwnerName !== prev.pet.ownerName) {
-              newlySavedName = ingest.detectedOwnerName
-            }
-            return applyPostReplyBondAndMemoryPatch(prev, {
-              ingest,
-              stageUpLevel: leveledUp ? afterStage.level : null,
-              logDayKey: getDateKeyForTimestamp(ingestedAt),
-            })
-          })
-
+        if (ingest) {
           if (newlySavedName) {
             showToast(`📝 ${snap.pet.name} 記住你的名字「${newlySavedName}」了`)
           } else if (ingest.savedMemText) {
@@ -298,10 +288,9 @@ export function usePetChat({
             showToast(`🐱 ${snap.pet.name} 記下自己的小念頭：${ingest.petSelfAddedText}`)
           }
 
-          if (ingest.newMemoriesToEmbed.length > 0 && canEmbedWithGemini(stateRef.current.settings)) {
-            const embedSettings = stateRef.current.settings
+          if (ingest.newMemoriesToEmbed.length > 0 && canEmbedWithGemini(latestSettings)) {
             for (const mem of ingest.newMemoriesToEmbed) {
-              void embedTextForMemory(mem.text, embedSettings, 'document')
+              void embedTextForMemory(mem.text, latestSettings, 'document')
                 .then((res) => {
                   if (!res) return
                   setState((prev) => ({

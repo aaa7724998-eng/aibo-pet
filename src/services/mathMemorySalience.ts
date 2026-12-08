@@ -11,7 +11,10 @@ export const TRIVIAL_UTTERANCE_RE =
   /^(?:早安|早啊|早|午安|晚安|安安|哈+|呵+|嘿+|嗨+|哈囉|好啊|好喔|好的|好|嗯+|對啊|對喔|對|是啊|沒錯|真的嗎|真的|謝謝你?|感謝|抱歉啦?|對不起|睡了|拜拜|掰掰|喔+|欸+|誒+|沒關係|還好|不知道|隨便|收的好好的|太好了|沒事)[！!？?。.…~～\s]*$/
 
 const PET_DIRECTED_Q_RE =
-  /^(?:那)?(?:你|妳|Aibo|小寵物).{0,26}(?:嗎|呢|什麼|怎麼|哪裡|哪個|誰|幾點|怎樣|願望|指指看|功能)[啊呀呢嗎啦誒欸？?\s]*$|^(?:那)?(?:你|妳|幫我)?(?:查查|查一下|幫我查|上網查|搜尋|找一下)|(?:感覺|覺得)怎麼樣[啊呀呢嗎？?\s]*$|^(?:又|剛)?(?:給你|幫你|讓你)(?:大?更新|許個願望|看|吃|升級)|(?:要不要|可以|幫我)(?:看看|查查|試試|找找).{0,18}$|^我(?:又|剛)?(?:幫你|給你)?更新了(?:你的(?:自我回憶|記憶|搜尋|功能)|.*(?:查得到|能力))|(?:外面|今天|現在)(?:感覺|天氣|做了)?(?:怎麼樣|什麼|好不好)[啊呀呢嗎？?\s]*$|^(?:在哪裡|怎麼去|帶我去|幫我導航|導航去|導航到)|模型出問題|連不上|當機|報錯|503|429/i
+  /^(?:那)?(?:你|妳|Aibo|小寵物).{0,26}(?:嗎|呢|什麼|怎麼|哪裡|哪個|誰|幾點|怎樣|願望|指指看|功能)[啊呀呢嗎啦誒欸？?\s]*$|^(?:那|然後|所以)?(?:你|妳|Aibo|小寵物).{0,22}(?:還是|有沒有|會不會|想不想|喜不喜歡|愛不愛|是不是|記不記得|要不要|可不可以)|^(?:那)?(?:你|妳|幫我)?(?:查查|查一下|幫我查|上網查|搜尋|找一下)|(?:感覺|覺得)怎麼樣[啊呀呢嗎？?\s]*$|^(?:又|剛)?(?:給你|幫你|讓你)(?:大?更新|許個願望|看|吃|升級)|(?:要不要|可以|幫我)(?:看看|查查|試試|找找).{0,18}$|^我(?:又|剛)?(?:幫你|給你)?更新了(?:你的(?:自我回憶|記憶|搜尋|功能)|.*(?:查得到|能力))|(?:外面|今天|現在)(?:感覺|天氣|做了)?(?:怎麼樣|什麼|好不好)[啊呀呢嗎？?\s]*$|^(?:在哪裡|怎麼去|帶我去|幫我導航|導航去|導航到)|模型出問題|連不上|當機|報錯|503|429/i
+
+const META_APP_CHATTER_RE =
+  /(?:把|讓|幫|給|將)?(?:你|妳|Aibo)的(?:程式|代碼|程式碼|記憶功能|記憶系統|搜尋功能|自我回憶|功能|系統|設定|模型|版本|bug)|(?:搞壞|弄壞|玩壞|改壞|修好|修復|重寫)(?:了)?(?:你|妳)?的?(?:程式|功能|系統|記憶)?/i
 
 const EPHEMERAL_LOGISTICS_RE =
   /^(?:(?:就)?快要?睡覺了|準備睡覺了|還沒[\s，,]*再等等|這個時間該睡了|我先去睡|晚點聊|等一下再說|我還在慢慢感受|打字打錯|很早嗎|現在也不早了|又可以.*了嗎?|今天過一半了(?:[\s，,]*(?:明天要上班了?))?|一天(?:又)?快過完了|時間過好快|明天要上班了?)$/
@@ -63,6 +66,7 @@ export function extractConceptAnchors(text: string): string[] {
 export function cleanUtteranceForMemory(raw: string): string {
   let s = raw
     .replace(/\s+/g, ' ')
+    .replace(/^[^，,。\s]{1,12}是[你妳]說的[啊呀啦喔]?[\s，,、]+/, '')
     .replace(
       /^(?:沒有啊|沒啊|沒有啦|對了|其實|然後|那個|欸|誒|嗯+|哈哈+|喔+|是啊|好啦|就是|好怪喔?|好誇張喔?|真假|真的假的|太扯了?|不會吧|我也不知道[誒欸啊]?|不知道[誒欸啊]?)[\s，,、。！!]+/g,
       ''
@@ -121,6 +125,7 @@ export function evaluateUtteranceSalience(params: {
   const raw = userText.trim()
   if (!raw || TRIVIAL_UTTERANCE_RE.test(raw)) return null
   if (PET_DIRECTED_Q_RE.test(raw)) return null
+  if (META_APP_CHATTER_RE.test(raw)) return null
   if (EPHEMERAL_LOGISTICS_RE.test(raw)) return null
   if (/(?:嗎|呢)[？?\s]*$/.test(raw)) return null
 
@@ -130,7 +135,9 @@ export function evaluateUtteranceSalience(params: {
 
   let cleaned = cleanUtteranceForMemory(raw)
   if (!cleaned || TRIVIAL_UTTERANCE_RE.test(cleaned)) return null
-  if (PET_DIRECTED_Q_RE.test(cleaned) || EPHEMERAL_LOGISTICS_RE.test(cleaned)) return null
+  if (PET_DIRECTED_Q_RE.test(cleaned) || META_APP_CHATTER_RE.test(cleaned) || EPHEMERAL_LOGISTICS_RE.test(cleaned)) {
+    return null
+  }
   if (isTruncatedFragment(cleaned)) return null
 
   const isStrongShort = /^(?:睡不著|好失眠|偏頭痛|胃好痛|感冒了|好焦慮)$/.test(cleaned)
@@ -167,7 +174,9 @@ export function evaluateUtteranceSalience(params: {
   }
 
   if (/[？?]$/.test(raw) && !STRONG_DISCLOSURE_RE.test(cleaned)) return null
-  if (/^(?:你|妳)/.test(cleaned) && !/(?:幫你|讓你|陪你|更新你)/.test(cleaned)) return null
+  if (/^(?:那|然後|所以)?(?:你|妳)/.test(cleaned) && !/(?:幫你|讓你|陪你|帶你|給你|更新你)/.test(cleaned)) {
+    return null
+  }
 
   const { df, totalDocs } = buildCorpusDf(turns, memories)
   const bgs = Array.from(new Set(extractBigrams(cleaned)))

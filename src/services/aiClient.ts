@@ -679,16 +679,15 @@ export async function generateProactivePetOpener(params: {
     return { bubbles: [demoLine], modelUsed: 'demo' }
   }
 
-  const ownerCoreMemories = memories
-    .filter((m) => !m.supersededById && m.subject !== 'pet')
-    .slice(0, 2)
+  const ownerCoreMemories = memories.filter((m) => !m.supersededById && m.subject !== 'pet').slice(0, 2)
+  const petCoreMemories = memories.filter((m) => !m.supersededById && m.subject === 'pet').slice(0, 2)
 
   const systemPrompt = buildPetSystemPrompt({
     pet,
     memories,
-    coreMemories: ownerCoreMemories,
+    coreMemories: [...ownerCoreMemories, ...petCoreMemories],
     likedVoicePairs,
-    subconsciousNote: topicSeed,
+    proactiveSeed: topicSeed,
   })
 
   const recentContextLines = (recentTurns ?? [])

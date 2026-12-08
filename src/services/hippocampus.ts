@@ -102,19 +102,25 @@ function scoreRecallCandidate(
   intent: MemoryRecallIntent
 ): number {
   const text = item.m.text
+  const hasDate = /\b\d{1,2}\/\d{1,2}\b|今天|明天|後天|昨晚|今晚/.test(text)
   let score = item.baseScore * 0.5
   if (intent.foodFocus && FOOD_MEMORY_RE.test(text)) score += 0.9
   if (intent.preferenceFocus && PREF_MEMORY_RE.test(text)) score += 0.45
   if (intent.habitFocus && HABIT_MEMORY_RE.test(text)) score += 0.45
   if (intent.identityFocus && IDENTITY_MEMORY_RE.test(text)) score += 0.45
   if (isPinnedCore(item.m)) score += 0.25
-  if (
+  if (item.m.kind === 'profile' && !hasDate) {
+    score += 0.24
+  } else if (
     item.m.kind === 'profile' ||
     PREF_MEMORY_RE.test(text) ||
     HABIT_MEMORY_RE.test(text) ||
     IDENTITY_MEMORY_RE.test(text)
   ) {
     score += 0.18
+  }
+  if (hasDate && (intent.broad || intent.preferenceFocus || intent.habitFocus)) {
+    score -= 0.28
   }
   if (item.staleEpisode) score -= 0.2
   score += Math.min(0.24, Math.max(0, (item.m.reinforcements ?? 1) - 1) * 0.08)
@@ -320,9 +326,10 @@ export async function selectMemoriesForTurn(params: {
       const petHits = activeRanked.filter((x) => x.subject === 'pet').slice(0, 2).map((x) => x.m)
       recallSelection = [...ownerHits, ...petHits]
     } else {
+      const cap = recallIntent.scope === 'pet' ? Math.max(recalledLimit, 4) : Math.max(recalledLimit, 5)
       recallSelection = activeRanked
         .filter((x) => x.subject === recallIntent.scope)
-        .slice(0, Math.max(recalledLimit, 5))
+        .slice(0, cap)
         .map((x) => x.m)
     }
 
