@@ -43,6 +43,7 @@ export interface MemoryTabProps {
   onToggleMemoryTier: (id: string) => void
   onBackfillVectors: () => void
   onConsolidateMemories?: () => void
+  onRebuildMathMemories?: () => void
   onTriggerProactiveChat?: () => void
   onExportMarkdown: (filename: string, content: string) => void
   onCopyText: (text: string, successLabel: string) => void
@@ -74,6 +75,7 @@ export function MemoryTab({
   onToggleMemoryTier,
   onBackfillVectors,
   onConsolidateMemories,
+  onRebuildMathMemories,
   onTriggerProactiveChat,
   onExportMarkdown,
   onCopyText,
@@ -238,6 +240,17 @@ export function MemoryTab({
               {isBackfillingVectors ? '補建向量中…' : `補建 ${missingVectorCount} 條語義向量`}
             </button>
           )}
+          {onRebuildMathMemories && (
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+              onClick={onRebuildMathMemories}
+              title="純數學從現有歷史對話掃描回溯記憶與連結，0 API 消耗"
+            >
+              🧮 從對話重建記憶
+            </button>
+          )}
           {onConsolidateMemories && memories.length >= 2 && (
             <button
               type="button"
@@ -345,6 +358,7 @@ export function MemoryTab({
               const isCore = m.tier === 'core' || (m.tier === undefined && m.source === 'manual')
               const hasVec = Array.isArray(m.embedding) && m.embedding.length > 0
               const linkCount = m.links?.length ?? 0
+              const reinforceCount = m.reinforcements ?? 1
               const isActiveLoop = Boolean(m.openLoopDueAt && !m.openLoopResolvedAt && !m.supersededById)
               const isSuperseded = Boolean(m.supersededById)
               return (
@@ -364,6 +378,11 @@ export function MemoryTab({
                       {hasVec && (
                         <span className="mem-vec-tag" title="已建立語義向量">
                           🧠
+                        </span>
+                      )}
+                      {reinforceCount >= 2 && (
+                        <span className="mem-vec-tag" title={`重複強化 ${reinforceCount} 次，已固化穩定記憶`}>
+                          ×{reinforceCount}
                         </span>
                       )}
                       {linkCount > 0 && (

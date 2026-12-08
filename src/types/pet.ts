@@ -128,6 +128,14 @@ export interface MemoryNote {
   openLoopDueAt?: number
   /** Timestamp when this open loop was naturally followed up or closed */
   openLoopResolvedAt?: number
+  /** Hebbian cluster reinforcement count (pure-math memory engine) */
+  reinforcements?: number
+  /** Ebbinghaus retention stability in days (grows with reinforcements) */
+  stabilityDays?: number
+  /** Last timestamp this memory cluster was observed or reinforced */
+  lastSeenAt?: number
+  /** Mathematical salience score (0..1) computed from TF-IDF + self-reference */
+  salience?: number
 }
 
 export interface WeatherSnapshot {

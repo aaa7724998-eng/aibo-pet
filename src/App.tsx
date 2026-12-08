@@ -404,6 +404,7 @@ export default function App() {
                 onToggleMemoryTier={store.handleToggleMemoryTier}
                 onBackfillVectors={onBackfillVectors}
                 onConsolidateMemories={() => void store.handleConsolidateMemories(true)}
+                onRebuildMathMemories={store.handleRebuildMathMemories}
                 onTriggerProactiveChat={handleTriggerProactiveChat}
                 onExportMarkdown={onExportMarkdown}
                 onCopyText={onCopyText}

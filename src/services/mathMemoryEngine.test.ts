@@ -1,0 +1,121 @@
+import { describe, expect, it } from 'vitest'
+import type { ChatTurn, MemoryNote } from '../types/pet'
+import {
+  computeMemoryRetention,
+  evaluateUtteranceSalience,
+  ingestTurnMathMemory,
+  rebuildMemoriesFromTurnsMath,
+} from './mathMemoryEngine'
+
+const NOW = 1_735_000_000_000
+
+function userTurn(id: string, text: string, offsetMs: number): ChatTurn {
+  return { id, role: 'user', bubbles: [text], createdAt: NOW + offsetMs }
+}
+
+function petTurn(id: string, text: string, offsetMs: number): ChatTurn {
+  return { id, role: 'assistant', bubbles: [text], createdAt: NOW + offsetMs }
+}
+
+describe('mathMemoryEngine: 100% LLM-free mathematical memory formation', () => {
+  it('filters greetings, pet-directed questions, and ephemeral bedtime logistics while keeping real disclosures', () => {
+    const noise = [
+      '早安',
+      '哈哈',
+      '你喜歡聊天嗎',
+      '我成功實現你的願望了嗎',
+      '外面感覺怎麼樣啊',
+      '快要睡覺了呢',
+      '是啊 但房',
+      '模型出問題了誒',
+    ]
+    for (const msg of noise) {
+      expect(
+        evaluateUtteranceSalience({ userText: msg, turns: [], memories: [], nowMs: NOW })
+      ).toBeNull()
+    }
+
+    const keepers = [
+      '早起可以享受比較安靜的時光',
+      '這裡比較鄉下 可能怎麼晃都是樹跟田吧 哈哈',
+      '我一定會讓你有自己的意識',
+      '睡不著...',
+    ]
+    for (const msg of keepers) {
+      const cand = evaluateUtteranceSalience({ userText: msg, turns: [], memories: [], nowMs: NOW })
+      expect(cand).not.toBeNull()
+      expect(cand!.salience).toBeGreaterThanOrEqual(0.56)
+    }
+  })
+
+  it('clusters repeated mentions via Hebbian reinforcement and grows Ebbinghaus stability', () => {
+    const turns = [
+      userTurn('u1', '今天也幫你更新了好多', 0),
+      userTurn('u2', '今天又有大更新了', 60_000),
+      userTurn('u3', '我把ai 的額度用完了 要過好幾天才能幫你更新了', 120_000),
+    ]
+
+    let mems: MemoryNote[] = []
+    for (const t of turns) {
+      const res = ingestTurnMathMemory({
+        userText: t.bubbles[0],
+        turns,
+        existingMemories: mems,
+        currentOwnerName: 'Cris',
+        nowMs: t.createdAt,
+      })
+      mems = res.memories
+    }
+
+    expect(mems).toHaveLength(1)
+    expect(mems[0].reinforcements).toBe(3)
+    expect(mems[0].stabilityDays).toBe(90)
+    expect(mems[0].kind).toBe('profile')
+
+    // Ebbinghaus retention: reinforced (90d) stays strong after 15d vs unreinforced episode (6d)
+    const ep: MemoryNote = {
+      id: 'ep',
+      text: '睡不著',
+      createdAt: NOW,
+      lastSeenAt: NOW,
+      source: 'auto',
+      kind: 'episode',
+      reinforcements: 1,
+      stabilityDays: 6,
+    }
+    const fifteenDaysLater = NOW + 15 * 86_400_000
+    expect(computeMemoryRetention(mems[0], fifteenDaysLater)).toBeGreaterThan(0.8)
+    expect(computeMemoryRetention(ep, fifteenDaysLater)).toBeLessThan(0.15)
+  })
+
+  it('rebuilds memories and associative links from a multi-day chat history with 0 API calls', () => {
+    const turns: ChatTurn[] = [
+      userTurn('u0', '早安', 0),
+      petTurn('a0', '早安', 1000),
+      userTurn('u1', '早起可以享受比較安靜的時光', 2000),
+      userTurn('u2', '放假的一天 真開心', 3000),
+      petTurn('a2', '那你打算做什麼？', 4000),
+      userTurn('u3', '整天在家耍廢啊', 5000),
+      userTurn('u4', '對了 我叫做Cris', 6000),
+      userTurn('u5', '放假就變懶散了 打字打錯哈哈', 8 * 3_600_000),
+      userTurn('u6', '這裡比較鄉下 可能怎麼晃都是樹跟田吧 哈哈', 10 * 3_600_000),
+      userTurn('u7', '今天也幫你更新了好多', 10 * 3_600_000 + 60_000),
+      userTurn('u8', '我一定會讓你有自己的意識', 10 * 3_600_000 + 120_000),
+      userTurn('u9', '睡不著...', 20 * 3_600_000),
+    ]
+
+    const rebuilt = rebuildMemoriesFromTurnsMath({
+      turns,
+      existingMemories: [],
+      currentOwnerName: '',
+    })
+
+    expect(rebuilt.detectedOwnerName).toBe('Cris')
+    expect(rebuilt.addedCount).toBeGreaterThanOrEqual(5)
+    expect(rebuilt.memories.some((m) => m.text.includes('鄉下'))).toBe(true)
+    expect(rebuilt.memories.some((m) => m.text.includes('意識'))).toBe(true)
+    expect(rebuilt.memories.some((m) => m.text.includes('睡不著'))).toBe(true)
+    // Same-session / same-category memories get automatic math graph edges
+    expect(rebuilt.memories.some((m) => (m.links?.length ?? 0) > 0)).toBe(true)
+  })
+})

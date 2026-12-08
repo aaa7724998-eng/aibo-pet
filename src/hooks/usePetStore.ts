@@ -4,6 +4,7 @@ import { exportBackupNativeOrWeb } from '../services/backgroundBridge'
 import { getBondStage } from '../services/bondStages'
 import { archiveOlderTurns } from '../services/chatArchive'
 import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
+import { rebuildMemoriesFromTurnsMath } from '../services/mathMemoryEngine'
 import { runSleepConsolidation } from '../services/memoryConsolidation'
 import { inferMemoryCategory, isDuplicateMemory } from '../services/memoryObserver'
 import { hapticLight, hapticSuccess } from '../services/nativeBridge'
@@ -435,6 +436,31 @@ export function usePetStore() {
     [showToast]
   )
 
+  const handleRebuildMathMemories = useCallback(() => {
+    const snap = stateRef.current
+    if (snap.turns.length === 0) {
+      showToast('目前還沒有聊天紀錄可以分析喔')
+      return
+    }
+    const res = rebuildMemoriesFromTurnsMath({
+      turns: snap.turns,
+      existingMemories: snap.memories,
+      currentOwnerName: snap.pet.ownerName,
+    })
+    setState((prev) => ({
+      ...prev,
+      memories: res.memories,
+      pet: res.detectedOwnerName ? { ...prev.pet, ownerName: res.detectedOwnerName } : prev.pet,
+    }))
+    if (res.addedCount === 0 && res.reinforcedCount === 0) {
+      showToast('🧮 海馬迴已經完整同步目前全部對話囉！')
+    } else {
+      showToast(
+        `🧮 已用數學從 ${snap.turns.length} 則對話算回 ${res.addedCount} 條記憶、強化 ${res.reinforcedCount} 條連結（0 API）`
+      )
+    }
+  }, [showToast])
+
   const handleArchiveOldTurns = useCallback(
     (keepRecent = 20) => {
       const snap = stateRef.current
@@ -511,6 +537,7 @@ export function usePetStore() {
     handleExportBackup,
     handleExportTrainingData,
     handleImportBackup,
+    handleRebuildMathMemories,
     handleArchiveOldTurns,
     handleClearChat,
     handleResetAll,

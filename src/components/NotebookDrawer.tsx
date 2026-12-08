@@ -50,6 +50,7 @@ interface NotebookDrawerProps {
   onToggleMemoryTier: (id: string) => void
   onBackfillVectors: () => void
   onConsolidateMemories?: () => void
+  onRebuildMathMemories?: () => void
   onTriggerProactiveChat?: () => void
   onExportMarkdown: (filename: string, content: string) => void
   onCopyText: (text: string, successLabel: string) => void
@@ -97,6 +98,7 @@ export const NotebookDrawer = memo(function NotebookDrawer({
   onToggleMemoryTier,
   onBackfillVectors,
   onConsolidateMemories,
+  onRebuildMathMemories,
   onTriggerProactiveChat,
   onExportMarkdown,
   onCopyText,
@@ -229,6 +231,7 @@ export const NotebookDrawer = memo(function NotebookDrawer({
               onToggleMemoryTier={onToggleMemoryTier}
               onBackfillVectors={onBackfillVectors}
               onConsolidateMemories={onConsolidateMemories}
+              onRebuildMathMemories={onRebuildMathMemories}
               onTriggerProactiveChat={onTriggerProactiveChat}
               onExportMarkdown={onExportMarkdown}
               onCopyText={onCopyText}

@@ -8,17 +8,12 @@ import {
   useState,
 } from 'react'
 import { generatePetReply, generateProactivePetOpener } from '../services/aiClient'
-import { integrateMemoryIntoGraph } from '../services/associativeMemory'
 import { getBondStage } from '../services/bondStages'
 import { assembleAmbientContext } from '../services/contextAssembler'
 import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
 import { detectMentionedMemoryIds, selectMemoriesForTurn } from '../services/hippocampus'
-import {
-  extractLocalOwnerName,
-  inferMemoryCategory,
-  isDuplicateMemory,
-  observeTurnInBackground,
-} from '../services/memoryObserver'
+import { ingestTurnMathMemory } from '../services/mathMemoryEngine'
+import { extractLocalOwnerName } from '../services/memoryObserver'
 import {
   extractLikedVoicePairs,
   formatTouchHintForUser,
@@ -29,7 +24,7 @@ import { evaluateProactiveEmergence, resonateWithTurn } from '../services/resona
 import { runExecutiveSidecar } from '../services/tools/executiveSidecar'
 import type { ToolActionHandlers } from '../services/tools/types'
 import { speakPetText, stopPetSpeech, subscribeLipSync } from '../services/ttsService'
-import type { ChatImage, ChatTurn, MemoryNote, PetAppState } from '../types/pet'
+import type { ChatImage, ChatTurn, PetAppState } from '../types/pet'
 import { uid } from '../utils/id'
 import type { PetPatchInput } from './usePetStore'
 
@@ -150,11 +145,6 @@ export function usePetChat({
         .reverse()
         .find((t) => t.role === 'assistant' && !t.isError && !t.isPending && t.bubbles.length > 0)
       const previousPetPrompt = previousAssistantTurn?.bubbles.join(' ') ?? ''
-      const recentContext = snap.turns
-        .filter((t) => !t.isError && !t.isPending && t.bubbles.length > 0)
-        .slice(-4)
-        .map((t) => `${t.role === 'user' ? '對方' : snap.pet.name}：${t.bubbles.join(' ')}`)
-        .join('\n')
 
       // Immediately capture explicit self-introductions (e.g. "對了 我叫做Cris") so name is never lost
       const immediateName = extractLocalOwnerName(text)
@@ -377,85 +367,63 @@ export function usePetChat({
         }
 
         if (text) {
-          void observeTurnInBackground({
-            settings: snap.settings,
+          let newlySavedName: string | undefined
+          let savedMemText: string | undefined
+          let reinforcedMemText: string | undefined
+          const ingestedAt = Date.now()
+          const latestSnap = stateRef.current
+
+          const mathRes = ingestTurnMathMemory({
             userText: text,
-            petReply: fullReply,
             previousPetPrompt,
-            recentContext,
-            existingMemories: snap.memories,
-            currentOwnerName: immediateNewName || snap.pet.ownerName,
-          }).then((obs) => {
-            let newlySavedName: string | undefined
-            let firstSavedMemory: string | undefined
-            setState((prev) => {
-              const beforeStage = getBondStage(prev.pet.bond)
-              const nextBond = prev.pet.bond + obs.bondDelta
-              const afterStage = getBondStage(nextBond)
-              const leveledUp = afterStage.level > beforeStage.level
-              if (leveledUp) {
-                triggerLevelUpCelebration(prev.pet.name, afterStage.title)
-              }
+            queryVector: recall.queryVector,
+            turns: latestSnap.turns,
+            existingMemories: latestSnap.memories,
+            currentOwnerName: immediateNewName || latestSnap.pet.ownerName,
+            nowMs: ingestedAt,
+          })
 
-              let nextMemories = prev.memories
-              let addedCount = 0
-              for (const item of obs.newMemories) {
-                if (
-                  item.supersedesText ||
-                  !isDuplicateMemory(item.text, nextMemories, item.embedding)
-                ) {
-                  const newNote: MemoryNote = {
-                    id: uid('mem'),
-                    text: item.text,
-                    createdAt: Date.now(),
-                    source: 'auto',
-                    tier: 'archival',
-                    kind: item.kind ?? 'profile',
-                    category: item.category ?? inferMemoryCategory(item.text),
-                    embedding: item.embedding,
-                    embeddingModel: item.embeddingModel,
-                    entities: item.entities,
-                    openLoopDueAt: item.openLoopDueAt,
-                  }
-                  nextMemories = integrateMemoryIntoGraph({
-                    newMemory: newNote,
-                    existing: nextMemories,
-                    causalTargetText: item.causalTargetText,
-                    supersedesText: item.supersedesText,
-                  })
-                  if (addedCount === 0) firstSavedMemory = item.text
-                  addedCount++
-                }
-              }
+          if (mathRes.addedMemory) savedMemText = mathRes.addedMemory.text
+          else if (mathRes.reinforcedMemory && (mathRes.reinforcedMemory.reinforcements ?? 1) === 2) {
+            reinforcedMemText = mathRes.reinforcedMemory.text
+          }
 
-              if (obs.detectedOwnerName && obs.detectedOwnerName !== prev.pet.ownerName) {
-                newlySavedName = obs.detectedOwnerName
-              }
-
-              const logDayKey = getDateKeyForTimestamp(Date.now())
-              return {
-                ...prev,
-                pet: {
-                  ...prev.pet,
-                  bond: nextBond,
-                  ownerName: obs.detectedOwnerName || prev.pet.ownerName,
-                },
-                memories: nextMemories,
-                dailyLogs: leveledUp
-                  ? updateDailyLogMap(prev.dailyLogs, logDayKey, (cur) => ({
-                      ...cur,
-                      stageUpTo: afterStage.level as 2 | 3 | 4,
-                    }))
-                  : prev.dailyLogs,
-              }
-            })
-
-            if (newlySavedName) {
-              showToast(`📝 ${snap.pet.name} 記住你的名字「${newlySavedName}」了`)
-            } else if (firstSavedMemory) {
-              showToast(`📝 ${snap.pet.name} 悄悄記下：${firstSavedMemory}`)
+          setState((prev) => {
+            const beforeStage = getBondStage(prev.pet.bond)
+            const nextBond = prev.pet.bond + mathRes.bondDelta
+            const afterStage = getBondStage(nextBond)
+            const leveledUp = afterStage.level > beforeStage.level
+            if (leveledUp) {
+              triggerLevelUpCelebration(prev.pet.name, afterStage.title)
+            }
+            if (mathRes.detectedOwnerName && mathRes.detectedOwnerName !== prev.pet.ownerName) {
+              newlySavedName = mathRes.detectedOwnerName
+            }
+            const logDayKey = getDateKeyForTimestamp(ingestedAt)
+            return {
+              ...prev,
+              pet: {
+                ...prev.pet,
+                bond: nextBond,
+                ownerName: mathRes.detectedOwnerName || prev.pet.ownerName,
+              },
+              memories: mathRes.memories,
+              dailyLogs: leveledUp
+                ? updateDailyLogMap(prev.dailyLogs, logDayKey, (cur) => ({
+                    ...cur,
+                    stageUpTo: afterStage.level as 2 | 3 | 4,
+                  }))
+                : prev.dailyLogs,
             }
           })
+
+          if (newlySavedName) {
+            showToast(`📝 ${snap.pet.name} 記住你的名字「${newlySavedName}」了`)
+          } else if (savedMemText) {
+            showToast(`🧮 ${snap.pet.name} 悄悄記下：${savedMemText}`)
+          } else if (reinforcedMemText) {
+            showToast(`🔗 ${snap.pet.name} 更牢記：${reinforcedMemText}`)
+          }
         } else if (images.length > 0) {
           applyBondGain(2)
         }

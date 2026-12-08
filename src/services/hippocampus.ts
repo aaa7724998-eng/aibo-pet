@@ -1,5 +1,6 @@
 import type { ChatTurn, MemoryNote, PetSettings } from '../types/pet'
 import { type CrossModalSources, runAssociativeSpread } from './associativeMemory'
+import { computeMemoryRetention } from './mathMemoryEngine'
 import { canEmbedWithGemini, cosineSimilarity, embedTextForMemory } from './vectorMemory'
 
 export interface HippocampusSelection {
@@ -360,9 +361,11 @@ export async function selectMemoriesForTurn(params: {
     const baseScore = Math.max(lexical, semantic)
     const timeAffinity = computeTimeAffinityBonus(m.text, nowDate)
     const timeBonus = baseScore > 0 ? timeAffinity : 0
-    const score = Math.min(1, baseScore + timeBonus)
+    const retention = computeMemoryRetention(m, nowMs)
+    const retentionFactor = 0.55 + retention * 0.45
+    const score = Math.min(1, (baseScore + timeBonus) * retentionFactor)
     if (!superseded) seedScores.set(m.id, score)
-    return { m, cooled, staleEpisode, superseded, lexical, semantic, baseScore, timeAffinity, score }
+    return { m, cooled, staleEpisode, superseded, lexical, semantic, baseScore, timeAffinity, retention, score }
   })
 
   // 1. Active topic/context recall
