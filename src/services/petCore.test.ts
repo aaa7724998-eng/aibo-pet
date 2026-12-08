@@ -1171,6 +1171,53 @@ describe('Naturalness-First Context Engine (Time, Location, Weather, Care, Sidec
     expect(prompt.length).toBeLessThanOrEqual(960)
     expect(prompt).toContain(toolNote)
   })
+
+  it('weaves concrete daily clues into fallback diaries and avoids repeating recent diary templates', async () => {
+    const { generatePetDiaryEntry } = await import('./diaryService')
+    const state = createInitialPetState()
+    state.pet.bond = 160 // cozy stage
+    state.settings.geminiApiKey = ''
+    state.dailyLogs['2026-12-05'] = {
+      dateKey: '2026-12-05',
+      chatCount: 2,
+      petsToday: 1,
+      snacksToday: ['milk'],
+      overlayPetsToday: 0,
+      overlaySnacksToday: 0,
+      photosShared: 0,
+      gomokuPlayed: 0,
+      gomokuUserWins: 0,
+      gomokuPetWins: 0,
+    }
+    state.dailyLogs['2026-12-07'] = {
+      dateKey: '2026-12-07',
+      chatCount: 3,
+      petsToday: 0,
+      snacksToday: [],
+      overlayPetsToday: 0,
+      overlaySnacksToday: 0,
+      photosShared: 0,
+      gomokuPlayed: 0,
+      gomokuUserWins: 0,
+      gomokuPetWins: 0,
+    }
+    state.turns = [
+      {
+        id: 't_d7',
+        role: 'user',
+        bubbles: ['明天要去北港工作順便買黑巧克力'],
+        createdAt: new Date(2026, 11, 7, 15, 0, 0).getTime(),
+      },
+    ]
+
+    const d5 = await generatePetDiaryEntry(state, { targetDateKey: '2026-12-05', origin: 'auto' })
+    expect(d5.content).toContain('溫牛奶')
+
+    state.diary = [d5]
+    const d7 = await generatePetDiaryEntry(state, { targetDateKey: '2026-12-07', origin: 'auto' })
+    expect(d7.content).toContain('北港工作')
+    expect(d7.content).not.toBe(d5.content)
+  })
 })
 
 

@@ -221,12 +221,14 @@ function findMatchingPetCluster(
 /**
  * Ingests one assistant reply into Aibo's isolated `subject: 'pet'` memory block (0 API calls).
  * Never touches, clusters with, or modifies `owner` memories.
+ * Guards against same-day self-echo reinforcement loops and active wishlist duplicates.
  */
 export function ingestPetReplyMathMemory(params: {
   replyText: string
   nextUserText?: string
   liked?: boolean
   existingMemories: MemoryNote[]
+  wishlist?: Array<{ text: string; done?: boolean }>
   nowMs?: number
   skipReinforceForIds?: Set<string>
 }): PetMemoryIngestResult {
@@ -235,6 +237,7 @@ export function ingestPetReplyMathMemory(params: {
     nextUserText,
     liked = false,
     existingMemories,
+    wishlist,
     nowMs = Date.now(),
     skipReinforceForIds,
   } = params
@@ -250,12 +253,25 @@ export function ingestPetReplyMathMemory(params: {
     return { memories: existingMemories }
   }
 
+  // Avoid duplicating an active wish that already lives in the wishlist bottle
+  if (candidate.category === 'goal' && wishlist && wishlist.length > 0 && !liked) {
+    const dupWish = wishlist.some(
+      (w) => !w.done && bigramCosineSimilarity(candidate.text, w.text) >= 0.55
+    )
+    if (dupWish) {
+      return { memories: existingMemories }
+    }
+  }
+
   const clusterHit = findMatchingPetCluster(candidate, existingMemories)
   if (clusterHit) {
-    if (
-      skipReinforceForIds?.has(clusterHit.id) &&
-      nowMs <= (clusterHit.lastSeenAt ?? clusterHit.createdAt)
-    ) {
+    const lastSeen = clusterHit.lastSeenAt ?? clusterHit.createdAt
+    if (skipReinforceForIds?.has(clusterHit.id) && nowMs <= lastSeen) {
+      return { memories: existingMemories }
+    }
+    // Anti-echo guard: Aibo repeating her own memory within 18 hours (without user ★ starring)
+    // must NOT self-reinforce into an echo chamber!
+    if (!liked && Math.abs(nowMs - lastSeen) < 18 * 3_600_000) {
       return { memories: existingMemories }
     }
     const nextReinforcements = (clusterHit.reinforcements ?? 1) + 1
@@ -265,7 +281,7 @@ export function ingestPetReplyMathMemory(params: {
     const mergedEntities = Array.from(
       new Set([...(clusterHit.entities ?? []), ...candidate.entities])
     ).slice(0, 6)
-    const promoteCore = liked || nextReinforcements >= 3
+    const promoteCore = liked || nextReinforcements >= 4
 
     const updated: MemoryNote = {
       ...clusterHit,
@@ -334,8 +350,9 @@ export function ingestPetReplyMathMemory(params: {
 export function rebuildPetMemoriesFromTurnsMath(params: {
   turns: ChatTurn[]
   existingMemories: MemoryNote[]
+  wishlist?: Array<{ text: string; done?: boolean }>
 }): PetMemoryRebuildResult {
-  const { turns, existingMemories } = params
+  const { turns, existingMemories, wishlist } = params
   const assistantIndices: number[] = []
   for (let i = 0; i < turns.length; i++) {
     const t = turns[i]
@@ -396,6 +413,7 @@ export function rebuildPetMemoriesFromTurnsMath(params: {
       nextUserText,
       liked: Boolean(turn.liked),
       existingMemories: memories,
+      wishlist,
       nowMs: turn.createdAt || Date.now(),
       skipReinforceForIds,
     })

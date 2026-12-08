@@ -520,6 +520,7 @@ export function usePetStore() {
         const res = rebuildPetMemoriesFromTurnsMath({
           turns: allTurns,
           existingMemories: snap.memories,
+          wishlist: snap.wishlist,
         })
         setState((prev) => ({
           ...prev,
@@ -584,6 +585,7 @@ export function usePetStore() {
         const petRes = rebuildPetMemoriesFromTurnsMath({
           turns: allTurns,
           existingMemories: workingMemories,
+          wishlist: snap.wishlist,
         })
         workingMemories = petRes.memories
         addedCount += petRes.addedCount

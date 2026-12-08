@@ -222,21 +222,26 @@ export function computePetInnerDesire(
 
   // 2. Activity Impulse: open `aibo` wishes -> her OWN goal memories -> pure mood/energy vibe
   const safeWishlist = Array.isArray(state.wishlist) ? state.wishlist : []
-  const aiboWishes = safeWishlist.filter(
-    (w) => w && typeof w.text === 'string' && !w.done && w.owner === 'aibo'
-  )
-  const petGoalMems = petMemories.filter(
-    (m) => m.category === 'goal' || PET_DESIRE_GOAL_RE.test(m.text)
-  )
+  const isDarkNow = curWeather?.isDay === false || hour >= 18 || hour < 5
+  const aiboWishes = safeWishlist.filter((w) => {
+    if (!w || typeof w.text !== 'string' || w.done || w.owner !== 'aibo') return false
+    if (isDarkNow && /夕陽|黃昏|落日|日落/.test(w.text)) return false
+    return true
+  })
+  const petGoalMems = petMemories.filter((m) => {
+    if (!(m.category === 'goal' || PET_DESIRE_GOAL_RE.test(m.text))) return false
+    if (isDarkNow && /夕陽|黃昏|落日|日落/.test(m.text)) return false
+    return true
+  })
 
   let activityUrge: PetDesireItem
   if (aiboWishes.length > 0 && (petSeed % 2 === 0 || isWeekend)) {
     const sunsetWish = aiboWishes.find((w) => /海|夕陽|散步|出去|玩|旅/.test(w.text))
     const indoorWish = aiboWishes.find((w) => /棋|遊戲|電影|書|睡|聊/.test(w.text))
     const chosenWish =
-      !isRainy && hour >= 14 && hour <= 18 && sunsetWish
+      !isRainy && !isDarkNow && hour >= 14 && hour <= 17 && sunsetWish
         ? sunsetWish
-        : (isRainy || hour >= 19 || hour < 10) && indoorWish
+        : (isRainy || isDarkNow || hour < 10) && indoorWish
           ? indoorWish
           : pickBySeed(aiboWishes, petSeed >>> 1)
 

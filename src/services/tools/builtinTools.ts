@@ -1,5 +1,6 @@
+import type { ChatTurn } from '../../types/pet'
 import { uid } from '../../utils/id'
-import { runSearchSidecarDetailed } from '../searchSidecar'
+import { extractSearchSubject, runSearchSidecarDetailed } from '../searchSidecar'
 import { formatSleepDuration } from '../sleepService'
 import { fetchLiveWeather } from '../weatherService'
 import {
@@ -12,6 +13,39 @@ import type { PetToolDefinition, ToolExecutionResult } from './types'
 
 const WEATHER_QUERY_RE =
   /(?:今天|現在|明天|外面|這裡|這邊)?.*(?:天氣|氣溫|幾度|會不會下雨|降雨|冷不冷|熱不熱)/i
+
+const META_CHAT_IGNORE_RE =
+  /^(?:早安|午安|晚安|哈哈+|嗯+|好喔|好啊|謝謝|對啊|現在查|查查看|幫我查|查一下|再查|試試看|我(?:又|剛)?(?:幫你|給你)?更新了)/
+
+/**
+ * Rewrites bare deictic search follow-ups (e.g. "現在查查看吧", "幫我查一下")
+ * using the topic from recent turns so web_search NEVER Googles literal "現在查查看吧".
+ */
+export function resolveContextualSearchQuery(
+  userText: string,
+  turns: ChatTurn[]
+): string | null {
+  const trimmed = userText.trim()
+  if (!trimmed) return null
+  const subject = extractSearchSubject(trimmed)
+  if (subject.length >= 2) return trimmed
+
+  const recent = [...turns]
+    .filter((t) => !t.isPending && !t.isError && t.bubbles.length > 0)
+    .slice(-5)
+    .reverse()
+
+  for (const turn of recent) {
+    const joined = turn.bubbles.join(' ').replace(/\s+/g, ' ').trim()
+    if (!joined || joined === trimmed || joined.length < 4) continue
+    if (META_CHAT_IGNORE_RE.test(joined)) continue
+    const candidate = extractSearchSubject(joined)
+    if (candidate.length >= 3) {
+      return candidate.slice(0, 48)
+    }
+  }
+  return null
+}
 
 function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
   const n = typeof raw === 'number' ? raw : Number(raw)
@@ -66,12 +100,15 @@ const BUILTIN_TOOLS: PetToolDefinition[] = [
         return null
       }
       if (/幫我查|查一下|查查|google一下|上網查|幫我找一下|搜尋一下/i.test(text)) {
-        return { query: text.trim() }
+        const resolved = resolveContextualSearchQuery(text, ctx.state.turns)
+        return resolved ? { query: resolved } : null
       }
       return null
     },
     execute: async (args, ctx): Promise<ToolExecutionResult> => {
-      const q = (typeof args.query === 'string' && args.query.trim()) || ctx.userText.trim()
+      const rawQ = (typeof args.query === 'string' && args.query.trim()) || ctx.userText.trim()
+      const q = resolveContextualSearchQuery(rawQ, ctx.state.turns)
+      if (!q) return { ok: false, sensorySnippet: '' }
       const city = ctx.state.weather.current?.city || ctx.state.weather.manualCity || undefined
       const res = await runSearchSidecarDetailed(q, ctx.settings, { city, now: new Date(ctx.nowMs) })
       if (!res.text) {

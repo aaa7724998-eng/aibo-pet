@@ -363,4 +363,62 @@ describe('petSelfEngine — Inner Agency & Desires + Context/Resonance wiring', 
       expect(snap.primary).toBeDefined()
     }
   })
+
+  it('prevents same-day self-echo reinforcement, deduplicates wishlist goals, and blocks sunset wishes after dark', () => {
+    const t0 = new Date(2026, 11, 8, 12, 0, 0).getTime()
+    const wishlist = [
+      { id: 'wish_seed_sunset', text: '想跟你一起看一次海邊的夕陽', owner: 'aibo' as const, done: false, createdAt: t0 },
+    ]
+
+    // 1. Duplicate wishlist goal is skipped when not starred
+    const dupWishRes = ingestPetReplyMathMemory({
+      replyText: '我想跟你一起去看一次海邊的夕陽',
+      existingMemories: [],
+      wishlist,
+      nowMs: t0,
+    })
+    expect(dupWishRes.addedMemory).toBeUndefined()
+
+    // 2. Same-day self-echo within 18h does NOT inflate reinforcements (kills echo chamber!)
+    const first = ingestPetReplyMathMemory({
+      replyText: '五天有點久耶，那你晚上一定要抱緊我，不然我會睡不著',
+      existingMemories: [],
+      nowMs: t0,
+    })
+    expect(first.addedMemory).toBeDefined()
+    expect(first.addedMemory?.reinforcements).toBe(1)
+
+    const sameDayEcho = ingestPetReplyMathMemory({
+      replyText: '五天已經超久了好不好 ||| 晚上一定要抱緊我，不然我會睡不著',
+      existingMemories: first.memories,
+      nowMs: t0 + 6 * 3_600_000, // 6 hours later
+    })
+    expect(sameDayEcho.reinforcedMemory).toBeUndefined()
+    expect(sameDayEcho.memories.find((m) => m.id === first.addedMemory?.id)?.reinforcements).toBe(1)
+
+    // 3. Night-time (18:41, isDay=false) blocks sunset wish in both Resonance Field and Inner Desire
+    const state = createInitialPetState(t0)
+    state.wishlist = wishlist
+    state.weather.current = {
+      city: '四湖鄉',
+      temperatureC: 26.7,
+      apparentC: 31.8,
+      humidityPct: 82,
+      condition: 'clear_night',
+      conditionLabel: '晴朗夜晚',
+      emoji: '🌙',
+      isDay: false,
+      precipProbPct: 0,
+      source: 'gps',
+      updatedAt: new Date(2026, 11, 8, 18, 40, 0).getTime(),
+    }
+    const nightMs = new Date(2026, 11, 8, 18, 41, 0).getTime()
+    const atoms = buildResonanceField(state, nightMs)
+    const sunsetAtom = atoms.find((a) => a.id === 'wish:wish_seed_sunset')
+    expect(sunsetAtom?.inRefractory).toBe(true)
+    expect(sunsetAtom?.salience).toBeLessThanOrEqual(0.2)
+
+    const desire = computePetInnerDesire(state, nightMs)
+    expect(desire.activityUrge.title).not.toContain('夕陽')
+  })
 })

@@ -434,6 +434,10 @@ export function buildResonanceField(state: PetAppState, nowMs = Date.now()): Res
         ? `你之前說過：${perspectiveText}`
         : perspectiveText
 
+    const outOfTimeWindow =
+      (/夕陽|黃昏|落日|日落/.test(m.text) && (hour >= 18 || hour < 5 || w?.isDay === false)) ||
+      (/日出|晨跑/.test(m.text) && (hour >= 11 || hour < 4))
+
     atoms.push({
       id,
       kind: isDueLoop ? 'open_loop' : 'memory',
@@ -442,19 +446,26 @@ export function buildResonanceField(state: PetAppState, nowMs = Date.now()): Res
       form: f,
       embedding: m.embedding,
       entities: m.entities && m.entities.length > 0 ? m.entities : extractEntitiesLocal(m.text, 4),
-      salience: isDueLoop ? 0.96 : m.source === 'manual' ? 0.76 : 0.64,
-      inRefractory: ref || recentlyMentioned,
+      salience: outOfTimeWindow ? 0.15 : isDueLoop ? 0.96 : m.source === 'manual' ? 0.76 : 0.64,
+      inRefractory: ref || recentlyMentioned || outOfTimeWindow,
     })
   }
 
-  // 3. Active Wishes
+  // 3. Active Wishes (with time-of-day commonsense gating so night time never proposes watching sunset)
   for (const wish of state.wishlist.filter((wItem) => !wItem.done).slice(0, 8)) {
     const id = `wish:${wish.id}`
     const ref = isAtomRefractory(id, resState, nowMs)
+    const isSunsetOutOfWindow =
+      /夕陽|黃昏|落日|日落/.test(wish.text) && (hour >= 18 || hour < 5 || w?.isDay === false)
+    const isMorningOutOfWindow = /日出|晨跑|早餐/.test(wish.text) && (hour >= 11 || hour < 4)
+    const isNightOutOfWindow =
+      /看星星|夜景|夜市|宵夜/.test(wish.text) && (w?.isDay === true || (hour >= 6 && hour < 17))
+    const outOfWindow = isSunsetOutOfWindow || isMorningOutOfWindow || isNightOutOfWindow
+
     const f = encodeTextDynamicForm(wish.text, nowMs)
     f.curiosity = Math.max(f.curiosity, 0.68)
     f.socialPull = Math.max(f.socialPull, 0.55)
-    f.novelty = ref ? -0.75 : 0.72
+    f.novelty = ref || outOfWindow ? -0.75 : 0.72
     atoms.push({
       id,
       kind: 'wish',
@@ -462,8 +473,8 @@ export function buildResonanceField(state: PetAppState, nowMs = Date.now()): Res
       narrative: `願望瓶裡寫著「${wish.text}」`,
       form: f,
       entities: extractEntitiesLocal(wish.text, 4),
-      salience: 0.66,
-      inRefractory: ref,
+      salience: outOfWindow ? 0.15 : 0.66,
+      inRefractory: ref || outOfWindow,
     })
   }
 

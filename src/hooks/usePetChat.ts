@@ -432,6 +432,7 @@ export function usePetChat({
             const petSelfRes = ingestPetReplyMathMemory({
               replyText: bubbles.join(' ||| '),
               existingMemories: mathRes.memories,
+              wishlist: latestSnap.wishlist,
               nowMs: ingestedAt,
             })
 

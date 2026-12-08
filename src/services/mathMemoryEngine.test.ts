@@ -200,4 +200,27 @@ describe('mathMemoryEngine: 100% LLM-free mathematical memory formation', () => 
       expect(m.reinforcements ?? 1).toBe(1)
     }
   })
+
+  it('filters ephemeral clock remarks and anchors relative future dates as event episodes', () => {
+    const dec8 = new Date(2026, 11, 8, 13, 0, 0).getTime()
+    expect(
+      evaluateUtteranceSalience({
+        userText: '今天過一半了 明天要上班了',
+        turns: [],
+        memories: [],
+        nowMs: dec8,
+      })
+    ).toBeNull()
+
+    const beikang = evaluateUtteranceSalience({
+      userText: '我明天又要去北港工作了',
+      turns: [],
+      memories: [],
+      nowMs: dec8,
+    })
+    expect(beikang).not.toBeNull()
+    expect(beikang?.text).toBe('我12/9又要去北港工作了')
+    expect(beikang?.kind).toBe('episode')
+    expect(beikang?.category).toBe('event')
+  })
 })

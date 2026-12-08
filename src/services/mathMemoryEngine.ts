@@ -20,9 +20,11 @@ const TRIVIAL_UTTERANCE_RE =
 const PET_DIRECTED_Q_RE =
   /^(?:那)?(?:你|妳|Aibo|小寵物).{0,26}(?:嗎|呢|什麼|怎麼|哪裡|哪個|誰|幾點|怎樣|願望|指指看|功能)[啊呀呢嗎啦誒欸？?\s]*$|^(?:那)?(?:你|妳|幫我)?(?:查查|查一下|幫我查|上網查|搜尋|找一下)|(?:感覺|覺得)怎麼樣[啊呀呢嗎？?\s]*$|^(?:又|剛)?(?:給你|幫你|讓你)(?:大?更新|許個願望|看|吃|升級)|(?:要不要|可以|幫我)(?:看看|查查|試試|找找).{0,18}$|^我(?:又|剛)?(?:幫你|給你)?更新了(?:你的(?:自我回憶|記憶|搜尋|功能)|.*(?:查得到|能力))|(?:外面|今天|現在)(?:感覺|天氣|做了)?(?:怎麼樣|什麼|好不好)[啊呀呢嗎？?\s]*$|^(?:在哪裡|怎麼去|帶我去|幫我導航|導航去|導航到)|模型出問題|連不上|當機|報錯|503|429/i
 
-/** Ephemeral turn-closing / immediate bedtime logistics (not durable memories) */
+/** Ephemeral turn-closing / immediate bedtime / clock-passing logistics (not durable memories) */
 const EPHEMERAL_LOGISTICS_RE =
-  /^(?:(?:就)?快要?睡覺了|準備睡覺了|還沒[\s，,]*再等等|這個時間該睡了|我先去睡|晚點聊|等一下再說|我還在慢慢感受|打字打錯|很早嗎|現在也不早了|又可以.*了嗎?)/
+  /^(?:(?:就)?快要?睡覺了|準備睡覺了|還沒[\s，,]*再等等|這個時間該睡了|我先去睡|晚點聊|等一下再說|我還在慢慢感受|打字打錯|很早嗎|現在也不早了|又可以.*了嗎?|今天過一半了(?:[\s，,]*(?:明天要上班了?))?|一天(?:又)?快過完了|時間過好快|明天要上班了?)$/
+
+const DATED_PLAN_RE = /(?:大後天|後天|明天|明早|今晚|這一次|這次)/
 
 const STRONG_DISCLOSURE_RE =
   /喜歡|最愛|愛喝|愛吃|討厭|不喜歡|吃不了|喝不了|不甜|太苦|過敏|不敢|怕|習慣|早起|熬夜|失眠|睡不著|放假|耍廢|懶散|鄉下|住在|工作|上班|加班|工程師|學生|寫程式|開發|更新|意識|貓|狗|家人|朋友|目標|想學|減糖|減肥|運動|跑步|咖啡|茶|拉麵|火鍋|巧克力|甜點|頭痛|胃痛|感冒|面試|簡報|考試|出國|旅行/
@@ -56,6 +58,25 @@ export interface MathRebuildResult {
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v))
+}
+
+function formatMonthDay(ms: number): string {
+  const d = new Date(ms)
+  return `${d.getMonth() + 1}/${d.getDate()}`
+}
+
+/**
+ * Anchors relative future date words (明天/明早/後天/大後天) to concrete M/D calendar dates
+ * so a memory created on 12/8 never misleads Aibo into thinking it's still "tomorrow" days later.
+ */
+export function anchorRelativeDateInMemory(text: string, nowMs: number): string {
+  if (!/(?:大後天|後天|明天|明早)/.test(text)) return text
+  return text
+    .replace(/大後天/g, formatMonthDay(nowMs + 3 * DAY_MS))
+    .replace(/後天/g, formatMonthDay(nowMs + 2 * DAY_MS))
+    .replace(/明早/g, `${formatMonthDay(nowMs + DAY_MS)}早上`)
+    .replace(/明天/g, formatMonthDay(nowMs + DAY_MS))
+    .slice(0, 34)
 }
 
 function extractBigrams(text: string): string[] {
@@ -274,22 +295,28 @@ export function evaluateUtteranceSalience(params: {
     return null
   }
 
+  const isDatedPlan = DATED_PLAN_RE.test(cleaned)
+  const anchoredText = anchorRelativeDateInMemory(cleaned, nowMs)
+
   let category: MemoryCategory = inferMemoryCategory(cleaned)
-  if (category === 'event') {
+  if (isDatedPlan && category === 'identity') {
+    // e.g. "我明天又要去北港工作了" is a time-bound event, not permanent identity
+    category = 'event'
+  } else if (category === 'event') {
     if (/鄉下|住在/.test(cleaned)) category = 'identity'
     else if (/早起|耍廢|懶散|熬夜|失眠|睡不著/.test(cleaned)) category = 'habit'
     else if (/更新|開發|意識/.test(cleaned)) category = 'goal'
   }
   const openLoopDueAt = detectLocalOpenLoopDueAt(raw, nowMs)
   const kind: MemoryKind =
-    openLoopDueAt || /睡不著|失眠|這兩天/.test(cleaned)
+    isDatedPlan || openLoopDueAt || /睡不著|失眠|這兩天/.test(cleaned)
       ? 'episode'
       : DURABLE_PROFILE_RE.test(cleaned)
         ? 'profile'
         : 'episode'
 
   return {
-    text: cleaned,
+    text: anchoredText,
     salience,
     kind,
     category,

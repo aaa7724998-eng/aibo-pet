@@ -280,5 +280,19 @@ describe('Semantic Tool Router + Subconscious Executive Sidecar', () => {
     ]
     const followUpCandidates = routeToolsForTurn({ userText: '現在查查看吧' })
     expect(followUpCandidates[0]?.tool.id).toBe('find_nearby_and_navigate')
+
+    // 3. Bare deictic search follow-up ("現在查查看吧") rewrites using recent topic instead of Googling literally
+    const { resolveContextualSearchQuery } = await import('./builtinTools')
+    const movieTurns = [
+      { id: 'u50', role: 'user' as const, bubbles: ['鬼滅之刃無限城台灣什麼時候上映'], createdAt: NOW - 20_000 },
+    ]
+    expect(resolveContextualSearchQuery('現在查查看吧', movieTurns)).toBe(
+      '鬼滅之刃無限城台灣什麼時候上映'
+    )
+    expect(
+      resolveContextualSearchQuery('現在查查看吧', [
+        { id: 'u51', role: 'user', bubbles: ['早安'], createdAt: NOW - 10_000 },
+      ])
+    ).toBeNull()
   })
 })
