@@ -7,9 +7,17 @@ import { NotebookDrawer, type NotebookTab } from './NotebookDrawer'
 
 afterEach(cleanup)
 
-function Harness({ spies }: { spies: { onAddWish: (text: string, owner: 'aibo' | 'user') => void } }) {
+function Harness({
+  spies,
+}: {
+  spies: {
+    onAddWish: (text: string, owner: 'aibo' | 'user') => void
+    onAddMemory?: (text: string, category?: string, subject?: string) => void
+    onRebuildMathMemories?: (subject?: string) => void
+  }
+}) {
   const [tab, setTab] = useState<NotebookTab>('diary')
-  const pet = createInitialPetState(1_700_000_000_000).pet
+  const appState = createInitialPetState(1_700_000_000_000)
   return (
     <NotebookDrawer
       open
@@ -17,7 +25,8 @@ function Harness({ spies }: { spies: { onAddWish: (text: string, owner: 'aibo' |
       onChangeTab={setTab}
       hasApiKey
       onOpenSettings={vi.fn()}
-      pet={pet}
+      appState={appState}
+      pet={appState.pet}
       memories={[]}
       diary={[]}
       unreadDiaryCount={0}
@@ -34,10 +43,11 @@ function Harness({ spies }: { spies: { onAddWish: (text: string, owner: 'aibo' |
       onUpdateOwnerName={vi.fn()}
       onUpdatePetName={vi.fn()}
       onSetBond={vi.fn()}
-      onAddMemory={vi.fn()}
+      onAddMemory={spies.onAddMemory ?? vi.fn()}
       onDeleteMemory={vi.fn()}
       onToggleMemoryTier={vi.fn()}
       onBackfillVectors={vi.fn()}
+      onRebuildMathMemories={spies.onRebuildMathMemories ?? vi.fn()}
       onExportMarkdown={vi.fn()}
       onCopyText={vi.fn()}
       onAddWish={spies.onAddWish}
@@ -83,8 +93,10 @@ describe('NotebookDrawer', () => {
     expect(onAddWish.mock.calls[0][0]).toBe('一起去看海')
   })
 
-  it('shows separated Owner and Pet memory blocks inside the Memory tab', () => {
-    render(<Harness spies={{ onAddWish: vi.fn() }} />)
+  it('shows unlocked Owner and Pet memory blocks with live desires and pet manual add', () => {
+    const onAddMemory = vi.fn()
+    const onRebuildMathMemories = vi.fn()
+    render(<Harness spies={{ onAddWish: vi.fn(), onAddMemory, onRebuildMathMemories }} />)
     fireEvent.click(screen.getByRole('tab', { name: /海馬迴/ }))
 
     const ownerBtn = screen.getByRole('button', { name: /我的記憶/ })
@@ -94,6 +106,14 @@ describe('NotebookDrawer', () => {
 
     fireEvent.click(petBtn)
     expect(petBtn.getAttribute('aria-pressed')).toBe('true')
-    expect(screen.getByText(/未來啟用自動記錄/)).toBeTruthy()
+    expect(screen.getByText(/她此刻的小念頭/)).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /從對話重建她的記憶/ }))
+    expect(onRebuildMathMemories).toHaveBeenCalledWith('pet')
+
+    const petInput = screen.getByPlaceholderText(/手動幫 Aibo 記一條她的喜好/)
+    fireEvent.change(petInput, { target: { value: '最愛吃草莓大福' } })
+    fireEvent.click(screen.getByLabelText('新增她的記憶'))
+    expect(onAddMemory).toHaveBeenCalledWith('最愛吃草莓大福', 'preference', 'pet')
   })
 })

@@ -7,6 +7,7 @@ import {
   MEMORY_CATEGORY_META,
 } from '../../services/memoryObserver'
 import { partitionMemoriesBySubject } from '../../services/memoryPerspective'
+import { computePetInnerDesire } from '../../services/petSelfEngine'
 import type {
   ChatTurn,
   DiaryEntry,
@@ -36,12 +37,12 @@ export interface MemoryTabProps {
   setCatFilter: (v: MemoryCategory | 'all') => void
   onUpdateOwnerName: (name: string) => void
   onUpdatePetName: (name: string) => void
-  onAddMemory: (text: string, category?: MemoryCategory) => void
+  onAddMemory: (text: string, category?: MemoryCategory, subject?: MemorySubject) => void
   onDeleteMemory: (id: string) => void
   onToggleMemoryTier: (id: string) => void
   onBackfillVectors: () => void
   onConsolidateMemories?: () => void
-  onRebuildMathMemories?: () => void
+  onRebuildMathMemories?: (subject?: MemorySubject) => void
   onTriggerProactiveChat?: () => void
   onExportMarkdown: (filename: string, content: string) => void
   onCopyText: (text: string, successLabel: string) => void
@@ -82,24 +83,28 @@ export function MemoryTab({
     [memories]
   )
   const scopedMemories = activeSubject === 'owner' ? ownerMemories : petMemories
+  const innerDesire = useMemo(
+    () => (appState ? computePetInnerDesire(appState) : null),
+    [appState]
+  )
 
   const filteredMemories = useMemo(() => {
     if (catFilter === 'all') return scopedMemories
     return scopedMemories.filter((m) => (m.category ?? inferMemoryCategory(m.text)) === catFilter)
   }, [catFilter, scopedMemories])
 
-  const coreCount = ownerMemories.filter((m) => m.tier === 'core' || m.source === 'manual').length
-  const vectorizedCount = ownerMemories.filter(
+  const coreCount = scopedMemories.filter((m) => m.tier === 'core' || m.source === 'manual').length
+  const vectorizedCount = scopedMemories.filter(
     (m) => Array.isArray(m.embedding) && m.embedding.length > 0
   ).length
-  const missingVectorCount = Math.max(0, ownerMemories.length - vectorizedCount)
-  const totalLinkCount = useMemo(() => countMemoryGraphLinks(ownerMemories), [ownerMemories])
+  const missingVectorCount = Math.max(0, memories.length - memories.filter((m) => Array.isArray(m.embedding) && m.embedding.length > 0).length)
+  const totalLinkCount = useMemo(() => countMemoryGraphLinks(scopedMemories), [scopedMemories])
 
   const handleAdd = (e: React.FormEvent) => {
     e.preventDefault()
     const clean = newNote.trim()
     if (!clean) return
-    onAddMemory(clean, newCategory)
+    onAddMemory(clean, newCategory, activeSubject)
     setNewNote('')
   }
 
@@ -145,7 +150,7 @@ export function MemoryTab({
             海馬迴記憶庫（{memories.length}）
           </div>
           <span className="field-hint">
-            核心 {coreCount} · 向量 {vectorizedCount}/{ownerMemories.length} · 🔗 {totalLinkCount} 條連結
+            核心 {coreCount} · 向量 {vectorizedCount}/{scopedMemories.length} · 🔗 {totalLinkCount} 條連結
           </span>
         </div>
 
@@ -231,7 +236,7 @@ export function MemoryTab({
                   type="button"
                   className="btn-secondary"
                   style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                  onClick={onRebuildMathMemories}
+                  onClick={() => onRebuildMathMemories('owner')}
                   title="純數學從現有歷史對話掃描回溯記憶與連結，0 API 消耗"
                 >
                   🧮 從對話重建記憶
@@ -302,23 +307,95 @@ export function MemoryTab({
             </form>
           </>
         ) : (
-          <div
-            className="field-hint"
-            style={{
-              marginTop: 8,
-              padding: '10px 12px',
-              borderRadius: 12,
-              background: 'var(--bg-soft)',
-              border: '1px dashed var(--border)',
-              lineHeight: 1.55,
-            }}
-          >
-            <div style={{ fontWeight: 700, color: 'var(--ink)', marginBottom: 4 }}>
-              🐱 {pet.name} 說過的話（主詞區塊預留・未來啟用自動記錄）
+          <>
+            {innerDesire && (
+              <div
+                style={{
+                  marginTop: 8,
+                  padding: '10px 12px',
+                  borderRadius: 12,
+                  background: 'var(--bg-soft)',
+                  border: '1px solid var(--border-soft, var(--border))',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink)' }}>
+                  ✨ 她此刻的小念頭（{pet.name} 自己想要什麼）
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--ink)', lineHeight: 1.45 }}>
+                  <div>
+                    {innerDesire.foodCraving.emoji} <strong>嘴饞：</strong>
+                    {innerDesire.foodCraving.title}
+                    <span className="field-hint"> · {innerDesire.foodCraving.reason}</span>
+                  </div>
+                  <div style={{ marginTop: 3 }}>
+                    {innerDesire.activityUrge.emoji} <strong>想做：</strong>
+                    {innerDesire.activityUrge.title}
+                    <span className="field-hint"> · {innerDesire.activityUrge.reason}</span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div className="field-hint" style={{ marginTop: 6 }}>
+              專記 {pet.name} 自己說過的喜好、嘴饞、小心願與承諾（主詞都是她），與你的記憶完全隔離；點 ☆ 收藏她的話也會加強記住。
             </div>
-            這個區塊專門用來記錄 {pet.name} 自己說過的喜好、心情與對你的承諾，與「我的記憶」完全分開、互不搞混主詞。
-            目前先專注打磨「我的記憶」區塊，之後就會開啟她的自動記憶引擎。
-          </div>
+
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+              {onRebuildMathMemories && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                  onClick={() => onRebuildMathMemories('pet')}
+                  title="純數學從現有歷史對話掃描回溯她自己說過的話，0 API 消耗"
+                >
+                  🧮 從對話重建她的記憶
+                </button>
+              )}
+              {canUseVectorEmbed && missingVectorCount > 0 && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                  disabled={isBackfillingVectors}
+                  onClick={onBackfillVectors}
+                >
+                  <Sparkles size={12} />
+                  {isBackfillingVectors ? '補建向量中…' : `補建 ${missingVectorCount} 條語義向量`}
+                </button>
+              )}
+            </div>
+
+            {/* Add memory with category (Pet block) */}
+            <form className="memory-add-row" onSubmit={handleAdd} style={{ marginTop: 8 }}>
+              <select
+                className="text-input"
+                style={{ width: 88, padding: '8px 6px', fontSize: 12 }}
+                value={newCategory}
+                onChange={(e) => setNewCategory(e.target.value as MemoryCategory)}
+                aria-label="記憶分類"
+              >
+                {ALL_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {MEMORY_CATEGORY_META[cat].emoji} {MEMORY_CATEGORY_META[cat].label}
+                  </option>
+                ))}
+              </select>
+              <input
+                className="text-input"
+                value={newNote}
+                onChange={(e) => setNewNote(e.target.value)}
+                placeholder={`手動幫 ${pet.name} 記一條她的喜好，例如：最愛吃草莓大福`}
+                maxLength={80}
+              />
+              <button type="submit" className="btn-primary" aria-label="新增她的記憶">
+                <Plus size={15} />
+              </button>
+            </form>
+          </>
         )}
 
         {/* Category filter chips */}
@@ -351,13 +428,13 @@ export function MemoryTab({
         )}
 
         {filteredMemories.length === 0 ? (
-          activeSubject === 'owner' ? (
-            <p className="field-hint" style={{ marginTop: 8 }}>
-              {ownerMemories.length === 0
+          <p className="field-hint" style={{ marginTop: 8 }}>
+            {scopedMemories.length === 0
+              ? activeSubject === 'owner'
                 ? '目前還是空白的，多跟她聊聊生活或喜好，她會悄悄記在這裡。'
-                : '這個分類下還沒有記憶喔。'}
-            </p>
-          ) : null
+                : `目前她還沒記下關於自己的小事，聊幾句或點「從對話重建她的記憶」就能把她說過的話算回來。`
+              : '這個分類下還沒有記憶喔。'}
+          </p>
         ) : (
           <div className="memory-list" style={{ marginTop: 8 }}>
             {filteredMemories.map((m) => {

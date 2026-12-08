@@ -5,6 +5,7 @@ import type {
   DiaryEntry,
   MemoryCategory,
   MemoryNote,
+  MemorySubject,
   PetAppState,
   PetProfile,
   PostcardItem,
@@ -44,12 +45,12 @@ interface NotebookDrawerProps {
   onUpdateOwnerName: (name: string) => void
   onUpdatePetName: (name: string) => void
   onSetBond?: (bond: number) => void
-  onAddMemory: (text: string, category?: MemoryCategory) => void
+  onAddMemory: (text: string, category?: MemoryCategory, subject?: MemorySubject) => void
   onDeleteMemory: (id: string) => void
   onToggleMemoryTier: (id: string) => void
   onBackfillVectors: () => void
   onConsolidateMemories?: () => void
-  onRebuildMathMemories?: () => void
+  onRebuildMathMemories?: (subject?: MemorySubject) => void
   onTriggerProactiveChat?: () => void
   onExportMarkdown: (filename: string, content: string) => void
   onCopyText: (text: string, successLabel: string) => void

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.0
+### Added
+- **解放「🐱 她自己的記憶」區塊（`petSelfEngine.ts`、`usePetChat.ts`、`MemoryTab.tsx`）**：
+  - 純數學（0 額外 API）自動從 Aibo 自己的回覆中提取她的喜好、嘴饞、小心願、撒嬌習慣與對你的承諾，並以 `subject: 'pet'` 嚴格隔離於「🧑 我的記憶」之外。
+  - 內建反回聲（過濾重複你的記憶／系統查資料）與反敷衍守門員（過濾「只要是你點的我都好／只想發呆」），支援赫布強化（`×N`）、艾賓浩斯記憶穩定度、點 `☆` 收藏同步強化，以及小本本內手動新增與 **「🧮 從對話重建她的記憶」** 歷史回溯按鈕。
+- **「她自己想要什麼」內在念頭引擎（`computePetInnerDesire`、`contextAssembler.ts`、`resonanceField.ts`）**：
+  - 依時段、即時天氣、她的自我記憶與願望瓶，以純數學在每 3 小時視窗內穩定生成她此刻的 **「嘴饞小念頭」** 與 **「想做的小事」**。
+  - 當你問「你想吃什麼」「你有沒有想要幹嘛」時，她會大方說出自己此刻真的想吃的東西或想做的事，不再只被動回「只要是你點的我都好／發呆」；同時注入心智共振場（`💭 小念頭`）作為主動開話題靈感，並於小本本「🐱 Aibo 的記憶」頂部顯示 **「✨ 她此刻的小念頭」** 卡片。
+
+### Fixed
+- **修復主動開話題的主詞翻轉殘留 Bug（`resonanceField.ts`）**：`buildResonanceField` 建立記憶共振原子時改經由 `formatMemoryForPetPerspective` 轉換視角，徹底杜絕主動開話題時把你說的「我會帶你一起去」反轉成「她要帶你去」。
+
 ## 0.4.6
 ### Added
 - **純手機免手錶睡眠階段偵測（`PetSleepSensorService.kt`、`sleepSensorBridge.ts`、`sleepActigraphy.ts`）**：

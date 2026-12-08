@@ -1,5 +1,6 @@
 import type { PetAppState, SleepSession } from '../types/pet'
 import { getDateKeyForTimestamp } from './diaryService'
+import { computePetInnerDesire } from './petSelfEngine'
 import { formatSleepDuration, formatStageCompact, getMinimalSleepHint, hasSleepStages, MIN_MEANINGFUL_SLEEP_MIN } from './sleepService'
 
 const WEEKDAYS_ZH = ['日', '一', '二', '三', '四', '五', '六'] as const
@@ -13,6 +14,10 @@ const HYDRATION_MENTION_RE = /喝水|口渴|好渴|頭痛|頭暈|手搖|飲料|�
 const FOCUS_MENTION_RE = /工作|上班|讀書|念書|寫程式|忙完|做完|好累|專注|番茄|加班|報告|開會/
 const OUTING_MENTION_RE = /今天|出去|好玩|散步|照片|開心|充實|去哪/
 const WISH_MENTION_RE = /無聊|幹嘛|做什麼|週末|有什麼事|願望|想做/
+const PET_FOOD_ASK_RE =
+  /(?:(?:你|妳)(?:會不會|有沒?有)?想(?:吃|喝)|想吃(?:什麼|啥|點什麼)|想喝(?:什麼|啥|點什麼)|(?:早餐|午餐|晚餐|宵夜|等下|等等|今天|今晚)吃(?:什麼|啥)|推薦.*吃)/
+const PET_AGENCY_ASK_RE =
+  /(?:(?:你|妳)(?:有沒?有)?想(?:要)?(?:幹嘛|做什麼|去哪|玩什麼|做點什麼)|(?:你|妳)想要(?:什麼|啥)|(?:你|妳)(?:平常|最)?喜歡(?:什麼|做什麼)|有什麼(?:願望|想法|計畫|小念頭)|想做點什麼|想玩什麼)/
 
 function getCalendarMoodTag(now: Date): string {
   const m = now.getMonth() + 1
@@ -167,6 +172,14 @@ export function assembleAmbientContext(params: {
   const capsules: string[] = []
   const city = (state.weather.current?.city || state.weather.manualCity || '').trim()
 
+  // 0. Pet Inner Agency & Desires (only injected when owner asks what Aibo wants to eat or do)
+  const asksPetFood = PET_FOOD_ASK_RE.test(cleanText)
+  const asksPetAgency = !asksPetFood && PET_AGENCY_ASK_RE.test(cleanText)
+  if (asksPetFood || asksPetAgency) {
+    const desire = computePetInnerDesire(state, nowMs)
+    capsules.push(asksPetFood ? desire.foodCraving.promptHint : desire.activityUrge.promptHint)
+  }
+
   // 1. Location / District capsule (never leaked unless location/going-out/food intent matches)
   if (city && LOCATION_MENTION_RE.test(cleanText) && !weatherHint.includes(city)) {
     const recentGpsSpot = state.outing.postcards.find(
@@ -205,7 +218,7 @@ export function assembleAmbientContext(params: {
   if (OUTING_MENTION_RE.test(cleanText) && todayOutings.length > 0) {
     const latestOuting = todayOutings[todayOutings.length - 1].slice(0, 22)
     capsules.push(`今天去過${latestOuting}`)
-  } else if (WISH_MENTION_RE.test(cleanText)) {
+  } else if (!asksPetAgency && WISH_MENTION_RE.test(cleanText)) {
     const openWish = state.wishlist.find((w) => !w.done)
     if (openWish) {
       capsules.push(`願望瓶裡寫著「${openWish.text.slice(0, 18)}」`)

@@ -8,6 +8,7 @@ import { rebuildMemoriesFromTurnsMath } from '../services/mathMemoryEngine'
 import { runSleepConsolidation } from '../services/memoryConsolidation'
 import { inferMemoryCategory, isDuplicateMemory } from '../services/memoryObserver'
 import { hapticLight, hapticSuccess } from '../services/nativeBridge'
+import { rebuildPetMemoriesFromTurnsMath } from '../services/petSelfEngine'
 import {
   clearPetStorageAsync,
   createInitialPetState,
@@ -20,7 +21,7 @@ import {
 import { warmUpToolPrototypes } from '../services/tools/semanticRouter'
 import { exportAlpacaDataset } from '../services/trainingExport'
 import { canEmbedWithGemini, embedTextForMemory } from '../services/vectorMemory'
-import type { MemoryCategory, MemoryNote, PetAppState, PetSettings } from '../types/pet'
+import type { MemoryCategory, MemoryNote, MemorySubject, PetAppState, PetSettings } from '../types/pet'
 import { uid } from '../utils/id'
 
 export type PetPatchInput =
@@ -442,30 +443,51 @@ export function usePetStore() {
     [showToast]
   )
 
-  const handleRebuildMathMemories = useCallback(() => {
-    const snap = stateRef.current
-    if (snap.turns.length === 0) {
-      showToast('目前還沒有聊天紀錄可以分析喔')
-      return
-    }
-    const res = rebuildMemoriesFromTurnsMath({
-      turns: snap.turns,
-      existingMemories: snap.memories,
-      currentOwnerName: snap.pet.ownerName,
-    })
-    setState((prev) => ({
-      ...prev,
-      memories: res.memories,
-      pet: res.detectedOwnerName ? { ...prev.pet, ownerName: res.detectedOwnerName } : prev.pet,
-    }))
-    if (res.addedCount === 0 && res.reinforcedCount === 0) {
-      showToast('🧮 海馬迴已經完整同步目前全部對話囉！')
-    } else {
-      showToast(
-        `🧮 已用數學從 ${snap.turns.length} 則對話算回 ${res.addedCount} 條記憶、強化 ${res.reinforcedCount} 條連結（0 API）`
-      )
-    }
-  }, [showToast])
+  const handleRebuildMathMemories = useCallback(
+    (subject: MemorySubject = 'owner') => {
+      const snap = stateRef.current
+      if (snap.turns.length === 0) {
+        showToast('目前還沒有聊天紀錄可以分析喔')
+        return
+      }
+      if (subject === 'pet') {
+        const res = rebuildPetMemoriesFromTurnsMath({
+          turns: snap.turns,
+          existingMemories: snap.memories,
+        })
+        setState((prev) => ({
+          ...prev,
+          memories: res.memories,
+        }))
+        if (res.addedCount === 0 && res.reinforcedCount === 0) {
+          showToast(`🐱 ${snap.pet.name} 的記憶已經完整同步目前全部對話囉！`)
+        } else {
+          showToast(
+            `🐱 已從 ${snap.turns.length} 則對話算回 ${res.addedCount} 條她的記憶、強化 ${res.reinforcedCount} 條（0 API）`
+          )
+        }
+        return
+      }
+      const res = rebuildMemoriesFromTurnsMath({
+        turns: snap.turns,
+        existingMemories: snap.memories,
+        currentOwnerName: snap.pet.ownerName,
+      })
+      setState((prev) => ({
+        ...prev,
+        memories: res.memories,
+        pet: res.detectedOwnerName ? { ...prev.pet, ownerName: res.detectedOwnerName } : prev.pet,
+      }))
+      if (res.addedCount === 0 && res.reinforcedCount === 0) {
+        showToast('🧮 海馬迴已經完整同步目前全部對話囉！')
+      } else {
+        showToast(
+          `🧮 已用數學從 ${snap.turns.length} 則對話算回 ${res.addedCount} 條記憶、強化 ${res.reinforcedCount} 條連結（0 API）`
+        )
+      }
+    },
+    [showToast]
+  )
 
   const handleArchiveOldTurns = useCallback(
     (keepRecent = 20) => {

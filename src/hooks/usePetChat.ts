@@ -14,6 +14,7 @@ import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryServ
 import { detectMentionedMemoryIds, selectMemoriesForTurn } from '../services/hippocampus'
 import { ingestTurnMathMemory } from '../services/mathMemoryEngine'
 import { extractLocalOwnerName } from '../services/memoryObserver'
+import { ingestPetReplyMathMemory } from '../services/petSelfEngine'
 import {
   extractLikedVoicePairs,
   formatTouchHintForUser,
@@ -93,9 +94,26 @@ export function usePetChat({
         const target = prev.turns.find((t) => t.id === turnId)
         if (!target) return prev
         const nextLiked = !target.liked
-        if (nextLiked) showToast('★ 已記住這句自然語氣')
+        let nextMemories = prev.memories
+        if (nextLiked && target.role === 'assistant' && !target.isError && !target.isPending) {
+          const petRes = ingestPetReplyMathMemory({
+            replyText: target.bubbles.join(' ||| '),
+            liked: true,
+            existingMemories: prev.memories,
+            nowMs: Date.now(),
+          })
+          nextMemories = petRes.memories
+          showToast(
+            petRes.addedMemory
+              ? `★ 已記住這句語氣，也收進她的記憶：${petRes.addedMemory.text}`
+              : '★ 已記住這句自然語氣'
+          )
+        } else if (nextLiked) {
+          showToast('★ 已記住這句自然語氣')
+        }
         return {
           ...prev,
+          memories: nextMemories,
           turns: prev.turns.map((t) =>
             t.id === turnId ? { ...t, liked: nextLiked, needsFix: nextLiked ? false : t.needsFix } : t
           ),
@@ -383,6 +401,12 @@ export function usePetChat({
             nowMs: ingestedAt,
           })
 
+          const petSelfRes = ingestPetReplyMathMemory({
+            replyText: bubbles.join(' ||| '),
+            existingMemories: mathRes.memories,
+            nowMs: ingestedAt,
+          })
+
           if (mathRes.addedMemory) savedMemText = mathRes.addedMemory.text
           else if (mathRes.reinforcedMemory && (mathRes.reinforcedMemory.reinforcements ?? 1) === 2) {
             reinforcedMemText = mathRes.reinforcedMemory.text
@@ -407,7 +431,7 @@ export function usePetChat({
                 bond: nextBond,
                 ownerName: mathRes.detectedOwnerName || prev.pet.ownerName,
               },
-              memories: mathRes.memories,
+              memories: petSelfRes.memories,
               dailyLogs: leveledUp
                 ? updateDailyLogMap(prev.dailyLogs, logDayKey, (cur) => ({
                     ...cur,
@@ -423,6 +447,8 @@ export function usePetChat({
             showToast(`🧮 ${snap.pet.name} 悄悄記下：${savedMemText}`)
           } else if (reinforcedMemText) {
             showToast(`🔗 ${snap.pet.name} 更牢記：${reinforcedMemText}`)
+          } else if (petSelfRes.addedMemory) {
+            showToast(`🐱 ${snap.pet.name} 記下自己的小念頭：${petSelfRes.addedMemory.text}`)
           }
         } else if (images.length > 0) {
           applyBondGain(2)

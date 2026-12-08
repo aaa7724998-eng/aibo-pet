@@ -1,5 +1,7 @@
 import type { DynamicFormVector, PetAppState, ResonanceState } from '../types/pet'
 import { extractEntitiesLocal } from './associativeMemory'
+import { formatMemoryForPetPerspective, getMemorySubject } from './memoryPerspective'
+import { computePetInnerDesire } from './petSelfEngine'
 import { formatSleepDuration } from './sleepService'
 import { cosineSimilarity } from './vectorMemory'
 
@@ -10,6 +12,7 @@ export type ResonanceAtomKind =
   | 'wish'
   | 'diary'
   | 'postcard'
+  | 'desire'
 
 export interface ResonanceAtom {
   id: string
@@ -399,7 +402,8 @@ export function buildResonanceField(state: PetAppState, nowMs = Date.now()): Res
     })
   }
 
-  // 2. Open Loops & Long-Term Memories
+  // 2. Open Loops & Long-Term Memories (perspective-aligned so proactive openers never flip pronouns)
+  const perspectiveOpts = { ownerName: state.pet.ownerName }
   for (const m of state.memories) {
     if (m.supersededById) continue
     const isDueLoop =
@@ -420,13 +424,21 @@ export function buildResonanceField(state: PetAppState, nowMs = Date.now()): Res
     }
     f.novelty = ref || recentlyMentioned ? -0.75 : clamp(0.85 - (m.mentionCount ?? 0) * 0.08, 0.25, 0.9)
 
+    const subject = getMemorySubject(m)
+    const perspectiveText = formatMemoryForPetPerspective(m, perspectiveOpts)
+    const narrative = isDueLoop
+      ? subject === 'pet'
+        ? `你之前答應過快到時間的事「${perspectiveText}」`
+        : `之前提過快到時間的事「${perspectiveText}」`
+      : subject === 'pet'
+        ? `你之前說過：${perspectiveText}`
+        : perspectiveText
+
     atoms.push({
       id,
       kind: isDueLoop ? 'open_loop' : 'memory',
-      label: m.text.slice(0, 24),
-      narrative: isDueLoop
-        ? `之前提過快到時間的事「${m.text}」`
-        : m.text,
+      label: subject === 'pet' ? `我曾說：${m.text.slice(0, 20)}` : m.text.slice(0, 24),
+      narrative,
       form: f,
       embedding: m.embedding,
       entities: m.entities && m.entities.length > 0 ? m.entities : extractEntitiesLocal(m.text, 4),
@@ -475,6 +487,26 @@ export function buildResonanceField(state: PetAppState, nowMs = Date.now()): Res
       inRefractory: ref,
     })
   }
+
+  // 5. Pet Inner Agency & Craving Atom (lets Aibo spontaneously bring up what SHE wants!)
+  const innerDesire = computePetInnerDesire(state, nowMs)
+  const desireId = `desire:${innerDesire.primary.id}:${innerDesire.slotKey}`
+  const desireRef = isAtomRefractory(desireId, resState, nowMs)
+  const desireForm = encodeTextDynamicForm(innerDesire.primary.title, nowMs)
+  desireForm.curiosity = Math.max(desireForm.curiosity, 0.66)
+  desireForm.socialPull = Math.max(desireForm.socialPull, 0.62)
+  desireForm.mood = Math.max(desireForm.mood, 0.25)
+  desireForm.novelty = desireRef ? -0.75 : 0.74
+  atoms.push({
+    id: desireId,
+    kind: 'desire',
+    label: `${innerDesire.primary.emoji} ${innerDesire.primary.title}`,
+    narrative: innerDesire.primary.proactiveNarrative,
+    form: desireForm,
+    entities: innerDesire.primary.entities,
+    salience: innerDesire.primary.salience,
+    inRefractory: desireRef,
+  })
 
   return atoms
 }
@@ -582,7 +614,7 @@ export function evaluateProactiveEmergence(params: {
     })
     .sort((a, b) => b.score - a.score)
 
-  const topAtoms = scored.slice(0, 3)
+  const topAtoms = scored.slice(0, 4)
   const freshTop = topAtoms.filter((s) => !s.atom.inRefractory)
   const lead = freshTop[0] ?? topAtoms[0]
   const second = freshTop[1]
@@ -605,7 +637,9 @@ export function evaluateProactiveEmergence(params: {
         ? `對了，${lead.atom.label}還順利嗎？`
         : lead.atom.kind === 'telemetry'
           ? `${lead.atom.label}，要記得照顧自己喔`
-          : `剛剛突然想到「${lead.atom.label}」…`
+          : lead.atom.kind === 'desire'
+            ? `欸，我現在有點${lead.atom.label.replace(/^[^\u4e00-\u9fff]+/, '')}…`
+            : `剛剛突然想到「${lead.atom.label}」…`
     const nativeSeedText = parts.join('；').slice(0, 58)
     return {
       topicSeed,

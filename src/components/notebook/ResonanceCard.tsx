@@ -24,6 +24,7 @@ const KIND_BADGE: Record<string, string> = {
   wish: '🌠 願望',
   postcard: '📮 外出',
   diary: '📔 手帳',
+  desire: '💭 小念頭',
 }
 
 export function ResonanceCard({ appState, onTriggerProactiveChat }: ResonanceCardProps) {
@@ -126,7 +127,7 @@ export function ResonanceCard({ appState, onTriggerProactiveChat }: ResonanceCar
       {emergence.topAtoms.length > 0 && (
         <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 4 }}>
           <span style={{ fontSize: 11, color: 'var(--ink-muted)' }}>此刻腦海裡發亮的念頭：</span>
-          {emergence.topAtoms.map((hit) => (
+          {emergence.topAtoms.slice(0, 3).map((hit) => (
             <div
               key={hit.atom.id}
               style={{

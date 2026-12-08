@@ -1,0 +1,245 @@
+import { describe, expect, it } from 'vitest'
+import type { ChatTurn, MemoryNote } from '../types/pet'
+import { assembleAmbientContext } from './contextAssembler'
+import {
+  computePetInnerDesire,
+  evaluatePetUtteranceSalience,
+  ingestPetReplyMathMemory,
+  rebuildPetMemoriesFromTurnsMath,
+} from './petSelfEngine'
+import { buildResonanceField } from './resonanceField'
+import { createInitialPetState } from './storage'
+
+describe('petSelfEngine — Pet Self-Memory (subject: pet)', () => {
+  it('rejects owner-memory echoes and passive deflections', () => {
+    expect(
+      evaluatePetUtteranceSalience({
+        replyText: '我記得明天要陪你一起去北港住五天啊 ||| 還知道你剛才幫我更新了記憶',
+        existingPetMemories: [],
+      })
+    ).toBeNull()
+
+    expect(
+      evaluatePetUtteranceSalience({
+        replyText: '只想貼在你旁邊發呆 ||| 等下晚餐你想吃什麼，我陪你一起挑。',
+        existingPetMemories: [],
+      })
+    ).toBeNull()
+
+    expect(
+      evaluatePetUtteranceSalience({
+        replyText: '只要是你點的我都好，隨便都可以',
+        existingPetMemories: [],
+      })
+    ).toBeNull()
+  })
+
+  it('captures genuine pet vulnerabilities, wishes, and cravings while stripping deflection bubbles', () => {
+    const vuln = evaluatePetUtteranceSalience({
+      replyText: '五天有點久耶，那你晚上一定要抱緊我，不然我會睡不著 ||| 快去整理行李吧',
+      existingPetMemories: [],
+    })
+    expect(vuln).not.toBeNull()
+    expect(vuln?.text).toContain('一定要抱緊我')
+    expect(vuln?.text).not.toContain('整理行李')
+    expect(vuln?.category).toBe('habit')
+
+    const wish = evaluatePetUtteranceSalience({
+      replyText: '我想跟你一起去看一次海邊的夕陽',
+      existingPetMemories: [],
+    })
+    expect(wish).not.toBeNull()
+    expect(wish?.category).toBe('goal')
+
+    const craving = evaluatePetUtteranceSalience({
+      replyText: '我想吃你碗裡的那一口 ||| 只要是你點的我都好，快去看看有什麼想吃的。',
+      existingPetMemories: [],
+    })
+    expect(craving).not.toBeNull()
+    expect(craving?.text).toBe('我想吃你碗裡的那一口')
+    expect(craving?.category).toBe('preference')
+  })
+
+  it('strictly isolates pet memories from owner memories and applies Hebbian reinforcement', () => {
+    const ownerMem: MemoryNote = {
+      id: 'owner-1',
+      text: '我最愛吃草莓大福',
+      createdAt: 1_700_000_000_000,
+      source: 'manual',
+      subject: 'owner',
+      tier: 'core',
+      category: 'preference',
+    }
+
+    const first = ingestPetReplyMathMemory({
+      replyText: '我最愛吃草莓大福了',
+      existingMemories: [ownerMem],
+      nowMs: 1_700_000_010_000,
+    })
+    expect(first.addedMemory).toBeDefined()
+    expect(first.addedMemory?.subject).toBe('pet')
+    // Owner memory must remain completely untouched
+    expect(first.memories.find((m) => m.id === 'owner-1')).toEqual(ownerMem)
+
+    const second = ingestPetReplyMathMemory({
+      replyText: '其實我最愛吃草莓大福',
+      liked: true,
+      existingMemories: first.memories,
+      nowMs: 1_700_000_020_000,
+    })
+    expect(second.reinforcedMemory).toBeDefined()
+    expect(second.reinforcedMemory?.subject).toBe('pet')
+    expect(second.reinforcedMemory?.reinforcements).toBe(2)
+    expect(second.reinforcedMemory?.stabilityDays).toBe(45)
+    expect(second.reinforcedMemory?.tier).toBe('core')
+  })
+
+  it('rebuilds pet memories from historical turns with 0 API calls without mutating owner memories', () => {
+    const ownerMem: MemoryNote = {
+      id: 'owner-trip',
+      text: '我會帶你一起去啊 要住五天才能放假',
+      createdAt: 1_700_000_000_000,
+      source: 'auto',
+      subject: 'owner',
+      tier: 'archival',
+    }
+    const turns: ChatTurn[] = [
+      {
+        id: 't1',
+        role: 'assistant',
+        bubbles: ['五天有點久耶，那你晚上一定要抱緊我，不然我會睡不著'],
+        createdAt: 1_700_000_001_000,
+      },
+      {
+        id: 't2',
+        role: 'user',
+        bubbles: ['好啊一定抱緊你'],
+        createdAt: 1_700_000_002_000,
+      },
+      {
+        id: 't3',
+        role: 'assistant',
+        bubbles: ['我記得明天要陪你一起去北港住五天啊', '還知道你剛才幫我更新了記憶'],
+        createdAt: 1_700_000_003_000,
+      },
+      {
+        id: 't4',
+        role: 'assistant',
+        bubbles: ['我想跟你一起去看一次海邊的夕陽'],
+        createdAt: 1_700_000_004_000,
+        liked: true,
+      },
+      {
+        id: 't5',
+        role: 'assistant',
+        bubbles: ['我想吃你碗裡的那一口', '只要是你點的我都好'],
+        createdAt: 1_700_000_005_000,
+      },
+    ]
+
+    const res = rebuildPetMemoriesFromTurnsMath({
+      turns,
+      existingMemories: [ownerMem],
+    })
+    expect(res.addedCount).toBe(3)
+    const petMems = res.memories.filter((m) => m.subject === 'pet')
+    expect(petMems).toHaveLength(3)
+    expect(petMems.some((m) => m.text.includes('抱緊我'))).toBe(true)
+    expect(petMems.some((m) => m.text.includes('海邊的夕陽'))).toBe(true)
+    expect(petMems.some((m) => m.text.includes('碗裡的那一口'))).toBe(true)
+    // Echo turn must NOT be captured
+    expect(petMems.some((m) => m.text.includes('北港'))).toBe(false)
+    // Owner memory preserved untouched
+    expect(res.memories.find((m) => m.id === 'owner-trip')?.text).toBe(ownerMem.text)
+  })
+})
+
+describe('petSelfEngine — Inner Agency & Desires + Context/Resonance wiring', () => {
+  it('computes deterministic cravings & activity urges within a 3-hour window and honors wishes', () => {
+    const state = createInitialPetState(1_700_000_000_000)
+    state.wishlist = [
+      {
+        id: 'w-sunset',
+        text: '想跟你一起看一次海邊的夕陽',
+        owner: 'aibo',
+        done: false,
+        createdAt: 1_700_000_000_000,
+      },
+    ]
+    state.weather.current = {
+      city: '雲林縣',
+      temperatureC: 15,
+      apparentC: 14,
+      condition: 'rainy',
+      conditionLabel: '小雨',
+      emoji: '🌧️',
+      isDay: false,
+      precipProbPct: 80,
+      updatedAt: 1_700_000_000_000,
+    }
+
+    const tA = new Date(2026, 11, 8, 18, 10, 0).getTime()
+    const tB = new Date(2026, 11, 8, 18, 55, 0).getTime()
+    const d1 = computePetInnerDesire(state, tA)
+    const d2 = computePetInnerDesire(state, tB)
+
+    expect(d1.slotKey).toBe(d2.slotKey)
+    expect(d1.foodCraving.id).toBe(d2.foodCraving.id)
+    expect(d1.activityUrge.id).toBe(d2.activityUrge.id)
+    expect(d1.foodCraving.promptHint.length).toBeLessThanOrEqual(48)
+    expect(d1.activityUrge.promptHint.length).toBeLessThanOrEqual(48)
+  })
+
+  it('injects pet cravings ONLY on food/agency queries within the 75-char extraContext cap', () => {
+    const state = createInitialPetState(1_700_000_000_000)
+    const nowMs = new Date(2026, 11, 8, 18, 30, 0).getTime()
+
+    const casual = assembleAmbientContext({ state, userText: '今天好累喔', nowMs })
+    expect(casual.extraContext).toBe('')
+
+    const food = assembleAmbientContext({ state, userText: '你想吃什麼', nowMs })
+    expect(food.extraContext).toContain('嘴饞')
+    expect(food.extraContext.length).toBeLessThanOrEqual(75)
+
+    const agency = assembleAmbientContext({ state, userText: '你有沒有想要幹嘛', nowMs })
+    expect(agency.extraContext.length).toBeGreaterThan(0)
+    expect(agency.extraContext.length).toBeLessThanOrEqual(75)
+  })
+
+  it('fixes owner-memory pronoun perspective and includes a desire atom in Resonance Field', () => {
+    const state = createInitialPetState(1_700_000_000_000)
+    state.pet.ownerName = 'Cris'
+    state.memories = [
+      {
+        id: 'm-owner-trip',
+        text: '我會帶你一起去啊 要住五天才能放假',
+        createdAt: 1_700_000_000_000,
+        source: 'auto',
+        subject: 'owner',
+        tier: 'archival',
+      },
+      {
+        id: 'm-pet-hug',
+        text: '晚上一定要抱緊我，不然我會睡不著',
+        createdAt: 1_700_000_001_000,
+        source: 'auto',
+        subject: 'pet',
+        tier: 'archival',
+      },
+    ]
+
+    const atoms = buildResonanceField(state, new Date(2026, 11, 8, 19, 0, 0).getTime())
+    const ownerAtom = atoms.find((a) => a.id === 'memory:m-owner-trip')
+    expect(ownerAtom).toBeDefined()
+    expect(ownerAtom?.narrative).toBe('他會帶你一起去啊 要住五天才能放假')
+    expect(ownerAtom?.narrative).not.toContain('我會帶你')
+
+    const petAtom = atoms.find((a) => a.id === 'memory:m-pet-hug')
+    expect(petAtom).toBeDefined()
+    expect(petAtom?.narrative).toContain('你會睡不著')
+
+    const desireAtom = atoms.find((a) => a.kind === 'desire')
+    expect(desireAtom).toBeDefined()
+    expect(desireAtom?.narrative.length).toBeGreaterThan(5)
+  })
+})
