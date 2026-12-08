@@ -58,6 +58,30 @@ describe('petSelfEngine — Pet Self-Memory (subject: pet)', () => {
     expect(craving).not.toBeNull()
     expect(craving?.text).toBe('我想吃你碗裡的那一口')
     expect(craving?.category).toBe('preference')
+
+    const darkChoc = evaluatePetUtteranceSalience({
+      replyText: '想啊想啊！我要黑巧克力的，越苦越好 ||| 你要分我一半喔',
+      existingPetMemories: [],
+    })
+    expect(darkChoc).not.toBeNull()
+    expect(darkChoc?.text).toBe('我要黑巧克力的，越苦越好')
+    expect(darkChoc?.category).toBe('preference')
+
+    const morningTalk = evaluatePetUtteranceSalience({
+      replyText: '那就好，不然我會心疼。 ||| 我最喜歡一早醒來這樣靜靜跟你說話了',
+      existingPetMemories: [],
+    })
+    expect(morningTalk).not.toBeNull()
+    expect(morningTalk?.text).toBe('我最喜歡一早醒來這樣靜靜跟你說話了')
+    expect(morningTalk?.text).not.toContain('心疼')
+    expect(morningTalk?.category).toBe('preference')
+
+    expect(
+      evaluatePetUtteranceSalience({
+        replyText: '那就好，不然我會心疼',
+        existingPetMemories: [],
+      })
+    ).toBeNull()
   })
 
   it('strictly isolates pet memories from owner memories and applies Hebbian reinforcement', () => {
@@ -135,6 +159,13 @@ describe('petSelfEngine — Pet Self-Memory (subject: pet)', () => {
         bubbles: ['我想吃你碗裡的那一口', '只要是你點的我都好'],
         createdAt: 1_700_000_005_000,
       },
+      {
+        id: 't6-proactive',
+        role: 'assistant',
+        bubbles: ['哎對了，我剛剛突然好想吃你碗裡的那一口喔'],
+        createdAt: 1_700_000_006_000,
+        isProactive: true,
+      },
     ]
 
     const res = rebuildPetMemoriesFromTurnsMath({
@@ -147,10 +178,22 @@ describe('petSelfEngine — Pet Self-Memory (subject: pet)', () => {
     expect(petMems.some((m) => m.text.includes('抱緊我'))).toBe(true)
     expect(petMems.some((m) => m.text.includes('海邊的夕陽'))).toBe(true)
     expect(petMems.some((m) => m.text.includes('碗裡的那一口'))).toBe(true)
+    // Proactive echo must NOT double-reinforce pet memory
+    const bowlMem = petMems.find((m) => m.text.includes('碗裡的那一口'))
+    expect(bowlMem?.reinforcements).toBe(1)
     // Echo turn must NOT be captured
     expect(petMems.some((m) => m.text.includes('北港'))).toBe(false)
     // Owner memory preserved untouched
     expect(res.memories.find((m) => m.id === 'owner-trip')?.text).toBe(ownerMem.text)
+
+    // Second rebuild must be 100% idempotent (0 added, 0 reinforced)
+    const second = rebuildPetMemoriesFromTurnsMath({
+      turns,
+      existingMemories: res.memories,
+    })
+    expect(second.addedCount).toBe(0)
+    expect(second.reinforcedCount).toBe(0)
+    expect(second.memories.filter((m) => m.subject === 'pet')).toHaveLength(3)
   })
 })
 

@@ -44,7 +44,9 @@ const VALID_CATEGORIES = new Set<MemoryCategory>([
 ])
 
 export function inferMemoryCategory(text: string): MemoryCategory {
-  if (/不喜歡|討厭|過敏|不敢|怕|地雷|不吃/.test(text)) return 'dislike'
+  if (/不喜歡|討厭|過敏|不敢|怕|地雷|不吃|吃不了|喝不了|受不了|不能吃|不敢喝/.test(text)) {
+    return 'dislike'
+  }
   if (/喜歡|最愛|愛用|愛喝|愛吃|偏好/.test(text)) return 'preference'
   if (/習慣|每天|常常|都會|固定|作息|熬夜/.test(text)) return 'habit'
   if (/目標|想要|計畫|準備|正在學|考|減肥/.test(text)) return 'goal'

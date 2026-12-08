@@ -18,17 +18,17 @@ const TRIVIAL_UTTERANCE_RE =
 
 /** Questions or requests aimed at the pet or system status (not self-disclosures about the user) */
 const PET_DIRECTED_Q_RE =
-  /^(?:那)?(?:你|妳|Aibo|小寵物).{0,26}(?:嗎|呢|什麼|怎麼|哪裡|哪個|誰|幾點|怎樣|願望|指指看|功能)[啊呀呢嗎啦誒欸？?\s]*$|^(?:那)?(?:你|妳|幫我)?(?:查查|查一下|幫我查|上網查|搜尋|找一下)|(?:感覺|覺得)怎麼樣[啊呀呢嗎？?\s]*$|^(?:又|剛)?(?:給你|幫你|讓你)(?:大?更新|許個願望|看|吃|升級)|(?:外面|今天|現在)(?:感覺|天氣|做了)?(?:怎麼樣|什麼|好不好)[啊呀呢嗎？?\s]*$|^(?:在哪裡|怎麼去|帶我去|幫我導航|導航去|導航到)|模型出問題|連不上|當機|報錯|503|429/i
+  /^(?:那)?(?:你|妳|Aibo|小寵物).{0,26}(?:嗎|呢|什麼|怎麼|哪裡|哪個|誰|幾點|怎樣|願望|指指看|功能)[啊呀呢嗎啦誒欸？?\s]*$|^(?:那)?(?:你|妳|幫我)?(?:查查|查一下|幫我查|上網查|搜尋|找一下)|(?:感覺|覺得)怎麼樣[啊呀呢嗎？?\s]*$|^(?:又|剛)?(?:給你|幫你|讓你)(?:大?更新|許個願望|看|吃|升級)|(?:要不要|可以|幫我)(?:看看|查查|試試|找找).{0,18}$|^我(?:又|剛)?(?:幫你|給你)?更新了(?:你的(?:自我回憶|記憶|搜尋|功能)|.*(?:查得到|能力))|(?:外面|今天|現在)(?:感覺|天氣|做了)?(?:怎麼樣|什麼|好不好)[啊呀呢嗎？?\s]*$|^(?:在哪裡|怎麼去|帶我去|幫我導航|導航去|導航到)|模型出問題|連不上|當機|報錯|503|429/i
 
 /** Ephemeral turn-closing / immediate bedtime logistics (not durable memories) */
 const EPHEMERAL_LOGISTICS_RE =
   /^(?:(?:就)?快要?睡覺了|準備睡覺了|還沒[\s，,]*再等等|這個時間該睡了|我先去睡|晚點聊|等一下再說|我還在慢慢感受|打字打錯|很早嗎|現在也不早了|又可以.*了嗎?)/
 
 const STRONG_DISCLOSURE_RE =
-  /喜歡|最愛|愛喝|愛吃|討厭|不喜歡|過敏|不敢|怕|習慣|早起|熬夜|失眠|睡不著|放假|耍廢|懶散|鄉下|住在|工作|上班|加班|工程師|學生|寫程式|開發|更新|意識|貓|狗|家人|朋友|目標|想學|減糖|減肥|運動|跑步|咖啡|茶|拉麵|火鍋|頭痛|胃痛|感冒|面試|簡報|考試|出國|旅行/
+  /喜歡|最愛|愛喝|愛吃|討厭|不喜歡|吃不了|喝不了|不甜|太苦|過敏|不敢|怕|習慣|早起|熬夜|失眠|睡不著|放假|耍廢|懶散|鄉下|住在|工作|上班|加班|工程師|學生|寫程式|開發|更新|意識|貓|狗|家人|朋友|目標|想學|減糖|減肥|運動|跑步|咖啡|茶|拉麵|火鍋|巧克力|甜點|頭痛|胃痛|感冒|面試|簡報|考試|出國|旅行/
 
 const DURABLE_PROFILE_RE =
-  /喜歡|最愛|討厭|不喜歡|過敏|怕|習慣|早起|放假|耍廢|懶散|鄉下|住在|工作|工程師|學生|開發|更新|意識|貓|狗|家人|目標|減糖|運動/
+  /喜歡|最愛|討厭|不喜歡|吃不了|喝不了|不甜|太苦|過敏|怕|習慣|早起|放假|耍廢|懶散|鄉下|住在|工作|工程師|學生|開發|更新|意識|貓|狗|家人|目標|減糖|運動|巧克力|甜點/
 
 export interface MathCandidate {
   text: string
@@ -136,7 +136,7 @@ export function cleanUtteranceForMemory(raw: string): string {
   let s = raw
     .replace(/\s+/g, ' ')
     .replace(
-      /^(?:沒有啊|沒啊|沒有啦|對了|其實|然後|那個|欸|誒|嗯+|哈哈+|喔+|是啊|好啦|就是|我也不知道[誒欸啊]?|不知道[誒欸啊]?)[\s，,、。]+/g,
+      /^(?:沒有啊|沒啊|沒有啦|對了|其實|然後|那個|欸|誒|嗯+|哈哈+|喔+|是啊|好啦|就是|好怪喔?|好誇張喔?|真假|真的假的|太扯了?|不會吧|我也不知道[誒欸啊]?|不知道[誒欸啊]?)[\s，,、。！!]+/g,
       ''
     )
     .replace(/[\s，,]*打字打錯(?:哈哈)?$/g, '')
@@ -217,6 +217,25 @@ export function evaluateUtteranceSalience(params: {
     const prevTxt = prevUser?.bubbles.join(' ') ?? ''
     if (/放假|週末|假日/.test(prevTxt) && !/放假|週末|假日/.test(cleaned)) {
       cleaned = `放假${cleaned}`
+    }
+  }
+
+  // Context fusion for food/taste reactions (e.g. "黑巧克力" -> "不甜我都吃不了" => "巧克力不甜我都吃不了")
+  if (cleaned.length <= 12 && /不甜|太苦|太辣|吃不了|喝不了|不敢吃|不敢喝/.test(cleaned)) {
+    const FOOD_CONTEXT_RE =
+      /(黑?巧克力|咖啡|抹茶|奶茶|拉麵|火鍋|香菜|芋頭|榴槤|海鮮|牛奶|起司)/
+    let foodMatch = previousPetPrompt.match(FOOD_CONTEXT_RE)?.[1]
+    if (!foodMatch) {
+      const prevUser = [...turns]
+        .reverse()
+        .find((t) => t.role === 'user' && t.bubbles.join(' ').trim() !== raw)
+      foodMatch = prevUser?.bubbles.join(' ').match(FOOD_CONTEXT_RE)?.[1]
+    }
+    if (foodMatch) {
+      const baseFood = foodMatch.replace(/^黑/, '')
+      if (!cleaned.includes(baseFood)) {
+        cleaned = `${baseFood}${cleaned}`.slice(0, 34)
+      }
     }
   }
 
@@ -323,21 +342,25 @@ function upsertGraphEdge(links: MemoryLink[] | undefined, edge: MemoryLink): Mem
  * Connects memories via w_ij = 0.50*vecSim + 0.30*entityOverlap + 0.20*exp(-dt/6h).
  */
 export function linkMathMemoryGraph(memories: MemoryNote[], nowMs = Date.now()): MemoryNote[] {
-  const cloned = memories.map((m) => ({
-    ...m,
-    entities: getMemoryEntities(m),
-    links: m.links ? [...m.links] : [],
-  }))
+  const cloned = memories.map((m) =>
+    getMemorySubject(m) === 'pet'
+      ? m
+      : {
+          ...m,
+          entities: getMemoryEntities(m),
+          links: m.links ? [...m.links] : [],
+        }
+  )
 
   for (let i = 0; i < cloned.length; i++) {
     const a = cloned[i]
-    if (a.supersededById) continue
+    if (a.supersededById || getMemorySubject(a) !== 'owner') continue
     const entsA = a.entities ?? []
     const tA = a.lastSeenAt ?? a.createdAt
 
     for (let j = i + 1; j < cloned.length; j++) {
       const b = cloned[j]
-      if (b.supersededById) continue
+      if (b.supersededById || getMemorySubject(b) !== 'owner') continue
       const entsB = b.entities ?? []
       const tB = b.lastSeenAt ?? b.createdAt
 
@@ -427,6 +450,7 @@ export function ingestTurnMathMemory(params: {
   existingMemories: MemoryNote[]
   currentOwnerName: string
   nowMs?: number
+  skipReinforceForIds?: Set<string>
 }): MathIngestResult {
   const {
     userText,
@@ -437,6 +461,7 @@ export function ingestTurnMathMemory(params: {
     existingMemories,
     currentOwnerName,
     nowMs = Date.now(),
+    skipReinforceForIds,
   } = params
 
   const localName = extractLocalOwnerName(userText)
@@ -506,6 +531,16 @@ export function ingestTurnMathMemory(params: {
 
   if (shouldReinforce) {
     const target = existingMemories[bestIdx]
+    if (
+      skipReinforceForIds?.has(target.id) &&
+      nowMs <= (target.lastSeenAt ?? target.createdAt)
+    ) {
+      return {
+        memories: existingMemories,
+        detectedOwnerName,
+        bondDelta,
+      }
+    }
     const nextReinforcements = (target.reinforcements ?? 1) + 1
     // Automatic Hebbian consolidation: reinforced >= 2 promotes to durable profile
     const nextKind: MemoryKind =
@@ -576,6 +611,8 @@ export function ingestTurnMathMemory(params: {
 /**
  * Replays all historical chat turns chronologically through the Pure-Math Memory Engine (0 API calls)
  * to recover missed memories, compute Hebbian reinforcements, and build the associative graph.
+ * Idempotent across repeated runs: preserves pet/manual/core/older memories intact and recomputes
+ * in-window auto archival owner memories cleanly while retaining embeddings & mention counts.
  */
 export function rebuildMemoriesFromTurnsMath(params: {
   turns: ChatTurn[]
@@ -583,16 +620,52 @@ export function rebuildMemoriesFromTurnsMath(params: {
   currentOwnerName: string
 }): MathRebuildResult {
   const { turns, existingMemories, currentOwnerName } = params
-  let memories = [...existingMemories]
-  let ownerName = currentOwnerName
-  let addedCount = 0
-  let reinforcedCount = 0
-
+  const userIndices: number[] = []
   for (let i = 0; i < turns.length; i++) {
     const t = turns[i]
-    if (t.role !== 'user' || t.isPending) continue
+    if (t.role === 'user' && !t.isPending && t.bubbles.join(' ').trim()) {
+      userIndices.push(i)
+    }
+  }
+  if (userIndices.length === 0) {
+    return { memories: existingMemories, addedCount: 0, reinforcedCount: 0 }
+  }
+
+  const earliestTs = Math.min(
+    ...userIndices.map((idx) => turns[idx].createdAt || Number.MAX_SAFE_INTEGER)
+  )
+
+  const preserved: MemoryNote[] = []
+  const prevWindowAutoOwner: MemoryNote[] = []
+  for (const m of existingMemories) {
+    if (
+      getMemorySubject(m) !== 'owner' ||
+      m.source === 'manual' ||
+      m.tier === 'core' ||
+      m.supersededById ||
+      m.createdAt < earliestTs - 60_000
+    ) {
+      preserved.push(m)
+    } else {
+      prevWindowAutoOwner.push(m)
+    }
+  }
+
+  const preservedOwnerBefore = new Map(
+    preserved
+      .filter((m) => getMemorySubject(m) === 'owner')
+      .map((m) => [m.id, m.reinforcements ?? 1])
+  )
+  const skipReinforceForIds = new Set(preservedOwnerBefore.keys())
+
+  let memories = [...preserved]
+  let ownerName = currentOwnerName
+  let replayAdded = 0
+  let replayReinforced = 0
+
+  for (const i of userIndices) {
+    const t = turns[i]
     const userText = t.bubbles.join(' ').trim()
-    if (!userText) continue
     const prevTurn = i > 0 ? turns[i - 1] : null
     const previousPetPrompt =
       prevTurn && prevTurn.role === 'assistant' ? prevTurn.bubbles.join(' ') : ''
@@ -604,15 +677,81 @@ export function rebuildMemoriesFromTurnsMath(params: {
       existingMemories: memories,
       currentOwnerName: ownerName,
       nowMs: t.createdAt,
+      skipReinforceForIds,
     })
     memories = res.memories
     if (res.detectedOwnerName) ownerName = res.detectedOwnerName
-    if (res.addedMemory) addedCount++
-    if (res.reinforcedMemory) reinforcedCount++
+    if (res.addedMemory) replayAdded++
+    if (res.reinforcedMemory) replayReinforced++
+  }
+
+  const usedPrevIds = new Set<string>()
+  const restored = memories.map((m) => {
+    if (
+      getMemorySubject(m) !== 'owner' ||
+      skipReinforceForIds.has(m.id) ||
+      prevWindowAutoOwner.length === 0
+    ) {
+      return m
+    }
+    let bestPrev: MemoryNote | null = null
+    let bestScore = 0
+    for (const prev of prevWindowAutoOwner) {
+      if (usedPrevIds.has(prev.id)) continue
+      const score = prev.text === m.text ? 1 : bigramCosineSimilarity(m.text, prev.text)
+      if (score >= 0.72 && score > bestScore) {
+        bestScore = score
+        bestPrev = prev
+      }
+    }
+    if (!bestPrev) return m
+    usedPrevIds.add(bestPrev.id)
+    return {
+      ...m,
+      links: [],
+      ...(bestPrev.text === m.text ? { id: bestPrev.id } : {}),
+      ...(bestPrev.embedding ? { embedding: bestPrev.embedding, embeddingModel: bestPrev.embeddingModel } : {}),
+      ...(typeof bestPrev.lastMentionedAt === 'number' ? { lastMentionedAt: bestPrev.lastMentionedAt } : {}),
+      ...(typeof bestPrev.mentionCount === 'number' ? { mentionCount: bestPrev.mentionCount } : {}),
+      ...(bestPrev.openLoopResolvedAt ? { openLoopResolvedAt: bestPrev.openLoopResolvedAt } : {}),
+    }
+  }).map((m) =>
+    getMemorySubject(m) === 'owner' && !skipReinforceForIds.has(m.id) && prevWindowAutoOwner.length > 0
+      ? { ...m, links: [] }
+      : m
+  )
+
+  const linked = linkMathMemoryGraph(restored, Date.now())
+
+  if (prevWindowAutoOwner.length === 0) {
+    return {
+      memories: linked,
+      addedCount: replayAdded,
+      reinforcedCount: replayReinforced,
+      detectedOwnerName: ownerName !== currentOwnerName ? ownerName : undefined,
+    }
+  }
+
+  let addedCount = 0
+  let reinforcedCount = 0
+  for (const m of linked) {
+    if (getMemorySubject(m) !== 'owner') continue
+    if (preservedOwnerBefore.has(m.id)) {
+      if ((m.reinforcements ?? 1) > (preservedOwnerBefore.get(m.id) ?? 1)) reinforcedCount++
+      continue
+    }
+    const prev = prevWindowAutoOwner.find(
+      (p) => p.id === m.id || p.text === m.text || bigramCosineSimilarity(m.text, p.text) >= 0.72
+    )
+    if (!prev) {
+      addedCount++
+    } else if ((m.reinforcements ?? 1) > (prev.reinforcements ?? 1)) {
+      reinforcedCount++
+    }
   }
 
   return {
-    memories: linkMathMemoryGraph(memories, Date.now()),
+    memories: linked,
     addedCount,
     reinforcedCount,
     detectedOwnerName: ownerName !== currentOwnerName ? ownerName : undefined,

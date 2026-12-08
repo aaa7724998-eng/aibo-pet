@@ -124,4 +124,80 @@ describe('mathMemoryEngine: 100% LLM-free mathematical memory formation', () => 
     // Same-session / same-category memories get automatic math graph edges
     expect(rebuilt.memories.some((m) => (m.links?.length ?? 0) > 0)).toBe(true)
   })
+
+  it('filters update/search prompts, fuses food dislike context, and stays idempotent across repeated rebuilds', () => {
+    expect(
+      evaluateUtteranceSalience({
+        userText: '我又更新你的搜尋能力了 你要不要看看附近有什麼好吃的啊',
+        turns: [],
+        memories: [],
+        nowMs: NOW,
+      })
+    ).toBeNull()
+    expect(
+      evaluateUtteranceSalience({
+        userText: '我更新了你的自我回憶',
+        turns: [],
+        memories: [],
+        nowMs: NOW,
+      })
+    ).toBeNull()
+
+    const chocolateDislike = evaluateUtteranceSalience({
+      userText: '好怪喔 不甜我都吃不了',
+      previousPetPrompt: '想啊想啊！我要黑巧克力的，越苦越好 ||| 你要分我一半喔',
+      turns: [],
+      memories: [],
+      nowMs: NOW,
+    })
+    expect(chocolateDislike).not.toBeNull()
+    expect(chocolateDislike?.text).toBe('巧克力不甜我都吃不了')
+    expect(chocolateDislike?.category).toBe('dislike')
+
+    const olderOwner: MemoryNote = {
+      id: 'older-owner',
+      text: '喜歡早起享受安靜的時光',
+      createdAt: NOW - 3 * 86_400_000,
+      source: 'auto',
+      subject: 'owner',
+      tier: 'archival',
+    }
+    const petMem: MemoryNote = {
+      id: 'pet-mem-keep',
+      text: '我最愛吃草莓大福',
+      createdAt: NOW + 1000,
+      source: 'auto',
+      subject: 'pet',
+      tier: 'archival',
+    }
+    const turns: ChatTurn[] = [
+      userTurn('u1', '我喜歡宅在家裡', 1000),
+      petTurn('a1', '我要黑巧克力的，越苦越好', 2000),
+      userTurn('u2', '好怪喔 不甜我都吃不了', 3000),
+      userTurn('u3', '我又更新你的搜尋能力了 你要不要看看附近有什麼好吃的啊', 4000),
+    ]
+
+    const first = rebuildMemoriesFromTurnsMath({
+      turns,
+      existingMemories: [olderOwner, petMem],
+      currentOwnerName: 'Cris',
+    })
+    expect(first.addedCount).toBe(2)
+    expect(first.memories.some((m) => m.id === 'older-owner')).toBe(true)
+    expect(first.memories.find((m) => m.id === 'pet-mem-keep')).toEqual(petMem)
+
+    // Second consecutive rebuild must be 100% idempotent (no x2 -> x4 inflation!)
+    const second = rebuildMemoriesFromTurnsMath({
+      turns,
+      existingMemories: first.memories,
+      currentOwnerName: 'Cris',
+    })
+    expect(second.addedCount).toBe(0)
+    expect(second.reinforcedCount).toBe(0)
+    const ownerMemsAfter = second.memories.filter((m) => m.subject !== 'pet')
+    expect(ownerMemsAfter).toHaveLength(3)
+    for (const m of ownerMemsAfter) {
+      expect(m.reinforcements ?? 1).toBe(1)
+    }
+  })
 })

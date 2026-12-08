@@ -49,13 +49,17 @@ const OWNER_ECHO_OR_SYSTEM_RE =
 const PASSIVE_DEFLECTION_RE =
   /只要是你|我都好|都可以|隨便都可以|你決定就好|看你想|你開心就好|陪你是應該的|貼在你旁邊發呆|只想發呆|發呆就好|黏著你就好|沒關係啦?|不客氣|不用謝|幹嘛突然|晚安喔?|早安喔?|快去睡|快去吃|去休息|去整理行李|記得喝水|記得帶傘|辛苦了|加油喔?|好啊好啊|沒問題啦?$/
 
+/** Context-less reactive openers that shouldn't beat or masquerade as standalone traits */
+const REACTIVE_ANAPHORA_RE =
+  /^(?:那就好|還好|太好了|沒事啦?|別擔心|真的嗎|咦)[，,、\s]/
+
 /** Authentic first-person (or natural subject-dropped) self-preference / craving / desire / vulnerability / promise signals */
 const PET_PREFERENCE_RE =
-  /我(?:最愛|超喜歡|超愛|很喜歡|有點喜歡|喜歡|愛吃|愛喝|超想吃|好想吃|想吃|想喝|討厭|不敢|怕)|(?:^|[，,、\s])(?:突然|現在|特別|超|好|有點|一直|最){0,2}(?:想吃|想喝|愛吃|愛喝|最愛吃|最愛喝)(?![什麼啥哪])/
+  /我(?:最|超|好|很|有點|特別|一直){0,2}(?:喜歡|愛吃|愛喝|愛|想吃|想喝|討厭|不敢|怕)|(?:^|[，,、\s])(?:突然|現在|特別|超|好|有點|一直|最){0,2}(?:想吃|想喝|愛吃|愛喝|最愛吃|最愛喝)(?![什麼啥哪])|我(?:要|選)(?!去睡|去忙|去休息|先去|先走|陪[你妳]|幫[你妳]|提醒|開始|看看|補回來|出去)[\u4e00-\u9fff]{2,12}|越[\u4e00-\u9fff]{1,2}越好/
 const PET_DESIRE_GOAL_RE =
   /我(?:好想去|好想看|好想玩|想去|想看|想玩|想學|想試試|想跟[你妳]一起|最想|一直想|希望可以|偷偷想)|(?:^|[，,、\s])(?:突然|現在|好|超|有點|一直|特別){0,2}(?:想去|想看|想玩|想試試|想跟[你妳]一起)(?![什麼啥哪])/
 const PET_VULNERABILITY_RE =
-  /我會(?:睡不著|怕黑|害怕|寂寞|孤單|吃醋|害羞|緊張|想你)|一定要抱緊我|不然我會|其實我(?:有點|超|很|一直|最)|偷偷告訴你/
+  /我會(?:睡不著|怕黑|害怕|寂寞|孤單|吃醋|害羞|緊張|想你)|一定要抱緊我|不然我會(?:睡不著|怕黑|害怕|寂寞|孤單|想你)|其實我(?:有點|超|很|一直|最)|偷偷告訴你/
 const PET_PROMISE_RE =
   /(?:我|到時候|下次|明天|週末|晚點).{0,10}(?:一定會|保證|答應[你妳]|陪[你妳]去|陪[你妳]玩|叫[你妳]起床|等[你妳]回來|幫[你妳]留)/
 
@@ -67,7 +71,7 @@ const WARM_USER_ENGAGE_RE =
   /好啊|好喔|沒問題|一定|答應你|我也想|走啊|記住|約好|抱緊|可愛|哈哈|笑死|真的嗎|我也喜歡/
 
 const PET_LEADING_FILLER_RE =
-  /^(?:好啊好啊|太好了|嗯哼|欸|誒|對了|其實|話說|喔對了|哈哈+|嘻嘻+|嘿嘿+)[\s，,、。！!]+/
+  /^(?:好啊好啊|想啊想啊|要啊要啊|太好了|好啊|對啊|嗯哼|欸|誒|對了|其實|話說|喔對了|哈哈+|嘻嘻+|嘿嘿+)[\s，,、。！!]+/
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v))
@@ -128,22 +132,23 @@ export function evaluatePetUtteranceSalience(params: {
   for (const rawClause of clauses) {
     if (OWNER_ECHO_OR_SYSTEM_RE.test(rawClause)) continue
     if (PASSIVE_DEFLECTION_RE.test(rawClause)) continue
-    if (PURE_QUESTION_RE.test(rawClause) && !PET_VULNERABILITY_RE.test(rawClause)) continue
 
     const hasPref = PET_PREFERENCE_RE.test(rawClause)
     const hasGoal = PET_DESIRE_GOAL_RE.test(rawClause)
     const hasVuln = PET_VULNERABILITY_RE.test(rawClause)
     const hasPromise = PET_PROMISE_RE.test(rawClause)
 
+    if (REACTIVE_ANAPHORA_RE.test(rawClause) && !hasPref && !hasGoal) continue
+    if (PURE_QUESTION_RE.test(rawClause) && !hasVuln) continue
     if (!hasPref && !hasGoal && !hasVuln && !hasPromise) continue
 
     const cleaned = cleanPetClause(rawClause)
     if (cleaned.length < 5 || PASSIVE_DEFLECTION_RE.test(cleaned)) continue
 
     let salience = 0.42
-    if (hasPref) salience += 0.24
-    if (hasGoal) salience += 0.25
-    if (hasVuln) salience += 0.24
+    if (hasPref) salience += 0.27
+    if (hasGoal) salience += 0.27
+    if (hasVuln) salience += 0.22
     if (hasPromise) salience += 0.2
     if (cleaned.length >= 8 && cleaned.length <= 28) salience += 0.06
     if (liked) salience += 0.22
@@ -223,8 +228,16 @@ export function ingestPetReplyMathMemory(params: {
   liked?: boolean
   existingMemories: MemoryNote[]
   nowMs?: number
+  skipReinforceForIds?: Set<string>
 }): PetMemoryIngestResult {
-  const { replyText, nextUserText, liked = false, existingMemories, nowMs = Date.now() } = params
+  const {
+    replyText,
+    nextUserText,
+    liked = false,
+    existingMemories,
+    nowMs = Date.now(),
+    skipReinforceForIds,
+  } = params
   const petOnly = existingMemories.filter((m) => getMemorySubject(m) === 'pet')
   const candidate = evaluatePetUtteranceSalience({
     replyText,
@@ -239,6 +252,12 @@ export function ingestPetReplyMathMemory(params: {
 
   const clusterHit = findMatchingPetCluster(candidate, existingMemories)
   if (clusterHit) {
+    if (
+      skipReinforceForIds?.has(clusterHit.id) &&
+      nowMs <= (clusterHit.lastSeenAt ?? clusterHit.createdAt)
+    ) {
+      return { memories: existingMemories }
+    }
     const nextReinforcements = (clusterHit.reinforcements ?? 1) + 1
     const nextKind: MemoryKind =
       nextReinforcements >= 2 || clusterHit.kind === 'profile' ? 'profile' : candidate.kind
@@ -307,21 +326,60 @@ export function ingestPetReplyMathMemory(params: {
 }
 
 /**
- * Pure-math (0 API) historical scan over all past assistant turns to build/reinforce
+ * Pure-math (0 API) historical scan over all past non-proactive assistant turns to build/reinforce
  * Aibo's `subject: 'pet'` memory block without affecting `owner` memories.
+ * Idempotent across repeated runs: preserves manual/core/older memories intact and recomputes
+ * in-window auto archival pet memories from scratch while retaining embeddings & mention counts.
  */
 export function rebuildPetMemoriesFromTurnsMath(params: {
   turns: ChatTurn[]
   existingMemories: MemoryNote[]
 }): PetMemoryRebuildResult {
   const { turns, existingMemories } = params
-  let memories = [...existingMemories]
-  let addedCount = 0
-  let reinforcedCount = 0
-
+  const assistantIndices: number[] = []
   for (let i = 0; i < turns.length; i++) {
+    const t = turns[i]
+    if (t.role === 'assistant' && !t.isPending && !t.isError && !t.isProactive) {
+      assistantIndices.push(i)
+    }
+  }
+  if (assistantIndices.length === 0) {
+    return { memories: existingMemories, addedCount: 0, reinforcedCount: 0 }
+  }
+
+  const earliestTs = Math.min(
+    ...assistantIndices.map((idx) => turns[idx].createdAt || Number.MAX_SAFE_INTEGER)
+  )
+
+  const preserved: MemoryNote[] = []
+  const prevWindowAutoPet: MemoryNote[] = []
+  for (const m of existingMemories) {
+    if (
+      getMemorySubject(m) !== 'pet' ||
+      m.source === 'manual' ||
+      m.tier === 'core' ||
+      m.supersededById ||
+      m.createdAt < earliestTs - 60_000
+    ) {
+      preserved.push(m)
+    } else {
+      prevWindowAutoPet.push(m)
+    }
+  }
+
+  const preservedPetBefore = new Map(
+    preserved
+      .filter((m) => getMemorySubject(m) === 'pet')
+      .map((m) => [m.id, m.reinforcements ?? 1])
+  )
+  const skipReinforceForIds = new Set(preservedPetBefore.keys())
+
+  let memories = [...preserved]
+  let replayAdded = 0
+  let replayReinforced = 0
+
+  for (const i of assistantIndices) {
     const turn = turns[i]
-    if (turn.role !== 'assistant' || turn.isPending || turn.isError) continue
     const replyText = turn.bubbles.join(' ||| ').trim()
     if (!replyText) continue
 
@@ -339,13 +397,82 @@ export function rebuildPetMemoriesFromTurnsMath(params: {
       liked: Boolean(turn.liked),
       existingMemories: memories,
       nowMs: turn.createdAt || Date.now(),
+      skipReinforceForIds,
     })
     memories = res.memories
-    if (res.addedMemory) addedCount++
-    if (res.reinforcedMemory) reinforcedCount++
+    if (res.addedMemory) replayAdded++
+    if (res.reinforcedMemory) replayReinforced++
   }
 
-  return { memories, addedCount, reinforcedCount }
+  // Restore vector embeddings & mention cooldown metadata on matched rebuilt pet memories
+  const idRemap = new Map<string, string>()
+  const usedPrevIds = new Set<string>()
+  const restored = memories.map((m) => {
+    if (getMemorySubject(m) !== 'pet' || skipReinforceForIds.has(m.id) || prevWindowAutoPet.length === 0) {
+      return m
+    }
+    let bestPrev: MemoryNote | null = null
+    let bestScore = 0
+    for (const prev of prevWindowAutoPet) {
+      if (usedPrevIds.has(prev.id)) continue
+      const score = prev.text === m.text ? 1 : bigramCosineSimilarity(m.text, prev.text)
+      if (score >= 0.72 && score > bestScore) {
+        bestScore = score
+        bestPrev = prev
+      }
+    }
+    if (!bestPrev) return m
+    usedPrevIds.add(bestPrev.id)
+    if (bestPrev.text === m.text) {
+      idRemap.set(m.id, bestPrev.id)
+    }
+    return {
+      ...m,
+      ...(bestPrev.text === m.text ? { id: bestPrev.id } : {}),
+      ...(bestPrev.embedding ? { embedding: bestPrev.embedding, embeddingModel: bestPrev.embeddingModel } : {}),
+      ...(typeof bestPrev.lastMentionedAt === 'number' ? { lastMentionedAt: bestPrev.lastMentionedAt } : {}),
+      ...(typeof bestPrev.mentionCount === 'number' ? { mentionCount: bestPrev.mentionCount } : {}),
+    }
+  })
+
+  const finalMemories =
+    idRemap.size === 0
+      ? restored
+      : restored.map((m) =>
+          getMemorySubject(m) === 'pet' && m.links && m.links.length > 0
+            ? {
+                ...m,
+                links: m.links.map((l) => ({
+                  ...l,
+                  targetId: idRemap.get(l.targetId) ?? l.targetId,
+                })),
+              }
+            : m
+        )
+
+  if (prevWindowAutoPet.length === 0) {
+    return { memories: finalMemories, addedCount: replayAdded, reinforcedCount: replayReinforced }
+  }
+
+  let addedCount = 0
+  let reinforcedCount = 0
+  for (const m of finalMemories) {
+    if (getMemorySubject(m) !== 'pet') continue
+    if (preservedPetBefore.has(m.id)) {
+      if ((m.reinforcements ?? 1) > (preservedPetBefore.get(m.id) ?? 1)) reinforcedCount++
+      continue
+    }
+    const prev = prevWindowAutoPet.find(
+      (p) => p.id === m.id || p.text === m.text || bigramCosineSimilarity(m.text, p.text) >= 0.72
+    )
+    if (!prev) {
+      addedCount++
+    } else if ((m.reinforcements ?? 1) > (prev.reinforcements ?? 1)) {
+      reinforcedCount++
+    }
+  }
+
+  return { memories: finalMemories, addedCount, reinforcedCount }
 }
 
 export {

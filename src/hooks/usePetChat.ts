@@ -541,6 +541,8 @@ export function usePetChat({
         ].slice(-120),
       }))
 
+      const consumedTouchHint = snap.pet.pendingTouchHint
+
       try {
         const res = await generateProactivePetOpener({
           settings: snap.settings,
@@ -560,9 +562,17 @@ export function usePetChat({
             const finishedAt = Date.now()
             const nextHistory = { ...(prev.resonance?.proactiveHistory ?? {}) }
             for (const aid of evalRes.firedAtomIds) nextHistory[aid] = finishedAt
+            const shouldClearTouchHint =
+              isLast &&
+              Boolean(consumedTouchHint) &&
+              prev.pet.pendingTouchHint === consumedTouchHint
             return {
               ...prev,
-              pet: { ...prev.pet, activeExpression: expr },
+              pet: {
+                ...prev.pet,
+                activeExpression: expr,
+                ...(shouldClearTouchHint ? { pendingTouchHint: null } : {}),
+              },
               ...(isLast
                 ? {
                     resonance: {
