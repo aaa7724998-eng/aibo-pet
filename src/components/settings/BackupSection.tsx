@@ -2,12 +2,18 @@ import { Download, Upload } from 'lucide-react'
 import { useRef } from 'react'
 
 interface Props {
+  developerMode?: boolean
   onExportBackup: () => void
   onExportTraining?: () => void
   onImportBackup: (jsonText: string) => void
 }
 
-export function BackupSection({ onExportBackup, onExportTraining, onImportBackup }: Props) {
+export function BackupSection({
+  developerMode = false,
+  onExportBackup,
+  onExportTraining,
+  onImportBackup,
+}: Props) {
   const importRef = useRef<HTMLInputElement>(null)
 
   const handleImportFile = async (file: File | null) => {
@@ -22,7 +28,7 @@ export function BackupSection({ onExportBackup, onExportTraining, onImportBackup
 
   return (
     <div className="field-group">
-      <span className="field-label">備份與還原（IndexedDB 本機儲存）</span>
+      <span className="field-label">備份與還原（本機安全儲存）</span>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <button
           type="button"
@@ -32,7 +38,7 @@ export function BackupSection({ onExportBackup, onExportTraining, onImportBackup
         >
           <Download size={14} /> 匯出備份 JSON
         </button>
-        {onExportTraining && (
+        {developerMode && onExportTraining && (
           <button
             type="button"
             className="btn-secondary"
@@ -58,7 +64,11 @@ export function BackupSection({ onExportBackup, onExportTraining, onImportBackup
           onChange={(e) => void handleImportFile(e.target.files?.[0] ?? null)}
         />
       </div>
-      <span className="field-hint">匯出時會自動移除 API Key，安全換機不外洩。微調資料依 ★滿意／🛠待精修 標記，可搭配 Unsloth QLoRA 使用。</span>
+      <span className="field-hint">
+        {developerMode
+          ? '匯出時會自動移除 API Key，安全換機不外洩。微調資料依 ★滿意／🛠待精修 標記，可搭配 Unsloth QLoRA 使用。'
+          : '匯出時會包含全部聊天紀錄、記憶與手帳，並自動移除 API Key，安心換機不外洩。'}
+      </span>
     </div>
   )
 }

@@ -43,6 +43,7 @@ export const DEFAULT_SETTINGS: PetSettings = {
   notificationsEnabled: true,
   autoDiaryEnabled: true,
   theme: 'system',
+  developerMode: false,
 }
 
 export function getActiveModelId(settings: PetSettings): string {

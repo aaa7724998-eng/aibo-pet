@@ -22,6 +22,7 @@ import {
 } from '../services/promptBuilder'
 import { inferExpressionFromReply } from '../services/replyParser'
 import { evaluateProactiveEmergence, resonateWithTurn } from '../services/resonanceField'
+import { upsertChatTurnAsync } from '../services/storage'
 import { runExecutiveSidecar } from '../services/tools/executiveSidecar'
 import type { ToolActionHandlers } from '../services/tools/types'
 import { speakPetText, stopPetSpeech, subscribeLipSync } from '../services/ttsService'
@@ -94,6 +95,12 @@ export function usePetChat({
         const target = prev.turns.find((t) => t.id === turnId)
         if (!target) return prev
         const nextLiked = !target.liked
+        const updatedTurn: ChatTurn = {
+          ...target,
+          liked: nextLiked,
+          needsFix: nextLiked ? false : target.needsFix,
+        }
+        void upsertChatTurnAsync(updatedTurn)
         let nextMemories = prev.memories
         if (nextLiked && target.role === 'assistant' && !target.isError && !target.isPending) {
           const petRes = ingestPetReplyMathMemory({
@@ -114,9 +121,7 @@ export function usePetChat({
         return {
           ...prev,
           memories: nextMemories,
-          turns: prev.turns.map((t) =>
-            t.id === turnId ? { ...t, liked: nextLiked, needsFix: nextLiked ? false : t.needsFix } : t
-          ),
+          turns: prev.turns.map((t) => (t.id === turnId ? updatedTurn : t)),
         }
       })
     },
@@ -129,12 +134,16 @@ export function usePetChat({
         const target = prev.turns.find((t) => t.id === turnId)
         if (!target) return prev
         const nextFix = !target.needsFix
+        const updatedTurn: ChatTurn = {
+          ...target,
+          needsFix: nextFix,
+          liked: nextFix ? false : target.liked,
+        }
+        void upsertChatTurnAsync(updatedTurn)
         if (nextFix) showToast('🛠 已標記待精修（只用於匯出微調資料，不影響對話）')
         return {
           ...prev,
-          turns: prev.turns.map((t) =>
-            t.id === turnId ? { ...t, needsFix: nextFix, liked: nextFix ? false : t.liked } : t
-          ),
+          turns: prev.turns.map((t) => (t.id === turnId ? updatedTurn : t)),
         }
       })
     },
@@ -190,6 +199,7 @@ export function usePetChat({
       const turnsForModel = [...snap.turns, userTurn]
 
       const todayKey = getDateKeyForTimestamp(now)
+      void upsertChatTurnAsync(userTurn)
       setState((prev) => ({
         ...prev,
         pet: {
@@ -309,9 +319,20 @@ export function usePetChat({
           }
           const isLast = i === bubbles.length - 1
           const visibleBubbles = bubbles.slice(0, i + 1)
+          const finishedAt = Date.now()
+
+          if (isLast) {
+            void upsertChatTurnAsync({
+              id: assistantId,
+              role: 'assistant',
+              bubbles: visibleBubbles,
+              createdAt: finishedAt,
+              isPending: false,
+              ...(exec.chips.length > 0 ? { toolChips: exec.chips } : {}),
+            })
+          }
 
           setState((prev) => {
-            const finishedAt = Date.now()
             const mentionedIds = isLast
               ? new Set(detectMentionedMemoryIds(fullReply, prev.memories))
               : null
@@ -388,40 +409,53 @@ export function usePetChat({
           let newlySavedName: string | undefined
           let savedMemText: string | undefined
           let reinforcedMemText: string | undefined
+          let petSelfAddedText: string | undefined
           const ingestedAt = Date.now()
           const latestSnap = stateRef.current
+          const autoMemoryOn = latestSnap.settings.backgroundMemory !== false
 
-          const mathRes = ingestTurnMathMemory({
-            userText: text,
-            previousPetPrompt,
-            queryVector: recall.queryVector,
-            turns: latestSnap.turns,
-            existingMemories: latestSnap.memories,
-            currentOwnerName: immediateNewName || latestSnap.pet.ownerName,
-            nowMs: ingestedAt,
-          })
+          let bondDelta = text.length >= 24 ? 2 : 1
+          let detectedOwnerName = immediateNewName
+          let updatedMemories = latestSnap.memories
 
-          const petSelfRes = ingestPetReplyMathMemory({
-            replyText: bubbles.join(' ||| '),
-            existingMemories: mathRes.memories,
-            nowMs: ingestedAt,
-          })
+          if (autoMemoryOn) {
+            const mathRes = ingestTurnMathMemory({
+              userText: text,
+              previousPetPrompt,
+              queryVector: recall.queryVector,
+              turns: latestSnap.turns,
+              existingMemories: latestSnap.memories,
+              currentOwnerName: immediateNewName || latestSnap.pet.ownerName,
+              nowMs: ingestedAt,
+            })
 
-          if (mathRes.addedMemory) savedMemText = mathRes.addedMemory.text
-          else if (mathRes.reinforcedMemory && (mathRes.reinforcedMemory.reinforcements ?? 1) === 2) {
-            reinforcedMemText = mathRes.reinforcedMemory.text
+            const petSelfRes = ingestPetReplyMathMemory({
+              replyText: bubbles.join(' ||| '),
+              existingMemories: mathRes.memories,
+              nowMs: ingestedAt,
+            })
+
+            bondDelta = mathRes.bondDelta
+            detectedOwnerName = mathRes.detectedOwnerName || immediateNewName
+            updatedMemories = petSelfRes.memories
+
+            if (mathRes.addedMemory) savedMemText = mathRes.addedMemory.text
+            else if (mathRes.reinforcedMemory && (mathRes.reinforcedMemory.reinforcements ?? 1) === 2) {
+              reinforcedMemText = mathRes.reinforcedMemory.text
+            }
+            if (petSelfRes.addedMemory) petSelfAddedText = petSelfRes.addedMemory.text
           }
 
           setState((prev) => {
             const beforeStage = getBondStage(prev.pet.bond)
-            const nextBond = prev.pet.bond + mathRes.bondDelta
+            const nextBond = prev.pet.bond + bondDelta
             const afterStage = getBondStage(nextBond)
             const leveledUp = afterStage.level > beforeStage.level
             if (leveledUp) {
               triggerLevelUpCelebration(prev.pet.name, afterStage.title)
             }
-            if (mathRes.detectedOwnerName && mathRes.detectedOwnerName !== prev.pet.ownerName) {
-              newlySavedName = mathRes.detectedOwnerName
+            if (detectedOwnerName && detectedOwnerName !== prev.pet.ownerName) {
+              newlySavedName = detectedOwnerName
             }
             const logDayKey = getDateKeyForTimestamp(ingestedAt)
             return {
@@ -429,9 +463,9 @@ export function usePetChat({
               pet: {
                 ...prev.pet,
                 bond: nextBond,
-                ownerName: mathRes.detectedOwnerName || prev.pet.ownerName,
+                ownerName: detectedOwnerName || prev.pet.ownerName,
               },
-              memories: petSelfRes.memories,
+              ...(autoMemoryOn ? { memories: updatedMemories } : {}),
               dailyLogs: leveledUp
                 ? updateDailyLogMap(prev.dailyLogs, logDayKey, (cur) => ({
                     ...cur,
@@ -444,11 +478,11 @@ export function usePetChat({
           if (newlySavedName) {
             showToast(`📝 ${snap.pet.name} 記住你的名字「${newlySavedName}」了`)
           } else if (savedMemText) {
-            showToast(`🧮 ${snap.pet.name} 悄悄記下：${savedMemText}`)
+            showToast(`📝 ${snap.pet.name} 悄悄記下：${savedMemText}`)
           } else if (reinforcedMemText) {
-            showToast(`🔗 ${snap.pet.name} 更牢記：${reinforcedMemText}`)
-          } else if (petSelfRes.addedMemory) {
-            showToast(`🐱 ${snap.pet.name} 記下自己的小念頭：${petSelfRes.addedMemory.text}`)
+            showToast(`✨ ${snap.pet.name} 更牢記：${reinforcedMemText}`)
+          } else if (petSelfAddedText) {
+            showToast(`🐱 ${snap.pet.name} 記下自己的小念頭：${petSelfAddedText}`)
           }
         } else if (images.length > 0) {
           applyBondGain(2)
@@ -499,16 +533,17 @@ export function usePetChat({
 
       setState((prev) => ({
         ...prev,
-        turns: prev.turns.map((t) =>
-          t.id === turnId
-            ? {
-                ...t,
-                toolChips: t.toolChips?.map((c) =>
-                  c.id === chipId ? { ...c, undone: true } : c
-                ),
-              }
-            : t
-        ),
+        turns: prev.turns.map((t) => {
+          if (t.id !== turnId) return t
+          const updatedTurn: ChatTurn = {
+            ...t,
+            toolChips: t.toolChips?.map((c) =>
+              c.id === chipId ? { ...c, undone: true } : c
+            ),
+          }
+          void upsertChatTurnAsync(updatedTurn)
+          return updatedTurn
+        }),
       }))
       showToast('↩️ 已撤銷剛剛的順手動作')
     },
@@ -538,7 +573,7 @@ export function usePetChat({
             isPending: true,
             isProactive: true,
           },
-        ].slice(-120),
+        ],
       }))
 
       const consumedTouchHint = snap.pet.pendingTouchHint
@@ -558,8 +593,18 @@ export function usePetChat({
           if (i > 0) await sleep(Math.min(850, Math.max(420, bubbles[i].length * 26)))
           const isLast = i === bubbles.length - 1
           const visible = bubbles.slice(0, i + 1)
+          const finishedAt = Date.now()
+          if (isLast) {
+            void upsertChatTurnAsync({
+              id: assistantId,
+              role: 'assistant',
+              bubbles: visible,
+              createdAt: finishedAt,
+              isPending: false,
+              isProactive: true,
+            })
+          }
           setState((prev) => {
-            const finishedAt = Date.now()
             const nextHistory = { ...(prev.resonance?.proactiveHistory ?? {}) }
             for (const aid of evalRes.firedAtomIds) nextHistory[aid] = finishedAt
             const shouldClearTouchHint =

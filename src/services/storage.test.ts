@@ -1,15 +1,23 @@
 import { describe, expect, it } from 'vitest'
 import {
+  base64ToBlob,
+  blobToBase64,
+  blobToDataUrl,
   collectMediaRefKeys,
+  collectTurnMediaRefKeys,
   createInitialPetState,
+  dataUrlToBlob,
   dehydrateStateMedia,
+  dehydrateTurnMedia,
   exportPetBackupJson,
   hydrateStateMedia,
+  hydrateTurnMedia,
+  MAX_STORED_TURNS,
   MEDIA_REF_PREFIX,
   parsePetBackupJson,
 } from './storage'
 
-describe('storage: IndexedDB v2 media separation & compatibility', () => {
+describe('storage: IndexedDB v3 media separation, Blob codec & turn capacity', () => {
   it('dehydrates chat photos and postcards into media map and deduplicates canonical previewUrl', () => {
     const state = createInitialPetState(1_700_000_000_000)
     const rawB64 = 'SGVsbG8gQWlibyBQaG90bw=='
@@ -66,7 +74,45 @@ describe('storage: IndexedDB v2 media separation & compatibility', () => {
     expect(restored.outing.postcards[0].imageDataUrl).toBe(postcardDataUrl)
   })
 
-  it('preserves legacy inline base64 images seamlessly during hydrate (v1 -> v2 migration)', () => {
+  it('round-trips Base64 and DataURL cleanly through binary Blob helpers', async () => {
+    const rawB64 = 'SGVsbG8gQWlibyBCbG9iIQ=='
+    const blob = base64ToBlob(rawB64, 'image/webp')
+    expect(blob).not.toBeNull()
+    expect(blob!.type).toBe('image/webp')
+    expect(await blobToBase64(blob!)).toBe(rawB64)
+
+    const dataUrl = `data:image/png;base64,${rawB64}`
+    const parsedBlob = dataUrlToBlob(dataUrl)
+    expect(parsedBlob).not.toBeNull()
+    expect(parsedBlob!.type).toBe('image/png')
+    expect(await blobToDataUrl(parsedBlob!)).toBe(dataUrl)
+  })
+
+  it('dehydrates and hydrates individual turns cleanly for O(1) chat_turns upserts', () => {
+    const rawB64 = 'VEVTVF9UVVJOX0lNRw=='
+    const turn = {
+      id: 'u_single',
+      role: 'user' as const,
+      bubbles: ['單則圖片'],
+      images: [
+        {
+          id: 'img_single',
+          mimeType: 'image/jpeg',
+          base64: rawB64,
+          previewUrl: `data:image/jpeg;base64,${rawB64}`,
+        },
+      ],
+      createdAt: 1_700_000_005_000,
+    }
+    const mediaMap = new Map<string, string>()
+    const light = dehydrateTurnMedia(turn, mediaMap)
+    expect(collectTurnMediaRefKeys([light])).toEqual(['img:img_single:b64'])
+    const restored = hydrateTurnMedia(light, mediaMap)
+    expect(restored.images?.[0].base64).toBe(rawB64)
+    expect(restored.images?.[0].previewUrl).toBe(`data:image/jpeg;base64,${rawB64}`)
+  })
+
+  it('preserves legacy inline base64 images seamlessly during hydrate (v1 -> v2 -> v3 migration)', () => {
     const legacy = createInitialPetState()
     legacy.turns = [
       {
@@ -88,6 +134,22 @@ describe('storage: IndexedDB v2 media separation & compatibility', () => {
     const hydrated = hydrateStateMedia(legacy, new Map())
     expect(hydrated.turns[0].images?.[0].base64).toBe('TEVHQUNZ')
     expect(hydrated.turns[0].images?.[0].previewUrl).toBe('data:image/png;base64,TEVHQUNZ')
+  })
+
+  it('retains long chat history beyond legacy 120-turn cap up to MAX_STORED_TURNS (2000)', () => {
+    expect(MAX_STORED_TURNS).toBe(2000)
+    const state = createInitialPetState()
+    state.turns = Array.from({ length: 300 }, (_, i) => ({
+      id: `t_${i}`,
+      role: i % 2 === 0 ? 'user' : 'assistant',
+      bubbles: [`第 ${i} 則訊息`],
+      createdAt: 1_700_000_000_000 + i * 1000,
+    }))
+    const json = exportPetBackupJson(state)
+    const restored = parsePetBackupJson(json, state.settings)
+    expect(restored.turns).toHaveLength(300)
+    expect(restored.turns[0].id).toBe('t_0')
+    expect(restored.turns[299].id).toBe('t_299')
   })
 
   it('exports full media in backup JSON while stripping API keys', () => {

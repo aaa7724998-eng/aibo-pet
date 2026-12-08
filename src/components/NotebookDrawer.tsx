@@ -25,6 +25,7 @@ interface NotebookDrawerProps {
   activeTab: NotebookTab
   onChangeTab: (tab: NotebookTab) => void
   hasApiKey: boolean
+  developerMode?: boolean
   onOpenSettings: () => void
   appState?: PetAppState
   pet: PetProfile
@@ -44,12 +45,12 @@ interface NotebookDrawerProps {
   onClose: () => void
   onUpdateOwnerName: (name: string) => void
   onUpdatePetName: (name: string) => void
-  onSetBond?: (bond: number) => void
   onAddMemory: (text: string, category?: MemoryCategory, subject?: MemorySubject) => void
   onDeleteMemory: (id: string) => void
   onToggleMemoryTier: (id: string) => void
   onBackfillVectors: () => void
   onConsolidateMemories?: () => void
+  onOrganizeMemories?: () => void
   onRebuildMathMemories?: (subject?: MemorySubject) => void
   onTriggerProactiveChat?: () => void
   onExportMarkdown: (filename: string, content: string) => void
@@ -73,6 +74,7 @@ export const NotebookDrawer = memo(function NotebookDrawer({
   activeTab: tab,
   onChangeTab: setTab,
   hasApiKey,
+  developerMode = false,
   onOpenSettings,
   appState,
   pet,
@@ -97,6 +99,7 @@ export const NotebookDrawer = memo(function NotebookDrawer({
   onToggleMemoryTier,
   onBackfillVectors,
   onConsolidateMemories,
+  onOrganizeMemories,
   onRebuildMathMemories,
   onTriggerProactiveChat,
   onExportMarkdown,
@@ -184,7 +187,7 @@ export const NotebookDrawer = memo(function NotebookDrawer({
             className={`care-tab-btn ${tab === 'memory' ? 'active' : ''}`}
             onClick={() => handleSwitchTab('memory')}
           >
-            <Heart size={13} /> 海馬迴
+            <Heart size={13} /> {developerMode ? '海馬迴' : '記憶'}
           </button>
           <button
             type="button"
@@ -202,6 +205,7 @@ export const NotebookDrawer = memo(function NotebookDrawer({
           {tab === 'memory' && (
             <MemoryTab
               appState={appState}
+              developerMode={developerMode}
               pet={pet}
               memories={memories}
               diary={diary}
@@ -222,6 +226,7 @@ export const NotebookDrawer = memo(function NotebookDrawer({
               onToggleMemoryTier={onToggleMemoryTier}
               onBackfillVectors={onBackfillVectors}
               onConsolidateMemories={onConsolidateMemories}
+              onOrganizeMemories={onOrganizeMemories}
               onRebuildMathMemories={onRebuildMathMemories}
               onTriggerProactiveChat={onTriggerProactiveChat}
               onExportMarkdown={onExportMarkdown}

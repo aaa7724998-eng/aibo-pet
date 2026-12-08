@@ -100,17 +100,20 @@ export function SettingsModal({
           <AppearanceSection settings={settings} onUpdateSettings={onUpdateSettings} />
 
           <BackupSection
+            developerMode={Boolean(settings.developerMode)}
             onExportBackup={onExportBackup}
             onExportTraining={onExportTraining}
             onImportBackup={onImportBackup}
           />
 
-          <PromptViewerSection
-            show={showPrompt}
-            onToggle={() => setShowPrompt((v) => !v)}
-            pet={pet}
-            memories={memories}
-          />
+          {settings.developerMode && (
+            <PromptViewerSection
+              show={showPrompt}
+              onToggle={() => setShowPrompt((v) => !v)}
+              pet={pet}
+              memories={memories}
+            />
+          )}
 
           <DangerZone onClearChat={onClearChat} onResetAll={onResetAll} />
         </div>

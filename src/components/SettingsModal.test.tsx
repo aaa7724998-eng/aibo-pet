@@ -7,7 +7,7 @@ import { SettingsModal } from './SettingsModal'
 
 afterEach(cleanup)
 
-function renderModal(open: boolean, withTraining = true) {
+function renderModal(open: boolean, withTraining = true, developerMode = false) {
   const spies = {
     onExportBackup: vi.fn(),
     onExportTraining: vi.fn(),
@@ -16,7 +16,7 @@ function renderModal(open: boolean, withTraining = true) {
   const utils = render(
     <SettingsModal
       open={open}
-      settings={{ ...DEFAULT_SETTINGS }}
+      settings={{ ...DEFAULT_SETTINGS, developerMode }}
       pet={pet}
       memories={[]}
       onClose={vi.fn()}
@@ -38,17 +38,23 @@ describe('SettingsModal', () => {
     expect(container.firstChild).toBeNull()
   })
 
-  it('fires export backup and export training callbacks', () => {
-    const { spies } = renderModal(true)
+  it('fires export backup and hides Alpaca/Prompt developer controls by default', () => {
+    const { spies } = renderModal(true, true, false)
     expect(screen.getByRole('dialog', { name: '設定' })).toBeTruthy()
     fireEvent.click(screen.getByText(/匯出備份 JSON/))
-    fireEvent.click(screen.getByText(/匯出微調資料/))
     expect(spies.onExportBackup).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText(/匯出微調資料/)).toBeNull()
+    expect(screen.queryByText(/檢視系統提示詞/)).toBeNull()
+  })
+
+  it('fires export training callback when developerMode is enabled', () => {
+    const { spies } = renderModal(true, true, true)
+    fireEvent.click(screen.getByText(/匯出微調資料/))
     expect(spies.onExportTraining).toHaveBeenCalledTimes(1)
   })
 
-  it('hides the training export button when callback is omitted', () => {
-    renderModal(true, false)
+  it('hides the training export button when callback is omitted even in developerMode', () => {
+    renderModal(true, false, true)
     expect(screen.queryByText(/匯出微調資料/)).toBeNull()
   })
 })

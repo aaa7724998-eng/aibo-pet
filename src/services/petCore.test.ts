@@ -1111,6 +1111,67 @@ describe('Naturalness-First Context Engine (Time, Location, Weather, Care, Sidec
     expect(enriched).toContain('2026-12-05')
     expect(enriched).toContain('台北市大安區')
   })
+
+  it('skips remote embedding ONLY on pure phatic greetings/acks so semantic tool routing never loses accuracy', async () => {
+    const { isPurePhaticUtterance } = await import('./hippocampus')
+
+    // Pure phatic -> safely skip remote embedding
+    expect(isPurePhaticUtterance('早安')).toBe(true)
+    expect(isPurePhaticUtterance('晚安～')).toBe(true)
+    expect(isPurePhaticUtterance('嗯嗯')).toBe(true)
+    expect(isPurePhaticUtterance('哈哈哈')).toBe(true)
+    expect(isPurePhaticUtterance('好喔！')).toBe(true)
+    expect(isPurePhaticUtterance('ok')).toBe(true)
+
+    // Implicit tool triggers / emotions / questions -> NEVER skipped
+    expect(isPurePhaticUtterance('肚子快餓扁了')).toBe(false)
+    expect(isPurePhaticUtterance('口乾死了')).toBe(false)
+    expect(isPurePhaticUtterance('明天會不會下雨')).toBe(false)
+    expect(isPurePhaticUtterance('好累想睡')).toBe(false)
+    expect(isPurePhaticUtterance('剛喝一杯拿鐵')).toBe(false)
+    expect(isPurePhaticUtterance('早安，今天台北冷嗎')).toBe(false)
+  })
+
+  it('enforces prompt budget guard on heavy turns while preserving subconscious tool results and search facts intact', () => {
+    const state = createInitialPetState()
+    state.pet.ownerName = '阿哲'
+    const now = new Date('2026-12-06T20:00:00')
+    const longCore = [
+      { id: 'c1', text: '對方平常喜歡在下雨天的咖啡廳角落寫程式，常點無糖燕麥拿鐵', createdAt: 1, source: 'manual' as const, tier: 'core' as const },
+      { id: 'c2', text: '對方最近在準備年底的大專案發表會，偶爾會加班到很晚', createdAt: 2, source: 'manual' as const, tier: 'core' as const },
+    ]
+    const longRecalled = [
+      { id: 'r1', text: '上週去大安森林公園散步的時候遇到一隻橘貓蹭褲腳', createdAt: 3, source: 'auto' as const },
+      { id: 'r2', text: '說好週末天氣好的話要一起去河濱騎腳踏車看夕陽', createdAt: 4, source: 'auto' as const },
+    ]
+    const longPetMemories = [
+      { id: 'p1', text: '最愛吃草莓大福配溫熱的麥茶，下雨天會特別想窩在窗邊', createdAt: 5, source: 'auto' as const, subject: 'pet' as const },
+      { id: 'p2', text: '答應對方等他忙完專案要一起慶祝吃頓好吃的拉麵', createdAt: 6, source: 'auto' as const, subject: 'pet' as const },
+      { id: 'p3', text: '每次聽到爵士樂就會忍不住跟著節奏輕輕晃尾巴', createdAt: 7, source: 'auto' as const, subject: 'pet' as const },
+    ]
+    const toolNote = '剛順手幫對方記了喝水 350ml（今日共 1400ml），並已開始 25 分鐘專注番茄鐘'
+
+    const prompt = buildPetSystemPrompt({
+      pet: state.pet,
+      memories: [...longCore, ...longRecalled, ...longPetMemories],
+      coreMemories: longCore,
+      recalledMemories: longRecalled,
+      wovenMemoryHints: [
+        '願望瓶還寫著「想一起去看海邊夕陽」',
+        '昨天手帳寫到窗外風很涼想喝熱可可',
+      ],
+      extraContext: '這陣子已專注 4 輪（100m），今天喝水還差一點，剛結束一場五子棋小勝',
+      subconsciousNote: toolNote,
+      weatherHint: '台北市大安區 陰雨 17°C',
+      sleepHint: '昨晚睡了 6.2h，深眠偏少',
+      now,
+    })
+
+    // Non-search prompt stays tightly bounded AND preserves tool results 100%
+    expect(prompt.length).toBeLessThanOrEqual(960)
+    expect(prompt).toContain(toolNote)
+  })
 })
+
 
 

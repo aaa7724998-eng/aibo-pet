@@ -1,7 +1,6 @@
 import { useCallback } from 'react'
 import type { MainAppTab } from '../components/BottomDock'
-import { getBondStage } from '../services/bondStages'
-import type { ChatImage, PostcardItem } from '../types/pet'
+import type { ChatImage, MemorySubject, PostcardItem } from '../types/pet'
 import type { useDiary } from './useDiary'
 import type { useOutingAndGps } from './useOutingAndGps'
 import type { usePetChat } from './usePetChat'
@@ -29,12 +28,21 @@ export function useAppCallbacks({
   diary,
   switchMainTab,
 }: UseAppCallbacksArgs) {
-  const { setState, showToast } = store
+  const {
+    setState,
+    handleBackfillVectors,
+    handleExportMarkdown,
+    handleCopyText,
+    handleArchiveOldTurns,
+    handleConsolidateMemories,
+    handleOrganizeMemories,
+    handleRebuildMathMemories,
+    handleLoadOlderTurns,
+  } = store
   const { finishActiveTrip, handleSavePostcard } = outing
   const { handleWriteDiary } = diary
   const { handleSend } = chat
   const { handleLogWater, handleRefreshWeatherGps, handleSelectCity, handleSyncHealthSleep } = care
-  const { handleBackfillVectors, handleExportMarkdown, handleCopyText } = store
 
   const onSendChat = useCallback(
     (text: string, imgs: ChatImage[], search: boolean) => {
@@ -91,18 +99,32 @@ export function useAppCallbacks({
     [setState]
   )
 
-  const onSetBond = useCallback(
-    (bond: number) => {
-      setState((prev) => ({ ...prev, pet: { ...prev.pet, bond } }))
-      const nextStage = getBondStage(bond)
-      showToast(`已切換到「Lv.${nextStage.level} ${nextStage.title}」體驗`)
-    },
-    [setState, showToast]
-  )
-
   const onBackfillVectors = useCallback(() => {
     void handleBackfillVectors()
   }, [handleBackfillVectors])
+
+  const onConsolidateMemories = useCallback(() => {
+    void handleConsolidateMemories(true)
+  }, [handleConsolidateMemories])
+
+  const onOrganizeMemories = useCallback(() => {
+    void handleOrganizeMemories()
+  }, [handleOrganizeMemories])
+
+  const onRebuildMathMemories = useCallback(
+    (subject?: MemorySubject) => {
+      void handleRebuildMathMemories(subject)
+    },
+    [handleRebuildMathMemories]
+  )
+
+  const onArchiveOldTurns = useCallback(() => {
+    void handleArchiveOldTurns(20)
+  }, [handleArchiveOldTurns])
+
+  const onLoadOlderTurns = useCallback(() => {
+    void handleLoadOlderTurns()
+  }, [handleLoadOlderTurns])
 
   const onExportMarkdown = useCallback(
     (fn: string, md: string) => {
@@ -139,8 +161,12 @@ export function useAppCallbacks({
     onDiscussInChat,
     onUpdateOwnerName,
     onUpdatePetName,
-    onSetBond,
     onBackfillVectors,
+    onConsolidateMemories,
+    onOrganizeMemories,
+    onRebuildMathMemories,
+    onArchiveOldTurns,
+    onLoadOlderTurns,
     onExportMarkdown,
     onCopyText,
     onWriteDiary,

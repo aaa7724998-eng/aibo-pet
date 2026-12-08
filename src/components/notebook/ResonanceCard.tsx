@@ -5,6 +5,7 @@ import type { PetAppState } from '../../types/pet'
 
 interface ResonanceCardProps {
   appState: PetAppState
+  developerMode?: boolean
   onTriggerProactiveChat?: () => void
 }
 
@@ -27,7 +28,11 @@ const KIND_BADGE: Record<string, string> = {
   desire: '💭 小念頭',
 }
 
-export function ResonanceCard({ appState, onTriggerProactiveChat }: ResonanceCardProps) {
+export function ResonanceCard({
+  appState,
+  developerMode = false,
+  onTriggerProactiveChat,
+}: ResonanceCardProps) {
   const emergence = useMemo(
     () => evaluateProactiveEmergence({ state: appState }),
     [appState]
@@ -38,7 +43,7 @@ export function ResonanceCard({ appState, onTriggerProactiveChat }: ResonanceCar
   const thresholdPct = Math.round(emergence.threshold * 100)
 
   const statusText = emergence.shouldFire
-    ? '靈感已達門檻，隨時會主動找你聊'
+    ? '心裡正冒出一個小念頭，隨時想找你聊幾句'
     : emergence.blockedReason === 'waiting_for_user_reply'
       ? '上次主動開話題還沒收到回覆，安靜等你中'
       : emergence.blockedReason === 'global_cooldown'
@@ -46,6 +51,44 @@ export function ResonanceCard({ appState, onTriggerProactiveChat }: ResonanceCar
         : emergence.blockedReason === 'too_recent_chat'
           ? '剛剛才聊完，乖乖在旁邊趴著'
           : '目前沒有特別迫切的念頭，安靜陪伴中'
+
+  if (!developerMode) {
+    return (
+      <div
+        className="field-group"
+        style={{
+          padding: '12px 13px',
+          borderRadius: 14,
+          background: 'var(--bg-card)',
+          border: '1px solid var(--border-soft)',
+        }}
+      >
+        <div className="field-label" style={{ margin: 0 }}>
+          ✨ {appState.pet.name} 此刻的小狀態
+        </div>
+        <div className="field-hint" style={{ marginTop: 4 }}>
+          {statusText}
+        </div>
+        {onTriggerProactiveChat && emergence.topAtoms.length > 0 && (
+          <button
+            type="button"
+            className="btn-secondary"
+            style={{
+              marginTop: 10,
+              fontSize: 12,
+              padding: '6px 10px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+            }}
+            onClick={onTriggerProactiveChat}
+          >
+            <Sparkles size={13} /> 讓她主動找你聊幾句
+          </button>
+        )}
+      </div>
+    )
+  }
 
   return (
     <div

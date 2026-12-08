@@ -1,4 +1,4 @@
-const CACHE_NAME = 'aibo-pet-static-v3'
+const CACHE_NAME = 'aibo-pet-static-v4'
 const PRECACHE_URLS = [
   './',
   './index.html',

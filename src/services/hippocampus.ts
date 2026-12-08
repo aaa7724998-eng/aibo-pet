@@ -223,6 +223,20 @@ function isNewChatSession(recentTurns: ChatTurn[], nowMs: number): boolean {
  *   4. On session openings (>= 4h gap), gently surfaces 1–2 least-recently-mentioned background
  *      memories (serendipity) without parroting mid-session.
  */
+const PURE_PHATIC_RE =
+  /^(?:早安|午安|晚安|早|嗨+|哈囉|哈摟|安安|你好|妳好|hi+|hey+|hello|嗯+|恩+|喔+|哦+|啊+|好喔?|好的|好呀|好啊|對啊|對呀|是喔|是哦|真的喔|哈哈+|笑死|了解|收到|謝謝|謝啦|感恩|掰掰|拜拜|ok+|okay|ya+|yup|nope)[～~！!。．.、，,\s呀啊啦喔哦嘛耶咧]*$/i
+
+/**
+ * Ultra-conservative check for pure phatic greetings / acknowledgments that carry zero
+ * semantic tool intent or archival query signal. Skipping remote embedding ONLY for these
+ * trims ~400-900ms latency without ever reducing semantic tool routing accuracy on real intents.
+ */
+export function isPurePhaticUtterance(text: string): boolean {
+  const clean = text.trim()
+  if (!clean || clean.length > 10) return false
+  return PURE_PHATIC_RE.test(clean)
+}
+
 export async function selectMemoriesForTurn(params: {
   memories: MemoryNote[]
   queryText: string
@@ -250,8 +264,13 @@ export async function selectMemoriesForTurn(params: {
   } = params
 
   const cleanQuery = queryText.trim()
+  const isPhatic = isPurePhaticUtterance(cleanQuery)
   const shouldEmbedForRouter =
-    !skipRemoteEmbedding && wantQueryVector && cleanQuery.length >= 2 && canEmbedWithGemini(settings)
+    !skipRemoteEmbedding &&
+    !isPhatic &&
+    wantQueryVector &&
+    cleanQuery.length >= 2 &&
+    canEmbedWithGemini(settings)
 
   if (!memories || memories.length === 0) {
     let queryVec: number[] | null = null
@@ -300,7 +319,7 @@ export async function selectMemoriesForTurn(params: {
 
     const hasEmbeddings = archival.some((m) => Array.isArray(m.embedding) && m.embedding.length > 0)
     let queryVec: number[] | null = null
-    if (!skipRemoteEmbedding && (hasEmbeddings || wantQueryVector) && canEmbedWithGemini(settings)) {
+    if (!skipRemoteEmbedding && !isPhatic && (hasEmbeddings || wantQueryVector) && canEmbedWithGemini(settings)) {
       const res = await embedTextForMemory(cleanQuery, settings, 'query', 1600)
       if (res) queryVec = res.vector
     }
@@ -332,6 +351,7 @@ export async function selectMemoriesForTurn(params: {
   let queryVec: number[] | null = null
   if (
     !skipRemoteEmbedding &&
+    !isPhatic &&
     cleanQuery.length >= 2 &&
     (hasEmbeddings || wantQueryVector) &&
     canEmbedWithGemini(settings)

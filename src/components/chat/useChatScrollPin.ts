@@ -18,6 +18,12 @@ export function useChatScrollPin(deps: {
   const isNearBottomRef = useRef(true)
   const suppressAutoPinRef = useRef(false)
   const composerFocusedRef = useRef(false)
+  const pendingPrependRef = useRef<{
+    prevHeight: number
+    prevTop: number
+    prevTurnCount: number
+  } | null>(null)
+  const prependFallbackTimerRef = useRef<number | null>(null)
   const [showScrollBottom, setShowScrollBottom] = useState(false)
 
   const pinBottomNow = useCallback((smooth = false) => {
@@ -44,6 +50,7 @@ export function useChatScrollPin(deps: {
   }, [pinBottomNow])
 
   const forcePinBottom = useCallback(() => {
+    pendingPrependRef.current = null
     isNearBottomRef.current = true
     suppressAutoPinRef.current = false
     setShowScrollBottom(false)
@@ -88,8 +95,27 @@ export function useChatScrollPin(deps: {
     pinBottomNow(false)
   }, [pinBottomNow])
 
-  // New turns / streaming bubbles / photo previews: keep pinned if user was near bottom
+  // New turns / streaming bubbles / photo previews — or restore anchor after sync/async prepend
   useEffect(() => {
+    const anchor = pendingPrependRef.current
+    if (anchor && turnCount > anchor.prevTurnCount) {
+      pendingPrependRef.current = null
+      if (prependFallbackTimerRef.current !== null) {
+        window.clearTimeout(prependFallbackTimerRef.current)
+        prependFallbackTimerRef.current = null
+      }
+      const el = scrollRef.current
+      if (el) {
+        el.scrollTop = anchor.prevTop + Math.max(0, el.scrollHeight - anchor.prevHeight)
+      }
+      window.requestAnimationFrame(() => {
+        if (el) {
+          el.scrollTop = anchor.prevTop + Math.max(0, el.scrollHeight - anchor.prevHeight)
+        }
+        suppressAutoPinRef.current = false
+      })
+      return
+    }
     if (suppressAutoPinRef.current) return
     if (isNearBottomRef.current || isReplying) {
       pinBottomNow(false)
@@ -137,6 +163,9 @@ export function useChatScrollPin(deps: {
       window.removeEventListener('resize', syncViewport)
       delete document.documentElement.dataset.keyboard
       document.documentElement.style.removeProperty('--app-vh')
+      if (prependFallbackTimerRef.current !== null) {
+        window.clearTimeout(prependFallbackTimerRef.current)
+      }
     }
   }, [pinBottomAfterLayout])
 
@@ -153,26 +182,33 @@ export function useChatScrollPin(deps: {
     return () => observer.disconnect()
   }, [pinBottomNow])
 
-  // Preserves exact reading scroll position when loading older turns at the top
-  const preserveScrollOnPrepend = useCallback((prependFn: () => void) => {
-    const el = scrollRef.current
-    if (!el) {
-      prependFn()
-      return
-    }
-    const prevHeight = el.scrollHeight
-    const prevTop = el.scrollTop
-    suppressAutoPinRef.current = true
-    isNearBottomRef.current = false
-    prependFn()
-    window.requestAnimationFrame(() => {
-      const nextHeight = el.scrollHeight
-      el.scrollTop = prevTop + Math.max(0, nextHeight - prevHeight)
-      window.requestAnimationFrame(() => {
+  // Preserves exact reading scroll position when loading older turns at the top (sync or async IDB)
+  const preserveScrollOnPrepend = useCallback(
+    (prependFn: () => void) => {
+      const el = scrollRef.current
+      if (!el) {
+        prependFn()
+        return
+      }
+      pendingPrependRef.current = {
+        prevHeight: el.scrollHeight,
+        prevTop: el.scrollTop,
+        prevTurnCount: turnCount,
+      }
+      suppressAutoPinRef.current = true
+      isNearBottomRef.current = false
+      if (prependFallbackTimerRef.current !== null) {
+        window.clearTimeout(prependFallbackTimerRef.current)
+      }
+      prependFallbackTimerRef.current = window.setTimeout(() => {
+        pendingPrependRef.current = null
         suppressAutoPinRef.current = false
-      })
-    })
-  }, [])
+        prependFallbackTimerRef.current = null
+      }, 2000)
+      prependFn()
+    },
+    [turnCount]
+  )
 
   const handleMediaLoaded = useCallback(() => {
     if (isNearBottomRef.current && !suppressAutoPinRef.current) {

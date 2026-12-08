@@ -27,8 +27,8 @@ export function BehaviorSection({ settings, onUpdateSettings }: Props) {
 
       <div className="toggle-row">
         <div>
-          <div className="field-label">背景靜默記住小事（含語義向量）</div>
-          <div className="field-hint">聊完後才在背景更新小本本，不干擾主對話語氣</div>
+          <div className="field-label">自動從對話記住小事（本機 0 API）</div>
+          <div className="field-hint">聊完後在背景整理小本本，不干擾主對話語氣也不耗額度</div>
         </div>
         <input
           type="checkbox"
@@ -86,7 +86,7 @@ export function VoiceSection({ settings, onUpdateSettings }: Props) {
   )
 }
 
-/** Live2D toggle + theme select. */
+/** Live2D toggle + theme select + developer mode toggle. */
 export function AppearanceSection({ settings, onUpdateSettings }: Props) {
   return (
     <>
@@ -116,6 +116,18 @@ export function AppearanceSection({ settings, onUpdateSettings }: Props) {
           <option value="light">暖日米白</option>
           <option value="dark">深夜檯燈</option>
         </select>
+      </div>
+
+      <div className="toggle-row">
+        <div>
+          <div className="field-label">開發者與實驗工具</div>
+          <div className="field-hint">顯示系統提示詞、微調匯出、待精修標記與 8 維數值等進階工具</div>
+        </div>
+        <input
+          type="checkbox"
+          checked={Boolean(settings.developerMode)}
+          onChange={(e) => onUpdateSettings({ developerMode: e.target.checked })}
+        />
       </div>
     </>
   )

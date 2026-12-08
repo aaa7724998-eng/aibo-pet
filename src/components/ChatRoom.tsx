@@ -38,8 +38,12 @@ interface ChatRoomProps {
   isSearching: boolean
   hasApiKey: boolean
   ttsEnabled: boolean
+  developerMode?: boolean
+  olderTurnsCount?: number
+  isLoadingOlderTurns?: boolean
   speakingTurnId: string | null
   onSend: (text: string, images: ChatImage[], forceSearch: boolean) => void
+  onLoadOlderTurns?: () => void
   onSpeakTurn: (turnId: string, text: string) => void
   onStopSpeech: () => void
   onToggleLikeTurn: (turnId: string) => void
@@ -83,8 +87,12 @@ export const ChatRoom = memo(function ChatRoom({
   isSearching,
   hasApiKey,
   ttsEnabled,
+  developerMode = false,
+  olderTurnsCount = 0,
+  isLoadingOlderTurns = false,
   speakingTurnId,
   onSend,
+  onLoadOlderTurns,
   onSpeakTurn,
   onStopSpeech,
   onToggleLikeTurn,
@@ -135,6 +143,8 @@ export const ChatRoom = memo(function ChatRoom({
   }, [filteredTurns, isFiltering, visibleCount])
 
   const hiddenCount = isFiltering ? 0 : Math.max(0, filteredTurns.length - displayedTurns.length)
+  const totalHiddenCount = isFiltering ? 0 : hiddenCount + Math.max(0, olderTurnsCount)
+  const totalStoredTurns = turns.length + Math.max(0, olderTurnsCount)
   const lastTurn = displayedTurns[displayedTurns.length - 1]
   const lastTurnKey = lastTurn
     ? `${lastTurn.id}:${lastTurn.bubbles.length}:${lastTurn.isPending ? 1 : 0}:${lastTurn.toolChips?.length ?? 0}`
@@ -156,6 +166,19 @@ export const ChatRoom = memo(function ChatRoom({
     isReplying,
     pendingImageCount: pendingImages.length,
   })
+
+  const handleLoadOlderClick = () => {
+    if (hiddenCount > 0) {
+      preserveScrollOnPrepend(() => setVisibleCount((prev) => prev + LOAD_MORE_STEP))
+      return
+    }
+    if (olderTurnsCount > 0 && onLoadOlderTurns && !isLoadingOlderTurns) {
+      preserveScrollOnPrepend(() => {
+        setVisibleCount((prev) => prev + 50)
+        onLoadOlderTurns()
+      })
+    }
+  }
 
   const handlePickFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return
@@ -220,7 +243,7 @@ export const ChatRoom = memo(function ChatRoom({
         </button>
 
         <div className="chat-header-actions">
-          {(turns.length > 0 || archives.length > 0) && (
+          {(totalStoredTurns > 0 || archives.length > 0) && (
             <button
               type="button"
               className={`room-icon-orb ${toolsOpen || isFiltering ? 'attention' : ''}`}
@@ -264,7 +287,7 @@ export const ChatRoom = memo(function ChatRoom({
         onChangeQuery={setHistoryQuery}
         filter={historyFilter}
         onChangeFilter={setHistoryFilter}
-        totalTurns={turns.length}
+        totalTurns={totalStoredTurns}
         archives={archives}
         onArchiveOldTurns={onArchiveOldTurns}
         onClose={() => setToolsOpen(false)}
@@ -281,22 +304,21 @@ export const ChatRoom = memo(function ChatRoom({
 
       <div className="chat-scroll-shell">
         <div ref={scrollRef} className="chat-scroll" onScroll={handleScroll}>
-          {(hiddenCount > 0 || (onArchiveOldTurns && turns.length >= 60 && !isFiltering)) && (
+          {(totalHiddenCount > 0 || (onArchiveOldTurns && totalStoredTurns >= 60 && !isFiltering)) && (
             <div className="chat-load-older-wrap">
-              {hiddenCount > 0 && (
+              {totalHiddenCount > 0 && (
                 <button
                   type="button"
                   className="chat-load-older-btn"
-                  onClick={() =>
-                    preserveScrollOnPrepend(() =>
-                      setVisibleCount((prev) => prev + LOAD_MORE_STEP)
-                    )
-                  }
+                  disabled={isLoadingOlderTurns}
+                  onClick={handleLoadOlderClick}
                 >
-                  ⬆️ 載入更早的對話（還有 {hiddenCount} 則）
+                  {isLoadingOlderTurns
+                    ? '⏳ 載入更早的對話中…'
+                    : `⬆️ 載入更早的對話（還有 ${totalHiddenCount} 則）`}
                 </button>
               )}
-              {onArchiveOldTurns && turns.length >= 60 && !isFiltering && (
+              {onArchiveOldTurns && totalStoredTurns >= 60 && !isFiltering && (
                 <button
                   type="button"
                   className="chat-archive-nudge"
@@ -444,20 +466,24 @@ export const ChatRoom = memo(function ChatRoom({
                             <Star size={12} fill={turn.liked ? 'currentColor' : 'none'} />
                           </button>
                         )}
-                        {turn.role === 'assistant' && !turn.isError && spokenFull.trim() && onToggleFixTurn && (
-                          <button
-                            type="button"
-                            className={`quiet-tts-btn ${turn.needsFix ? 'speaking' : ''}`}
-                            onClick={() => {
-                              void hapticLight()
-                              onToggleFixTurn(turn.id)
-                            }}
-                            aria-label={turn.needsFix ? '取消待精修標記' : '標記這句待精修'}
-                            title={turn.needsFix ? '已標記待精修（僅用於匯出微調資料）' : '這句不太自然？標記待精修（僅用於匯出微調資料）'}
-                          >
-                            <Wrench size={12} />
-                          </button>
-                        )}
+                        {developerMode &&
+                          turn.role === 'assistant' &&
+                          !turn.isError &&
+                          spokenFull.trim() &&
+                          onToggleFixTurn && (
+                            <button
+                              type="button"
+                              className={`quiet-tts-btn ${turn.needsFix ? 'speaking' : ''}`}
+                              onClick={() => {
+                                void hapticLight()
+                                onToggleFixTurn(turn.id)
+                              }}
+                              aria-label={turn.needsFix ? '取消待精修標記' : '標記這句待精修'}
+                              title={turn.needsFix ? '已標記待精修（僅用於匯出微調資料）' : '這句不太自然？標記待精修（僅用於匯出微調資料）'}
+                            >
+                              <Wrench size={12} />
+                            </button>
+                          )}
                       </div>
                     )}
                   </div>

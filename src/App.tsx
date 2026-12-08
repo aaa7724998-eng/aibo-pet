@@ -1,4 +1,4 @@
-import { startTransition, Suspense, useCallback, useEffect, useState } from 'react'
+import { startTransition, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrivalPostcardLightbox } from './components/app/ArrivalPostcardLightbox'
 import { ToastBar } from './components/app/ToastBar'
 import { UpdateBanner } from './components/app/UpdateBanner'
@@ -155,11 +155,16 @@ export default function App() {
   }, [goChat, tryProactiveOpener])
 
   const hasKey = hasConfiguredKey(state.settings)
+  const isHomeVisible = activeTab === 'home'
+  const isDevMode = Boolean(state.settings.developerMode)
   const { unreadDiaryCount, unreadPostcardCount, totalUnreadJournal, likedTurns, lastChatSnippet } =
     useAppDerived(state)
-  const homeResonance = evaluateProactiveEmergence({ state })
-  const effectiveHomeWhisper =
-    store.whisper || (homeResonance.shouldFire ? homeResonance.homeWhisper : '')
+  const homeResonanceWhisper = useMemo(() => {
+    if (!isHomeVisible || store.whisper) return ''
+    const res = evaluateProactiveEmergence({ state })
+    return res.shouldFire ? res.homeWhisper : ''
+  }, [isHomeVisible, store.whisper, state])
+  const effectiveHomeWhisper = store.whisper || homeResonanceWhisper
 
   const openLifeSection = useCallback((section?: CareTab) => {
     setVisualTab('life')
@@ -231,15 +236,17 @@ export default function App() {
     onDiscussInChat,
     onUpdateOwnerName,
     onUpdatePetName,
-    onSetBond,
     onBackfillVectors,
+    onConsolidateMemories,
+    onOrganizeMemories,
+    onRebuildMathMemories,
+    onArchiveOldTurns,
+    onLoadOlderTurns,
     onExportMarkdown,
     onCopyText,
     onWriteDiary,
     onSavePostcard,
   } = useAppCallbacks({ store, chat, care, outing, diary, switchMainTab })
-
-  const isHomeVisible = activeTab === 'home'
 
   return (
     <div className={`app-shell-v2 tab-${activeTab}`}>
@@ -284,15 +291,19 @@ export default function App() {
               isSearching={chat.isSearching}
               hasApiKey={hasKey}
               ttsEnabled={state.settings.ttsEnabled}
+              developerMode={isDevMode}
+              olderTurnsCount={store.olderTurnsCount}
+              isLoadingOlderTurns={store.isLoadingOlderTurns}
               speakingTurnId={chat.speakingTurnId}
               onSend={onSendChat}
+              onLoadOlderTurns={onLoadOlderTurns}
               onSpeakTurn={chat.handleSpeakTurn}
               onStopSpeech={chat.stopPetSpeech}
               onToggleLikeTurn={chat.handleToggleLikeTurn}
               onToggleFixTurn={chat.handleToggleFixTurn}
               onUndoToolChip={chat.handleUndoToolChip}
               onShowToast={showToast}
-              onArchiveOldTurns={() => store.handleArchiveOldTurns(20)}
+              onArchiveOldTurns={onArchiveOldTurns}
               onBackHome={goHome}
               onOpenSettings={openSettings}
               onQuickWater={onQuickWater}
@@ -380,6 +391,7 @@ export default function App() {
                 activeTab={journalTab}
                 onChangeTab={setJournalTab}
                 hasApiKey={hasKey}
+                developerMode={isDevMode}
                 onOpenSettings={openSettings}
                 appState={state}
                 pet={state.pet}
@@ -399,13 +411,13 @@ export default function App() {
                 onClose={goHome}
                 onUpdateOwnerName={onUpdateOwnerName}
                 onUpdatePetName={onUpdatePetName}
-                onSetBond={onSetBond}
                 onAddMemory={store.handleAddMemory}
                 onDeleteMemory={store.handleDeleteMemory}
                 onToggleMemoryTier={store.handleToggleMemoryTier}
                 onBackfillVectors={onBackfillVectors}
-                onConsolidateMemories={() => void store.handleConsolidateMemories(true)}
-                onRebuildMathMemories={store.handleRebuildMathMemories}
+                onConsolidateMemories={onConsolidateMemories}
+                onOrganizeMemories={onOrganizeMemories}
+                onRebuildMathMemories={onRebuildMathMemories}
                 onTriggerProactiveChat={handleTriggerProactiveChat}
                 onExportMarkdown={onExportMarkdown}
                 onCopyText={onCopyText}

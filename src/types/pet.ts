@@ -52,6 +52,8 @@ export interface PetSettings {
   notificationsEnabled: boolean
   autoDiaryEnabled: boolean
   theme: 'system' | 'light' | 'dark'
+  /** Shows engineering/debug controls (Resonance metrics, QLoRA marks, Prompt viewer, rebuild buttons) */
+  developerMode?: boolean
 }
 
 export interface TurnToolNavAction {

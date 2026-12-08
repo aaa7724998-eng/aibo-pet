@@ -49,21 +49,25 @@ describe('ChatRoom', () => {
     expect(screen.getByText('先坐一下')).toBeTruthy()
   })
 
-  it('star and wrench buttons call back with the turn id', () => {
+  it('hides engineering wrench button by default while keeping star button active', () => {
     const props = renderRoom(turns)
     fireEvent.click(screen.getByLabelText('收藏這句自然語氣'))
     expect(props.onToggleLikeTurn).toHaveBeenCalledWith('a1')
-    fireEvent.click(screen.getByLabelText('標記這句待精修'))
-    expect(props.onToggleFixTurn).toHaveBeenCalledWith('a1')
+    expect(screen.queryByLabelText('標記這句待精修')).toBeNull()
   })
 
-  it('reflects liked / needsFix state in aria labels', () => {
-    renderRoom([turns[0], { ...turns[1], needsFix: true }])
+  it('shows wrench button in developerMode and reflects needsFix state in aria labels', () => {
+    const props = renderRoom(turns, { developerMode: true })
+    fireEvent.click(screen.getByLabelText('標記這句待精修'))
+    expect(props.onToggleFixTurn).toHaveBeenCalledWith('a1')
+
+    cleanup()
+    renderRoom([turns[0], { ...turns[1], needsFix: true }], { developerMode: true })
     expect(screen.getByLabelText('取消待精修標記')).toBeTruthy()
   })
 
   it('does not offer rating buttons on error turns', () => {
-    renderRoom([turns[0], { ...turns[1], isError: true }])
+    renderRoom([turns[0], { ...turns[1], isError: true }], { developerMode: true })
     expect(screen.queryByLabelText('收藏這句自然語氣')).toBeNull()
     expect(screen.queryByLabelText('標記這句待精修')).toBeNull()
   })
@@ -95,19 +99,26 @@ describe('ChatRoom', () => {
     expect(props.onUndoToolChip).toHaveBeenCalledWith('a1', 'chip_1')
   })
 
-  it('windows long chat history to latest 28 turns and loads older turns on demand', () => {
+  it('windows long chat history to latest 28 turns and triggers IndexedDB older-turn pagination', () => {
     const manyTurns: ChatTurn[] = Array.from({ length: 40 }, (_, i) => ({
       id: `turn_${i}`,
       role: i % 2 === 0 ? 'user' : 'assistant',
       bubbles: [`訊息編號_${i}`],
       createdAt: 1_700_000_000_000 + i * 1000,
     }))
-    renderRoom(manyTurns)
+    const onLoadOlderTurns = vi.fn()
+    renderRoom(manyTurns, { olderTurnsCount: 50, onLoadOlderTurns })
 
     expect(screen.getByText('訊息編號_39')).toBeTruthy()
     expect(screen.queryByText('訊息編號_0')).toBeNull()
-    fireEvent.click(screen.getByText(/載入更早的對話（還有 12 則）/))
+    // 12 in-memory hidden + 50 stored in IDB = 62 total older turns
+    fireEvent.click(screen.getByText(/載入更早的對話（還有 62 則）/))
     expect(screen.getByText('訊息編號_0')).toBeTruthy()
+    expect(onLoadOlderTurns).not.toHaveBeenCalled()
+
+    // Now that all in-memory turns are visible, next click fetches from IndexedDB v3
+    fireEvent.click(screen.getByText(/載入更早的對話（還有 50 則）/))
+    expect(onLoadOlderTurns).toHaveBeenCalledTimes(1)
   })
 
   it('filters turns via search bar and renders proactive badge', () => {

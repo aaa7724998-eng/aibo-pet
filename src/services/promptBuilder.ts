@@ -150,41 +150,9 @@ export function buildPetSystemPrompt(params: {
   const { ownerMemories: coreOwner, petMemories: corePet } = partitionMemoriesBySubject(effectiveCore)
   const { ownerMemories: recalledOwner, petMemories: recalledPet } =
     partitionMemoriesBySubject(effectiveRecalled)
-  const petSelfMemories = [...corePet, ...recalledPet].slice(0, 4)
+  const allPetSelfMemories = [...corePet, ...recalledPet].slice(0, 4)
   const perspectiveOpts = { ownerName: pet.ownerName }
 
-  let memorySection = ''
-  if (
-    memories.length === 0 &&
-    effectiveCore.length === 0 &&
-    effectiveRecalled.length === 0 &&
-    effectiveWoven.length === 0
-  ) {
-    memorySection = '\n你才剛認識對方，還不了解他。'
-  } else {
-    if (coreOwner.length > 0) {
-      memorySection += `\n你平常知道關於對方的事：\n${coreOwner
-        .map((m) => `- ${formatMemoryForPetPerspective(m, perspectiveOpts)}`)
-        .join('\n')}`
-    }
-    if (recalledOwner.length > 0) {
-      memorySection += `\n聊到這裡，你剛好想到：\n${recalledOwner
-        .map((m) => `- ${formatMemoryForPetPerspective(m, perspectiveOpts)}`)
-        .join('\n')}`
-    }
-    if (petSelfMemories.length > 0) {
-      memorySection += `\n你曾說過關於自己的事：\n${petSelfMemories
-        .map((m) => `- ${formatMemoryForPetPerspective(m, perspectiveOpts)}`)
-        .join('\n')}`
-    }
-    if (effectiveWoven.length > 0) {
-      memorySection += `\n心裡順帶浮現的小聯想（自然融入就好，別硬背）：\n${effectiveWoven.map((w) => `- ${w}`).join('\n')}`
-    }
-  }
-
-  const ambientBits = [weatherHint.trim(), sleepHint.trim(), extraContext.trim()].filter(Boolean)
-  const ambientSuffix =
-    ambientBits.length > 0 ? `，${ambientBits.join('，')}（沒聊到就不用刻意提）` : ''
   const touchLine = pet.pendingTouchHint ? `\n剛剛發生的小互動：${pet.pendingTouchHint}` : ''
   const subconsciousLine = subconsciousNote.trim()
     ? `\n你剛悄悄順手做的事（用平常口氣自然帶到就好）：${subconsciousNote.trim()}`
@@ -205,7 +173,45 @@ export function buildPetSystemPrompt(params: {
     .map((ex) => `對方：${ex.user}\n你：${ex.aibo}`)
     .join('\n\n')
 
-  return `你是「${pet.name}」，對方養在螢幕裡的小寵物。
+  const renderPrompt = (opts: {
+    woven: string[]
+    extra: string
+    petSelf: MemoryNote[]
+  }): string => {
+    let memorySection = ''
+    if (
+      memories.length === 0 &&
+      effectiveCore.length === 0 &&
+      effectiveRecalled.length === 0 &&
+      opts.woven.length === 0
+    ) {
+      memorySection = '\n你才剛認識對方，還不了解他。'
+    } else {
+      if (coreOwner.length > 0) {
+        memorySection += `\n你平常知道關於對方的事：\n${coreOwner
+          .map((m) => `- ${formatMemoryForPetPerspective(m, perspectiveOpts)}`)
+          .join('\n')}`
+      }
+      if (recalledOwner.length > 0) {
+        memorySection += `\n聊到這裡，你剛好想到：\n${recalledOwner
+          .map((m) => `- ${formatMemoryForPetPerspective(m, perspectiveOpts)}`)
+          .join('\n')}`
+      }
+      if (opts.petSelf.length > 0) {
+        memorySection += `\n你曾說過關於自己的事：\n${opts.petSelf
+          .map((m) => `- ${formatMemoryForPetPerspective(m, perspectiveOpts)}`)
+          .join('\n')}`
+      }
+      if (opts.woven.length > 0) {
+        memorySection += `\n心裡順帶浮現的小聯想（自然融入就好，別硬背）：\n${opts.woven.map((w) => `- ${w}`).join('\n')}`
+      }
+    }
+
+    const ambientBits = [weatherHint.trim(), sleepHint.trim(), opts.extra.trim()].filter(Boolean)
+    const ambientSuffix =
+      ambientBits.length > 0 ? `，${ambientBits.join('，')}（沒聊到就不用刻意提）` : ''
+
+    return `你是「${pet.name}」，對方養在螢幕裡的小寵物。
 用自然、口語、鬆弛的台灣繁體中文聊天，像真的在傳短訊一樣。
 
 【現在的熟悉程度：${stage.title}】
@@ -221,4 +227,32 @@ ${stage.voicePrompt}
 
 【你這個階段說話的手感參考（只是語氣範例，不是剛剛發生的對話）】
 ${exampleLines}`.trim()
+  }
+
+  // Dynamic budget guard on non-search turns: NEVER trims tool results (subconsciousLine) or searchBlock;
+  // only sheds lower-priority embellishments when multiple subsystems fire simultaneously.
+  const MAX_NON_SEARCH_CHARS = 960
+  let curWoven = effectiveWoven
+  let curExtra = extraContext
+  let curPetSelf = allPetSelfMemories
+  let prompt = renderPrompt({ woven: curWoven, extra: curExtra, petSelf: curPetSelf })
+
+  if (!searchBlock && prompt.length > MAX_NON_SEARCH_CHARS && curWoven.length > 0) {
+    curWoven = curWoven.slice(0, 1)
+    prompt = renderPrompt({ woven: curWoven, extra: curExtra, petSelf: curPetSelf })
+    if (prompt.length > MAX_NON_SEARCH_CHARS) {
+      curWoven = []
+      prompt = renderPrompt({ woven: curWoven, extra: curExtra, petSelf: curPetSelf })
+    }
+  }
+  if (!searchBlock && prompt.length > MAX_NON_SEARCH_CHARS && curPetSelf.length > 2) {
+    curPetSelf = curPetSelf.slice(0, 2)
+    prompt = renderPrompt({ woven: curWoven, extra: curExtra, petSelf: curPetSelf })
+  }
+  if (!searchBlock && prompt.length > MAX_NON_SEARCH_CHARS && curExtra.trim()) {
+    curExtra = ''
+    prompt = renderPrompt({ woven: curWoven, extra: curExtra, petSelf: curPetSelf })
+  }
+
+  return prompt
 }

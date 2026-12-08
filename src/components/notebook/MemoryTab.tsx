@@ -22,6 +22,7 @@ import { ResonanceCard } from './ResonanceCard'
 
 export interface MemoryTabProps {
   appState?: PetAppState
+  developerMode?: boolean
   pet: PetProfile
   memories: MemoryNote[]
   diary: DiaryEntry[]
@@ -42,6 +43,7 @@ export interface MemoryTabProps {
   onToggleMemoryTier: (id: string) => void
   onBackfillVectors: () => void
   onConsolidateMemories?: () => void
+  onOrganizeMemories?: () => void
   onRebuildMathMemories?: (subject?: MemorySubject) => void
   onTriggerProactiveChat?: () => void
   onExportMarkdown: (filename: string, content: string) => void
@@ -51,6 +53,7 @@ export interface MemoryTabProps {
 
 export function MemoryTab({
   appState,
+  developerMode = false,
   pet,
   memories,
   diary,
@@ -71,6 +74,7 @@ export function MemoryTab({
   onToggleMemoryTier,
   onBackfillVectors,
   onConsolidateMemories,
+  onOrganizeMemories,
   onRebuildMathMemories,
   onTriggerProactiveChat,
   onExportMarkdown,
@@ -113,6 +117,7 @@ export function MemoryTab({
       {appState && (
         <ResonanceCard
           appState={appState}
+          developerMode={developerMode}
           onTriggerProactiveChat={onTriggerProactiveChat}
         />
       )}
@@ -147,10 +152,12 @@ export function MemoryTab({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}>
           <div className="field-label">
             <Heart size={13} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 4 }} />
-            海馬迴記憶庫（{memories.length}）
+            {developerMode ? `海馬迴記憶庫（${memories.length}）` : `記憶小本本（${memories.length}）`}
           </div>
           <span className="field-hint">
-            核心 {coreCount} · 向量 {vectorizedCount}/{scopedMemories.length} · 🔗 {totalLinkCount} 條連結
+            {developerMode
+              ? `核心 ${coreCount} · 向量 ${vectorizedCount}/${scopedMemories.length} · 🔗 ${totalLinkCount} 條連結`
+              : `已釘選核心 ${coreCount} 條`}
           </span>
         </div>
 
@@ -217,42 +224,59 @@ export function MemoryTab({
               專記你說過的話（主詞都是你）；送給 {pet.name} 時會自動轉換視角，不會再把「我」跟她搞混。點 📌 可釘選為核心。
             </div>
 
-            {/* Utility bar: Vector backfill + Graph consolidation + Markdown/Copy export */}
+            {/* Utility bar: unified Organize button in normal mode; full engineering controls in developer mode */}
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
-              {canUseVectorEmbed && missingVectorCount > 0 && (
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                  disabled={isBackfillingVectors}
-                  onClick={onBackfillVectors}
-                >
-                  <Sparkles size={12} />
-                  {isBackfillingVectors ? '補建向量中…' : `補建 ${missingVectorCount} 條語義向量`}
-                </button>
-              )}
-              {onRebuildMathMemories && (
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                  onClick={() => onRebuildMathMemories('owner')}
-                  title="純數學從現有歷史對話掃描回溯記憶與連結，0 API 消耗"
-                >
-                  🧮 從對話重建記憶
-                </button>
-              )}
-              {onConsolidateMemories && ownerMemories.length >= 2 && (
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                  disabled={isConsolidatingMemories}
-                  onClick={onConsolidateMemories}
-                >
-                  <Link2 size={12} />
-                  {isConsolidatingMemories ? '整理聯想中…' : '整理海馬迴連結'}
-                </button>
+              {!developerMode ? (
+                (onOrganizeMemories || onConsolidateMemories) && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                    disabled={isConsolidatingMemories}
+                    onClick={onOrganizeMemories ?? onConsolidateMemories}
+                  >
+                    <Sparkles size={12} />
+                    {isConsolidatingMemories ? '整理小本本中…' : '整理小本本'}
+                  </button>
+                )
+              ) : (
+                <>
+                  {canUseVectorEmbed && missingVectorCount > 0 && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                      disabled={isBackfillingVectors}
+                      onClick={onBackfillVectors}
+                    >
+                      <Sparkles size={12} />
+                      {isBackfillingVectors ? '補建向量中…' : `補建 ${missingVectorCount} 條語義向量`}
+                    </button>
+                  )}
+                  {onRebuildMathMemories && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                      onClick={() => onRebuildMathMemories('owner')}
+                      title="純數學從現有歷史對話掃描回溯記憶與連結，0 API 消耗"
+                    >
+                      🧮 從對話重建記憶
+                    </button>
+                  )}
+                  {onConsolidateMemories && ownerMemories.length >= 2 && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                      disabled={isConsolidatingMemories}
+                      onClick={onConsolidateMemories}
+                    >
+                      <Link2 size={12} />
+                      {isConsolidatingMemories ? '整理聯想中…' : '整理海馬迴連結'}
+                    </button>
+                  )}
+                </>
               )}
               <button
                 type="button"
@@ -352,28 +376,45 @@ export function MemoryTab({
             </div>
 
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
-              {onRebuildMathMemories && (
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                  onClick={() => onRebuildMathMemories('pet')}
-                  title="純數學從現有歷史對話掃描回溯她自己說過的話，0 API 消耗"
-                >
-                  🧮 從對話重建她的記憶
-                </button>
-              )}
-              {canUseVectorEmbed && missingVectorCount > 0 && (
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                  disabled={isBackfillingVectors}
-                  onClick={onBackfillVectors}
-                >
-                  <Sparkles size={12} />
-                  {isBackfillingVectors ? '補建向量中…' : `補建 ${missingVectorCount} 條語義向量`}
-                </button>
+              {!developerMode ? (
+                (onOrganizeMemories || onConsolidateMemories) && (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                    disabled={isConsolidatingMemories}
+                    onClick={onOrganizeMemories ?? onConsolidateMemories}
+                  >
+                    <Sparkles size={12} />
+                    {isConsolidatingMemories ? '整理小本本中…' : '整理小本本'}
+                  </button>
+                )
+              ) : (
+                <>
+                  {onRebuildMathMemories && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                      onClick={() => onRebuildMathMemories('pet')}
+                      title="純數學從現有歷史對話掃描回溯她自己說過的話，0 API 消耗"
+                    >
+                      🧮 從對話重建她的記憶
+                    </button>
+                  )}
+                  {canUseVectorEmbed && missingVectorCount > 0 && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ fontSize: 11.5, padding: '5px 9px', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                      disabled={isBackfillingVectors}
+                      onClick={onBackfillVectors}
+                    >
+                      <Sparkles size={12} />
+                      {isBackfillingVectors ? '補建向量中…' : `補建 ${missingVectorCount} 條語義向量`}
+                    </button>
+                  )}
+                </>
               )}
             </div>
 
@@ -440,7 +481,9 @@ export function MemoryTab({
             {scopedMemories.length === 0
               ? activeSubject === 'owner'
                 ? '目前還是空白的，多跟她聊聊生活或喜好，她會悄悄記在這裡。'
-                : `目前她還沒記下關於自己的小事，聊幾句或點「從對話重建她的記憶」就能把她說過的話算回來。`
+                : developerMode
+                  ? '目前她還沒記下關於自己的小事，聊幾句或點「從對話重建她的記憶」就能把她說過的話算回來。'
+                  : '目前她還沒記下關於自己的小事，聊幾句或點「整理小本本」就會把她說過的話收起來。'
               : '這個分類下還沒有記憶喔。'}
           </p>
         ) : (
@@ -466,19 +509,19 @@ export function MemoryTab({
                         {meta.emoji} {meta.label}
                       </span>
                       <span className={`mem-tier-tag ${isCore ? 'core' : 'archival'}`}>
-                        {isCore ? '📌 核心' : '🗄️ 海馬迴'}
+                        {isCore ? '📌 核心' : developerMode ? '🗄️ 海馬迴' : '🗄️ 封存'}
                       </span>
-                      {hasVec && (
+                      {developerMode && hasVec && (
                         <span className="mem-vec-tag" title="已建立語義向量">
                           🧠
                         </span>
                       )}
-                      {reinforceCount >= 2 && (
+                      {developerMode && reinforceCount >= 2 && (
                         <span className="mem-vec-tag" title={`重複強化 ${reinforceCount} 次，已固化穩定記憶`}>
                           ×{reinforceCount}
                         </span>
                       )}
-                      {linkCount > 0 && (
+                      {developerMode && linkCount > 0 && (
                         <span className="mem-vec-tag" title={`已連結 ${linkCount} 條關聯記憶`}>
                           🔗 {linkCount}
                         </span>
@@ -509,7 +552,7 @@ export function MemoryTab({
                       type="button"
                       className={`memory-del-btn ${isCore ? 'pinned' : ''}`}
                       onClick={() => onToggleMemoryTier(m.id)}
-                      title={isCore ? '移至海馬迴封存' : '釘選為核心記憶'}
+                      title={isCore ? '移至封存' : '釘選為核心記憶'}
                       aria-label={isCore ? '移至海馬迴封存' : '釘選為核心記憶'}
                     >
                       <Pin size={13} />
