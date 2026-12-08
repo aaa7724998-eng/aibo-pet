@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1
+### Fixed
+- **緊急修復啟動白屏 Bug（`petDesireEngine.ts`）**：修復 `computePetInnerDesire` 使用有號右移 `petSeed >> 1` 在高字元雜湊（台灣時區特定 3 小時時段，如 `2026-12-08-s4`）產生負索引導致啟動首幀拋出 `TypeError` 白屏的問題，全面改用無號安全索引 `pickBySeed` 並補齊全年 2,920 個時段回歸測試。
+- **消除循環依賴與新增根層 `AppErrorBoundary`（`main.tsx`、`AppErrorBoundary.tsx`、`contextAssembler.ts`、`resonanceField.ts`）**：移除 `petDesireEngine.ts` 循環引用，並為 App 加上溫和的錯誤邊界復原畫面，避免未來任何非預期異常造成純白屏。
+
 ## 0.5.0
 ### Added
 - **解放「🐱 她自己的記憶」區塊（`petSelfEngine.ts`、`usePetChat.ts`、`MemoryTab.tsx`）**：

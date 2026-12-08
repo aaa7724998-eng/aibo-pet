@@ -1,6 +1,6 @@
 import type { PetAppState, SleepSession } from '../types/pet'
 import { getDateKeyForTimestamp } from './diaryService'
-import { computePetInnerDesire } from './petSelfEngine'
+import { computePetInnerDesire } from './petDesireEngine'
 import { formatSleepDuration, formatStageCompact, getMinimalSleepHint, hasSleepStages, MIN_MEANINGFUL_SLEEP_MIN } from './sleepService'
 
 const WEEKDAYS_ZH = ['日', '一', '二', '三', '四', '五', '六'] as const

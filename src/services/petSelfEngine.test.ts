@@ -242,4 +242,46 @@ describe('petSelfEngine — Inner Agency & Desires + Context/Resonance wiring', 
     expect(desireAtom).toBeDefined()
     expect(desireAtom?.narrative.length).toBeGreaterThan(5)
   })
+
+  it('never crashes across all 365 days × 8 time slots including bit-31 high-bit hashes (2026-12-08-s4)', () => {
+    const state = createInitialPetState(1_700_000_000_000)
+    state.wishlist = [
+      { id: 'w1', text: '想看海邊夕陽', owner: 'aibo', done: false, createdAt: 1_700_000_000_000 },
+      { id: 'w2', text: '想一起散步', owner: 'aibo', done: false, createdAt: 1_700_000_000_000 },
+    ]
+    state.memories = [
+      {
+        id: 'p1',
+        text: '我最愛吃草莓大福',
+        createdAt: 1_700_000_000_000,
+        source: 'auto',
+        subject: 'pet',
+        category: 'preference',
+      },
+      {
+        id: 'p2',
+        text: '我想跟你一起去看海',
+        createdAt: 1_700_000_000_000,
+        source: 'auto',
+        subject: 'pet',
+        category: 'goal',
+      },
+    ]
+
+    // Explicitly hit local 2026-12-08 12:30 (slot s4, hash 0xd3b36013 with bit 31 = 1)
+    const exactCrashTime = new Date(2026, 11, 8, 12, 30, 0).getTime()
+    const hit = computePetInnerDesire(state, exactCrashTime)
+    expect(hit.foodCraving.title.length).toBeGreaterThan(0)
+    expect(hit.activityUrge.title.length).toBeGreaterThan(0)
+    expect(hit.primary.title.length).toBeGreaterThan(0)
+
+    // Sweep an entire year of 3-hour windows (2,920 slots)
+    const startMs = new Date(2026, 0, 1, 0, 30, 0).getTime()
+    for (let i = 0; i < 365 * 8; i++) {
+      const snap = computePetInnerDesire(state, startMs + i * 3 * 3_600_000)
+      expect(snap.foodCraving).toBeDefined()
+      expect(snap.activityUrge).toBeDefined()
+      expect(snap.primary).toBeDefined()
+    }
+  })
 })

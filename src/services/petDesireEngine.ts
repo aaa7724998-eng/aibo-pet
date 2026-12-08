@@ -1,6 +1,5 @@
 import type { PetAppState } from '../types/pet'
 import { extractEntitiesLocal, getMemoryEntities } from './associativeMemory'
-import { getDateKeyForTimestamp } from './diaryService'
 import { getMemorySubject } from './memoryPerspective'
 
 export interface PetDesireItem {
@@ -88,7 +87,19 @@ function stableHash(seed: string): number {
     h ^= seed.charCodeAt(i)
     h = Math.imul(h, 16777619)
   }
-  return Math.abs(h >>> 0)
+  return h >>> 0
+}
+
+function pickBySeed<T>(items: readonly T[], seed: number): T {
+  const idx = (seed >>> 0) % items.length
+  return items[idx]
+}
+
+function formatLocalDateKey(d: Date): string {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
 }
 
 /**
@@ -105,9 +116,10 @@ export function computePetInnerDesire(
   const day = d.getDay()
   const isWeekend = day === 0 || day === 6
   const slot = Math.floor(hour / 3)
-  const dateKey = getDateKeyForTimestamp(nowMs)
+  const dateKey = formatLocalDateKey(d)
   const slotKey = `${dateKey}-s${slot}`
-  const petSeed = stableHash(`${slotKey}:${state.pet.name}`)
+  const petName = state.pet?.name || 'Aibo'
+  const petSeed = stableHash(`${slotKey}:${petName}`)
 
   const curWeather = state.weather?.current
   const tempC = curWeather?.temperatureC
@@ -118,8 +130,9 @@ export function computePetInnerDesire(
   const isCold = typeof tempC === 'number' && tempC <= 18
   const isHot = typeof tempC === 'number' && tempC >= 28
 
-  const petMemories = state.memories.filter(
-    (m) => !m.supersededById && getMemorySubject(m) === 'pet'
+  const safeMemories = Array.isArray(state.memories) ? state.memories : []
+  const petMemories = safeMemories.filter(
+    (m) => m && typeof m.text === 'string' && !m.supersededById && getMemorySubject(m) === 'pet'
   )
 
   // 1. Food Craving (blending her own food memories + weather/time pool)
@@ -141,7 +154,7 @@ export function computePetInnerDesire(
 
   let foodCraving: PetDesireItem
   if (useSelfFoodMem) {
-    const picked = petFoodMemories[petSeed % petFoodMemories.length]
+    const picked = pickBySeed(petFoodMemories, petSeed)
     const snippet = picked.text.replace(/^我(?:超|最|很)?(?:喜歡|愛|想吃|想喝)/, '').trim() || picked.text
     const title = `嘴饞想吃「${snippet.slice(0, 14)}」`
     foodCraving = {
@@ -156,7 +169,7 @@ export function computePetInnerDesire(
       salience: 0.66,
     }
   } else {
-    const seed = baseFoodPool[petSeed % baseFoodPool.length]
+    const seed = pickBySeed(baseFoodPool, petSeed)
     foodCraving = {
       id: `food_${seed.id}`,
       domain: 'food',
@@ -171,7 +184,10 @@ export function computePetInnerDesire(
   }
 
   // 2. Activity Urge (open `aibo` wishes -> pet goal memories -> daily agency)
-  const aiboWishes = state.wishlist.filter((w) => !w.done && w.owner === 'aibo')
+  const safeWishlist = Array.isArray(state.wishlist) ? state.wishlist : []
+  const aiboWishes = safeWishlist.filter(
+    (w) => w && typeof w.text === 'string' && !w.done && w.owner === 'aibo'
+  )
   const petGoalMems = petMemories.filter(
     (m) => m.category === 'goal' || PET_DESIRE_GOAL_RE.test(m.text)
   )
@@ -185,7 +201,7 @@ export function computePetInnerDesire(
         ? sunsetWish
         : (isRainy || hour >= 19 || hour < 10) && indoorWish
           ? indoorWish
-          : aiboWishes[(petSeed >> 1) % aiboWishes.length]
+          : pickBySeed(aiboWishes, petSeed >>> 1)
 
     const cleanWish = chosenWish.text.slice(0, 18)
     activityUrge = {
@@ -200,7 +216,7 @@ export function computePetInnerDesire(
       salience: 0.68,
     }
   } else if (petGoalMems.length > 0 && petSeed % 3 === 1) {
-    const picked = petGoalMems[(petSeed >> 2) % petGoalMems.length]
+    const picked = pickBySeed(petGoalMems, petSeed >>> 2)
     const cleanGoal = picked.text.slice(0, 18)
     activityUrge = {
       id: `goal_mem_${picked.id}`,
@@ -233,7 +249,7 @@ export function computePetInnerDesire(
                 { id: 'evening_gomoku', emoji: '⚫', title: '手癢想跟你比一盤五子棋', reason: '晚上有點精神想找你切磋一局', entities: ['五子棋', '遊戲'] },
                 { id: 'evening_diary', emoji: '📔', title: '想聽你說今天最有趣的小事寫進手帳', reason: '想幫今天留下一點小紀錄', entities: ['手帳', '聊天'] },
               ]
-    const u = urges[(petSeed >> 1) % urges.length]
+    const u = pickBySeed(urges, petSeed >>> 1)
     activityUrge = {
       id: `urge_${u.id}`,
       domain: 'activity',

@@ -1,7 +1,7 @@
 import type { DynamicFormVector, PetAppState, ResonanceState } from '../types/pet'
 import { extractEntitiesLocal } from './associativeMemory'
 import { formatMemoryForPetPerspective, getMemorySubject } from './memoryPerspective'
-import { computePetInnerDesire } from './petSelfEngine'
+import { computePetInnerDesire } from './petDesireEngine'
 import { formatSleepDuration } from './sleepService'
 import { cosineSimilarity } from './vectorMemory'
 
