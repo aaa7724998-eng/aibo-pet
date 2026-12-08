@@ -498,6 +498,45 @@ class PetBackgroundPlugin : Plugin() {
         }
     }
 
+    @PluginMethod
+    fun fetchPublicText(call: PluginCall) {
+        val rawUrl = (call.getString("url") ?: "").trim()
+        val allowed = rawUrl.startsWith("https://news.google.com/rss/")
+        if (!allowed) {
+            call.reject("不支援的公開資料來源")
+            return
+        }
+        Thread {
+            try {
+                val conn = java.net.URL(rawUrl).openConnection() as java.net.HttpURLConnection
+                conn.requestMethod = "GET"
+                conn.connectTimeout = 6000
+                conn.readTimeout = 7000
+                conn.setRequestProperty("User-Agent", "AiboPet/0.4")
+                val code = conn.responseCode
+                val body = if (code in 200..299) {
+                    conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                } else {
+                    ""
+                }
+                conn.disconnect()
+                call.resolve(
+                    JSObject()
+                        .put("ok", code in 200..299)
+                        .put("status", code)
+                        .put("text", body.take(24_000))
+                )
+            } catch (e: Exception) {
+                call.resolve(
+                    JSObject()
+                        .put("ok", false)
+                        .put("status", 0)
+                        .put("text", "")
+                )
+            }
+        }.start()
+    }
+
     override fun handleOnDestroy() {
         ttsHelper?.shutdown()
         ttsHelper = null

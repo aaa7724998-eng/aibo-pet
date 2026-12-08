@@ -6,7 +6,7 @@ import {
   formatDistanceLabel,
   haversineMeters,
 } from './gpsRoamingService'
-import { runGeminiGroundedPrompt } from './searchSidecar'
+import { runGeminiGroundedPromptDetailed } from './searchSidecar'
 
 export interface NearbyPlace {
   name: string
@@ -26,6 +26,7 @@ export interface NearbySearchResult {
   summaryText: string
   usedGoogleSearch: boolean
   usedOsm: boolean
+  groundingStatus?: number
 }
 
 const OVERPASS_ENDPOINTS = [
@@ -175,24 +176,27 @@ function classifyFoodOsmTags(tags: Record<string, string> | undefined): {
   if (tags.amenity === 'food_court') return { name, categoryLabel: '美食廣場' }
   if (tags.amenity === 'ice_cream') return { name, categoryLabel: '冰品甜點' }
   if (tags.amenity === 'marketplace') return { name, categoryLabel: '市集小吃' }
+  if (tags.amenity === 'pub' || tags.amenity === 'bar') return { name, categoryLabel: '餐酒小館' }
   if (tags.shop === 'bakery' || tags.shop === 'pastry') return { name, categoryLabel: '烘焙點心' }
   if (tags.shop === 'tea' || tags.shop === 'beverages' || tags.shop === 'coffee') {
     return { name, categoryLabel: '飲品茶店' }
   }
+  if (tags.shop === 'seafood' || tags.shop === 'deli') return { name, categoryLabel: '在地美食' }
   if (tags.shop === 'convenience') return { name, categoryLabel: '便利商店' }
+  if (tags.shop === 'supermarket') return { name, categoryLabel: '超市熟食' }
   return null
 }
 
-export async function fetchNearbyFoodOsmPois(
+async function queryOverpassFoodOnce(
   lat: number,
   lon: number,
-  radiusMeters = 2500
+  radiusMeters: number
 ): Promise<NearbyPlace[]> {
   const r = Math.min(8000, Math.max(400, Math.round(radiusMeters)))
   const query = `[out:json][timeout:8];(
-  nwr["amenity"~"^(restaurant|fast_food|cafe|food_court|ice_cream|marketplace)$"]["name"](around:${r},${lat},${lon});
-  nwr["shop"~"^(bakery|pastry|tea|beverages|coffee)$"]["name"](around:${r},${lat},${lon});
-);out center 30;`
+  nwr["amenity"~"^(restaurant|fast_food|cafe|food_court|ice_cream|marketplace|pub|bar)$"]["name"](around:${r},${lat},${lon});
+  nwr["shop"~"^(bakery|pastry|tea|beverages|coffee|seafood|deli|convenience|supermarket)$"]["name"](around:${r},${lat},${lon});
+);out center 35;`
 
   for (const endpoint of OVERPASS_ENDPOINTS) {
     const controller = new AbortController()
@@ -241,7 +245,13 @@ export async function fetchNearbyFoodOsmPois(
         })
       }
 
-      out.sort((a, b) => (a.distanceMeters ?? 99_999) - (b.distanceMeters ?? 99_999))
+      // Prioritize real eateries/cafes/bakeries over convenience stores, then by distance
+      out.sort((a, b) => {
+        const aConv = a.categoryLabel === '便利商店' || a.categoryLabel === '超市熟食' ? 1 : 0
+        const bConv = b.categoryLabel === '便利商店' || b.categoryLabel === '超市熟食' ? 1 : 0
+        if (aConv !== bConv) return aConv - bConv
+        return (a.distanceMeters ?? 99_999) - (b.distanceMeters ?? 99_999)
+      })
       if (out.length > 0) return out.slice(0, 6)
     } catch {
       globalThis.clearTimeout(timer)
@@ -250,12 +260,84 @@ export async function fetchNearbyFoodOsmPois(
   return []
 }
 
+export async function fetchNearbyFoodOsmPois(
+  lat: number,
+  lon: number,
+  radiusMeters = 2500
+): Promise<NearbyPlace[]> {
+  const close = await queryOverpassFoodOnce(lat, lon, radiusMeters)
+  const nonConv = close.filter((p) => p.categoryLabel !== '便利商店')
+  if (nonConv.length >= 3 || radiusMeters >= 6000) return close
+
+  // Widen automatically in rural townships so real local eateries within ~6.5km are found
+  const wider = await queryOverpassFoodOnce(lat, lon, 6500)
+  return wider.length > close.length ? wider : close
+}
+
+async function fetchNearbyNominatimPois(
+  city?: string,
+  coords?: { lat: number; lon: number }
+): Promise<NearbyPlace[]> {
+  if (!city && !coords) return []
+  const q = city ? `${city} 美食 餐廳` : '餐廳'
+  const viewbox = coords
+    ? `&viewbox=${(coords.lon - 0.06).toFixed(4)},${(coords.lat + 0.06).toFixed(4)},${(
+        coords.lon + 0.06
+      ).toFixed(4)},${(coords.lat - 0.06).toFixed(4)}&bounded=1`
+    : ''
+  const controller = new AbortController()
+  const timer = globalThis.setTimeout(() => controller.abort(), 5000)
+  try {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(
+        q
+      )}${viewbox}&limit=5&accept-language=zh-TW`,
+      { signal: controller.signal }
+    )
+    globalThis.clearTimeout(timer)
+    if (!res.ok) return []
+    const items = (await res.json()) as Array<{
+      name?: string
+      display_name?: string
+      lat?: string
+      lon?: string
+    }>
+    const out: NearbyPlace[] = []
+    for (const item of items) {
+      const name = (item.name || item.display_name?.split(',')[0] || '').trim()
+      if (name.length < 2 || name.length > 24) continue
+      const lat = Number(item.lat)
+      const lon = Number(item.lon)
+      const validCoord = Number.isFinite(lat) && Number.isFinite(lon)
+      out.push({
+        name,
+        categoryLabel: '附近店家',
+        lat: validCoord ? lat : undefined,
+        lon: validCoord ? lon : undefined,
+        distanceMeters:
+          validCoord && coords
+            ? Math.round(haversineMeters(coords.lat, coords.lon, lat, lon))
+            : undefined,
+        compassDir:
+          validCoord && coords
+            ? computeCompassDirection(coords.lat, coords.lon, lat, lon)
+            : undefined,
+        source: 'osm',
+      })
+    }
+    return out
+  } catch {
+    globalThis.clearTimeout(timer)
+    return []
+  }
+}
+
 async function searchNearbyPlacesViaGoogle(params: {
   query: string
   settings: PetSettings
   city?: string
   coords?: { lat: number; lon: number; isRealGps: boolean }
-}): Promise<{ places: NearbyPlace[]; rawText: string } | null> {
+}): Promise<{ places: NearbyPlace[]; rawText: string; status?: number }> {
   const { query, settings, city, coords } = params
   const locHints: string[] = []
   if (city) locHints.push(`所在地：${city}`)
@@ -264,7 +346,7 @@ async function searchNearbyPlacesViaGoogle(params: {
   }
   const locClause = locHints.length > 0 ? `（${locHints.join('；')}）` : ''
 
-  const raw = await runGeminiGroundedPrompt({
+  const res = await runGeminiGroundedPromptDetailed({
     prompt: `請用 Google 搜尋台灣真實存在的在地店家來回答：「${query}」${locClause}。
 請嚴格列出 3 家真實店名，每家一行，格式為：
 店名｜招牌特色與簡短路名或地標
@@ -274,10 +356,11 @@ async function searchNearbyPlacesViaGoogle(params: {
     maxChars: 340,
     timeoutMs: 12000,
   })
-  if (!raw) return null
+  if (!res.text) return { places: [], rawText: '', status: res.status }
   return {
-    places: parseGroundedPlaceLines(raw),
-    rawText: raw,
+    places: parseGroundedPlaceLines(res.text),
+    rawText: res.text,
+    status: res.status,
   }
 }
 
@@ -299,13 +382,19 @@ export async function searchNearbyRealPlaces(params: {
     coords ? fetchNearbyFoodOsmPois(coords.lat, coords.lon, radiusMeters) : Promise.resolve([]),
   ])
 
+  const extraOsm =
+    googleRes.places.length + osmPlaces.length < 3
+      ? await fetchNearbyNominatimPois(city, coords)
+      : []
+
+  const allOsm = [...osmPlaces, ...extraOsm]
   const merged: NearbyPlace[] = []
   const byName = new Map<string, NearbyPlace>()
 
   // Prefer Google-grounded popular real shops first, enrich with OSM coords if matched
-  for (const gp of googleRes?.places ?? []) {
+  for (const gp of googleRes.places) {
     const key = gp.name.toLowerCase()
-    const osmMatch = osmPlaces.find(
+    const osmMatch = allOsm.find(
       (o) => o.name.toLowerCase().includes(key) || key.includes(o.name.toLowerCase())
     )
     const enriched: NearbyPlace = osmMatch
@@ -322,7 +411,7 @@ export async function searchNearbyRealPlaces(params: {
   }
 
   // Fill remaining slots with real GPS-measured OSM places
-  for (const op of osmPlaces) {
+  for (const op of allOsm) {
     const key = op.name.toLowerCase()
     if (byName.has(key)) continue
     if (merged.some((m) => m.name.includes(op.name) || op.name.includes(m.name))) continue
@@ -341,7 +430,7 @@ export async function searchNearbyRealPlaces(params: {
     return detailPart ? `${p.name}（${detailPart}）` : p.name
   })
 
-  const fallbackText = googleRes?.rawText ? googleRes.rawText.slice(0, 220) : ''
+  const fallbackText = googleRes.rawText ? googleRes.rawText.slice(0, 220) : ''
   const summaryText =
     summaryParts.length > 0
       ? `${city ? `${city}附近真實店家：` : '附近真實店家：'}${summaryParts.join('；')}`
@@ -352,8 +441,9 @@ export async function searchNearbyRealPlaces(params: {
     coords,
     places: top,
     summaryText: summaryText.slice(0, 260),
-    usedGoogleSearch: Boolean(googleRes && (googleRes.places.length > 0 || googleRes.rawText)),
-    usedOsm: osmPlaces.length > 0,
+    usedGoogleSearch: Boolean(googleRes.places.length > 0 || googleRes.rawText),
+    usedOsm: allOsm.length > 0,
+    groundingStatus: googleRes.status,
   }
 }
 

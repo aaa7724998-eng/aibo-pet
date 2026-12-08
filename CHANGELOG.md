@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.3
+### Fixed
+- **消除維基百科亂配雜訊（`searchSidecar.ts`）**：當 Gemini 免費層 Google Search Grounding 回傳 HTTP 429／額度受限時，不再把「現在查查看吧」「今天天氣怎麼樣」這類口語整句丟給維基百科全文搜尋（徹底杜絕出現網劇／演唱會無關條目）；改為先嘗試免費 Android 原生 **Google News 繁中 RSS**，維基百科僅允許明確百科詞條且標題重疊驗證通過，若額度受限則誠實顯示 `⚠️ Google 聯網額度受限（429）` 狀態膠囊。
+- **在地天氣改走 Open-Meteo 真實即時資料（`builtinTools.ts`）**：像「那你查查今天天氣怎麼樣」直接命中 `get_weather_detail` 並優先讀取即時 GPS 天氣，不再被一般搜尋劫持。
+- **補齊「現在查查看吧」上下文接續與鄉鎮免費圖資擴搜（`nearbyNavTool.ts`、`navigationService.ts`）**：剛聊過「哪裡有吃的」接著說「現在查查看吧」會自動銜接查附近店家；OpenStreetMap Overpass 鄉鎮半徑自動由 2.5km 放寬至 6.5km 並搭配免費 Nominatim 備援，即使無圖資也提供一鍵開啟 Google Maps 搜附近美食膠囊。
+
 ## 0.4.2
 ### Added
 - **附近真實店家搜尋與一鍵 Google Maps 導航（`services/navigationService.ts`、`find_nearby_and_navigate`、`WhisperChipRow.tsx`、`PetBackgroundPlugin.kt`）**：

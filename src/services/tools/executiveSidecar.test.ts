@@ -240,4 +240,45 @@ describe('Semantic Tool Router + Subconscious Executive Sidecar', () => {
     expect(searchCandidates[0]?.tool.id).toBe('web_search')
     expect(searchCandidates[0]?.lexicalScore).toBeGreaterThanOrEqual(0.85)
   })
+
+  it('routes local weather queries to get_weather_detail (never Wikipedia) and resolves bare follow-ups like 現在查查看吧 to nearby search', async () => {
+    const state = createInitialPetState(NOW)
+    state.weather.current = {
+      city: '四湖鄉',
+      temperatureC: 28.7,
+      apparentC: 31.5,
+      humidityPct: 65,
+      condition: 'sunny',
+      conditionLabel: '晴天',
+      emoji: '☀️',
+      isDay: true,
+      precipProbPct: 3,
+      source: 'gps',
+      updatedAt: NOW - 60_000,
+    }
+
+    // 1. "那你查查今天天氣怎麼樣" uses live weather snapshot, NOT web_search/Wikipedia
+    const weatherRes = await runExecutiveSidecar({
+      state,
+      userText: '那你查查今天天氣怎麼樣',
+      nowMs: NOW,
+      handlers: {},
+      skipRemotePlanner: true,
+    })
+    expect(weatherRes.ranTools).toEqual(['get_weather_detail'])
+    expect(weatherRes.chips[0]?.label).toContain('四湖鄉')
+    expect(weatherRes.chips[0]?.label).toContain('29°C')
+
+    // 2. Bare follow-up "現在查查看吧" after mentioning nearby food routes to find_nearby_and_navigate
+    state.turns = [
+      {
+        id: 'u40',
+        role: 'user',
+        bubbles: ['我幫你更新了 現在你真的查得到哪裡有吃的啦'],
+        createdAt: NOW - 30_000,
+      },
+    ]
+    const followUpCandidates = routeToolsForTurn({ userText: '現在查查看吧' })
+    expect(followUpCandidates[0]?.tool.id).toBe('find_nearby_and_navigate')
+  })
 })

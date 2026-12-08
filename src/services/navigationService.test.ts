@@ -95,4 +95,25 @@ describe('navigationService', () => {
       })
     ).toContain('travelmode=two-wheeler')
   })
+
+  it('blocks irrelevant Wikipedia titles and parses Google News RSS headlines cleanly', async () => {
+    const { extractSearchSubject, hasTitleRelevance, parseGoogleNewsRssTitles } = await import(
+      './searchSidecar'
+    )
+
+    expect(extractSearchSubject('幫我查一下台積電股價')).toBe('台積電股價')
+    expect(hasTitleRelevance('現在查查看吧', '见面吧就现在')).toBe(false)
+    expect(hasTitleRelevance('今天天氣怎麼樣', '陳奕迅 Fear and Dreams世界巡迴演唱會')).toBe(false)
+    expect(hasTitleRelevance('台積電', '台灣積體電路製造')).toBe(false)
+    expect(hasTitleRelevance('四湖參天宮', '四湖參天宮')).toBe(true)
+
+    const rss = `<rss><channel>
+      <item><title><![CDATA[台積電法說會報喜 - 經濟日報]]></title></item>
+      <item><title>雲林四湖海鮮節週末登場 - 自由時報</title></item>
+    </channel></rss>`
+    expect(parseGoogleNewsRssTitles(rss, 3)).toEqual([
+      '台積電法說會報喜 - 經濟日報',
+      '雲林四湖海鮮節週末登場 - 自由時報',
+    ])
+  })
 })

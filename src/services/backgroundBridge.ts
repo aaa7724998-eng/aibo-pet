@@ -81,6 +81,7 @@ interface PetBackgroundPluginInterface {
     mode?: 'driving' | 'walking' | 'two_wheeler'
     startCopilotOverlay?: boolean
   }) => Promise<{ launched: boolean; via: 'native_maps' | 'native_geo' | 'web'; copilotStarted?: boolean }>
+  fetchPublicText: (opts: { url: string }) => Promise<{ ok: boolean; status: number; text: string }>
   addListener: (
     eventName: 'ttsState',
     cb: (ev: { speaking: boolean }) => void
@@ -355,6 +356,16 @@ export async function openNativeNavigation(opts: {
   if (!Capacitor.isNativePlatform()) return null
   try {
     return await PetBackground.openNavigation(opts)
+  } catch {
+    return null
+  }
+}
+
+export async function fetchNativePublicText(url: string): Promise<string | null> {
+  if (!Capacitor.isNativePlatform()) return null
+  try {
+    const res = await PetBackground.fetchPublicText({ url })
+    return res?.ok && res.text ? res.text : null
   } catch {
     return null
   }

@@ -1,13 +1,17 @@
 import { uid } from '../../utils/id'
-import { runSearchSidecar } from '../searchSidecar'
+import { runSearchSidecarDetailed } from '../searchSidecar'
 import { formatSleepDuration } from '../sleepService'
 import { fetchLiveWeather } from '../weatherService'
 import {
   DIRECT_NAV_RE,
   findNearbyAndNavigateTool,
+  isNearbyContextFollowUp,
   NEARBY_FOOD_OR_PLACE_RE,
 } from './nearbyNavTool'
 import type { PetToolDefinition, ToolExecutionResult } from './types'
+
+const WEATHER_QUERY_RE =
+  /(?:今天|現在|明天|外面|這裡|這邊)?.*(?:天氣|氣溫|幾度|會不會下雨|降雨|冷不冷|熱不熱)/i
 
 function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
   const n = typeof raw === 'number' ? raw : Number(raw)
@@ -33,7 +37,7 @@ const BUILTIN_TOOLS: PetToolDefinition[] = [
     id: 'web_search',
     title: '即時聯網搜尋',
     description:
-      '查詢最新新聞、比賽戰績、股價匯率、展覽電影、或即時百科與網路資料。若是要找附近吃的或導航，請改用 find_nearby_and_navigate。閒聊不用呼叫。',
+      '查詢最新新聞、比賽戰績、股價匯率、展覽電影、或即時百科與網路資料。若是天氣請用 get_weather_detail；找附近吃的或導航請用 find_nearby_and_navigate。閒聊不用呼叫。',
     triggerPhrases: [
       '幫我查一下最新新聞或資料',
       '今天比賽戰績或股價匯率多少',
@@ -52,8 +56,13 @@ const BUILTIN_TOOLS: PetToolDefinition[] = [
       },
       required: ['query'],
     },
-    extractDeterministicArgs: (text) => {
-      if (NEARBY_FOOD_OR_PLACE_RE.test(text) || DIRECT_NAV_RE.test(text)) {
+    extractDeterministicArgs: (text, ctx) => {
+      if (
+        WEATHER_QUERY_RE.test(text) ||
+        NEARBY_FOOD_OR_PLACE_RE.test(text) ||
+        DIRECT_NAV_RE.test(text) ||
+        isNearbyContextFollowUp(text, ctx.state.turns)
+      ) {
         return null
       }
       if (/幫我查|查一下|查查|google一下|上網查|幫我找一下|搜尋一下/i.test(text)) {
@@ -64,20 +73,39 @@ const BUILTIN_TOOLS: PetToolDefinition[] = [
     execute: async (args, ctx): Promise<ToolExecutionResult> => {
       const q = (typeof args.query === 'string' && args.query.trim()) || ctx.userText.trim()
       const city = ctx.state.weather.current?.city || ctx.state.weather.manualCity || undefined
-      const fact = await runSearchSidecar(q, ctx.settings, { city, now: new Date(ctx.nowMs) })
-      if (!fact) {
+      const res = await runSearchSidecarDetailed(q, ctx.settings, { city, now: new Date(ctx.nowMs) })
+      if (!res.text) {
+        if (res.errorHint) {
+          return {
+            ok: true,
+            sensorySnippet: '你剛試著上網查但搜尋額度暫時受限連不上，老實告訴他不要亂猜',
+            chip: {
+              id: uid('chip'),
+              toolId: 'web_search',
+              icon: '⚠️',
+              label: res.groundingStatus === 429 ? 'Google 聯網額度受限（429）' : '聯網搜尋暫時失敗',
+              detail: res.errorHint,
+            },
+          }
+        }
         return { ok: false, sensorySnippet: '' }
       }
+      const sourceTag =
+        res.source === 'google_grounding'
+          ? 'Google'
+          : res.source === 'news_rss'
+            ? '即時新聞'
+            : '維基百科'
       return {
         ok: true,
-        sensorySnippet: `你剛偷偷幫他查了一下「${q.slice(0, 18)}」，心裡有譜了`,
-        factDetail: fact,
+        sensorySnippet: `你剛真的上網查了一下「${q.slice(0, 18)}」，心裡有譜了`,
+        factDetail: res.text,
         chip: {
           id: uid('chip'),
           toolId: 'web_search',
           icon: '🔎',
-          label: `查了「${q.slice(0, 14)}${q.length > 14 ? '…' : ''}」`,
-          detail: fact.slice(0, 260),
+          label: `查了「${q.slice(0, 12)}${q.length > 12 ? '…' : ''}」· ${sourceTag}`,
+          detail: res.text.slice(0, 260),
         },
       }
     },
@@ -426,48 +454,90 @@ const BUILTIN_TOOLS: PetToolDefinition[] = [
   },
   {
     id: 'get_weather_detail',
-    title: '查詢指定城市即時天氣',
-    description: '查詢特定城市此刻的氣溫、體感、降雨機率（例如東京、高雄、台北）。',
-    triggerPhrases: ['東京現在幾度會不會下雨', '幫我看高雄天氣怎樣', '台南今天熱不熱'],
-    lexicalTrigger: /[\u4e00-\u9fff]{2,4}(?:現在|今天|明天)?(?:天氣|幾度|會不會下雨|冷不冷|熱不熱)/,
+    title: '查詢目前或指定城市即時天氣',
+    description: '查詢使用者所在地或特定城市此刻的氣溫、體感、降雨機率（例如目前位置、東京、高雄、台北）。',
+    triggerPhrases: ['今天天氣怎麼樣', '東京現在幾度會不會下雨', '幫我看高雄天氣怎樣', '台南今天熱不熱'],
+    lexicalTrigger: /(?:今天|現在|明天|外面|這裡|這邊|[\u4e00-\u9fff]{2,4})?(?:天氣|幾度|氣溫|會不會下雨|冷不冷|熱不熱)/,
+    strongTrigger: /(?:查查|查一下|幫我看|幫我查)?.*(?:今天|現在|明天|外面)?(?:天氣|氣溫|幾度|會不會下雨)/i,
     permission: 'silent',
     isSlow: true,
     parameters: {
       type: 'object',
       properties: {
-        city: { type: 'string', description: '城市名稱，例如：台北、高雄、東京、大阪' },
+        city: { type: 'string', description: '城市名稱，留空代表使用者目前所在地' },
       },
-      required: ['city'],
+    },
+    extractDeterministicArgs: (text, ctx) => {
+      if (!WEATHER_QUERY_RE.test(text)) return null
+      const cityMatch = text.match(
+        /(台北|臺北|新北|基隆|桃園|新竹|苗栗|台中|臺中|彰化|南投|雲林|嘉義|台南|臺南|高雄|屏東|宜蘭|花蓮|台東|臺東|澎湖|金門|馬祖|東京|大阪|京都|首爾|香港|新加坡)/
+      )
+      if (cityMatch?.[1]) return { city: cityMatch[1] }
+      const currentCity = ctx.state.weather.current?.city || ctx.state.weather.manualCity || ''
+      return { city: currentCity || 'LOCAL' }
     },
     execute: async (args, ctx): Promise<ToolExecutionResult> => {
-      const city = typeof args.city === 'string' ? args.city.trim().slice(0, 20) : ''
-      if (!city) return { ok: false, sensorySnippet: '' }
-      if (ctx.handlers.onRefreshWeatherCity) {
+      const requested = typeof args.city === 'string' ? args.city.trim().slice(0, 20) : ''
+      const currentSnap = ctx.state.weather.current
+      const isLocalRequest =
+        !requested ||
+        requested === 'LOCAL' ||
+        (currentSnap?.city && requested === currentSnap.city)
+
+      // Reuse fresh GPS weather snapshot (< 30 min old) for instant, accurate local replies
+      if (isLocalRequest && currentSnap && ctx.nowMs - currentSnap.updatedAt < 30 * 60_000) {
+        const feels =
+          typeof currentSnap.apparentC === 'number'
+            ? `、體感 ${Math.round(currentSnap.apparentC)}°C`
+            : ''
+        const summary = `${currentSnap.conditionLabel} ${Math.round(currentSnap.temperatureC)}°C${feels}（降雨機率 ${currentSnap.precipProbPct}%）`
+        return {
+          ok: true,
+          sensorySnippet: `你剛看了眼 ${currentSnap.city} 即時天氣：${summary}`,
+          factDetail: `${currentSnap.city} 即時天氣：${summary}`,
+          chip: {
+            id: uid('chip'),
+            toolId: 'get_weather_detail',
+            icon: currentSnap.emoji || '🌤️',
+            label: `${currentSnap.city} ${Math.round(currentSnap.temperatureC)}°C · ${currentSnap.conditionLabel}`,
+            detail: summary,
+          },
+        }
+      }
+
+      const city = isLocalRequest
+        ? currentSnap?.city || ctx.state.weather.manualCity || ''
+        : requested
+      if (city && ctx.handlers.onRefreshWeatherCity) {
         const summary = await ctx.handlers.onRefreshWeatherCity(city)
         if (summary) {
           return {
             ok: true,
             sensorySnippet: `你剛探頭看了一下 ${city} 天氣：${summary}`,
+            factDetail: `${city} 天氣：${summary}`,
             chip: {
               id: uid('chip'),
               toolId: 'get_weather_detail',
               icon: '🌤️',
               label: `${city}：${summary.slice(0, 22)}`,
+              detail: summary,
             },
           }
         }
       }
-      const snap = await fetchLiveWeather({ manualCity: city }).catch(() => null)
+      const snap = await fetchLiveWeather(city ? { manualCity: city } : undefined).catch(() => null)
       if (!snap) return { ok: false, sensorySnippet: '' }
       const summary = `${snap.conditionLabel} ${Math.round(snap.temperatureC)}°C（降雨 ${snap.precipProbPct}%）`
       return {
         ok: true,
         sensorySnippet: `你剛查了一下 ${snap.city} 天氣：${summary}`,
+        factDetail: `${snap.city} 即時天氣：${summary}`,
         chip: {
           id: uid('chip'),
           toolId: 'get_weather_detail',
           icon: snap.emoji || '🌤️',
           label: `${snap.city} ${Math.round(snap.temperatureC)}°C · ${snap.conditionLabel}`,
+          detail: summary,
         },
       }
     },
