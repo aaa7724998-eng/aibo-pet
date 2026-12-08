@@ -291,6 +291,7 @@ export default function App() {
               onToggleLikeTurn={chat.handleToggleLikeTurn}
               onToggleFixTurn={chat.handleToggleFixTurn}
               onUndoToolChip={chat.handleUndoToolChip}
+              onShowToast={showToast}
               onArchiveOldTurns={() => store.handleArchiveOldTurns(20)}
               onBackHome={goHome}
               onOpenSettings={openSettings}

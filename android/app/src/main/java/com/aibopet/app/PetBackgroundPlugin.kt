@@ -388,6 +388,116 @@ class PetBackgroundPlugin : Plugin() {
         call.resolve(JSObject().put("stopped", true))
     }
 
+    @PluginMethod
+    fun openNavigation(call: PluginCall) {
+        val destination = (call.getString("destination") ?: "").trim()
+        val lat = call.getDouble("lat")
+        val lon = call.getDouble("lon")
+        val modeRaw = (call.getString("mode") ?: "driving").lowercase()
+        val startCopilotOverlay = call.getBoolean("startCopilotOverlay", false) ?: false
+
+        if (destination.isEmpty() && (lat == null || lon == null)) {
+            call.reject("缺少導航目的地")
+            return
+        }
+
+        val mapsMode = when (modeRaw) {
+            "walking", "w" -> "w"
+            "two_wheeler", "motorcycle", "l" -> "l"
+            else -> "d"
+        }
+
+        val queryTarget = if (lat != null && lon != null) {
+            "$lat,$lon"
+        } else {
+            Uri.encode(destination)
+        }
+
+        var copilotStarted = false
+        if (startCopilotOverlay && Settings.canDrawOverlays(context) && !PetOverlayService.isRunning) {
+            try {
+                val overlayIntent = Intent(context, PetOverlayService::class.java).apply {
+                    action = PetOverlayService.ACTION_START
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(overlayIntent)
+                } else {
+                    context.startService(overlayIntent)
+                }
+                copilotStarted = true
+            } catch (_: Exception) {
+                // Non-fatal: still launch navigation even if overlay couldn't start
+            }
+        }
+
+        // 1. Try Google Maps turn-by-turn navigation intent directly
+        try {
+            val navUri = Uri.parse("google.navigation:q=$queryTarget&mode=$mapsMode")
+            val mapsIntent = Intent(Intent.ACTION_VIEW, navUri).apply {
+                setPackage("com.google.android.apps.maps")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (mapsIntent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(mapsIntent)
+                call.resolve(
+                    JSObject()
+                        .put("launched", true)
+                        .put("via", "native_maps")
+                        .put("copilotStarted", copilotStarted)
+                )
+                return
+            }
+        } catch (_: Exception) {
+            // Fall through to generic geo intent
+        }
+
+        // 2. Fallback to standard geo: URI for any installed map app
+        try {
+            val geoUri = if (lat != null && lon != null) {
+                val label = if (destination.isNotEmpty()) "(${Uri.encode(destination)})" else ""
+                Uri.parse("geo:$lat,$lon?q=$lat,$lon$label")
+            } else {
+                Uri.parse("geo:0,0?q=${Uri.encode(destination)}")
+            }
+            val geoIntent = Intent(Intent.ACTION_VIEW, geoUri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(geoIntent)
+            call.resolve(
+                JSObject()
+                    .put("launched", true)
+                    .put("via", "native_geo")
+                    .put("copilotStarted", copilotStarted)
+            )
+            return
+        } catch (_: Exception) {
+            // Fall through to browser Google Maps directions URL
+        }
+
+        // 3. Final fallback: browser Google Maps directions
+        try {
+            val webMode = when (mapsMode) {
+                "w" -> "walking"
+                "l" -> "two-wheeler"
+                else -> "driving"
+            }
+            val webUrl =
+                "https://www.google.com/maps/dir/?api=1&destination=$queryTarget&travelmode=$webMode"
+            val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse(webUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(webIntent)
+            call.resolve(
+                JSObject()
+                    .put("launched", true)
+                    .put("via", "web")
+                    .put("copilotStarted", copilotStarted)
+            )
+        } catch (e: Exception) {
+            call.reject("無法開啟地圖導航：${e.message}")
+        }
+    }
+
     override fun handleOnDestroy() {
         ttsHelper?.shutdown()
         ttsHelper = null

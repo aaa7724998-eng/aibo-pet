@@ -2,6 +2,11 @@ import { uid } from '../../utils/id'
 import { runSearchSidecar } from '../searchSidecar'
 import { formatSleepDuration } from '../sleepService'
 import { fetchLiveWeather } from '../weatherService'
+import {
+  DIRECT_NAV_RE,
+  findNearbyAndNavigateTool,
+  NEARBY_FOOD_OR_PLACE_RE,
+} from './nearbyNavTool'
 import type { PetToolDefinition, ToolExecutionResult } from './types'
 
 function clampInt(raw: unknown, fallback: number, min: number, max: number): number {
@@ -23,20 +28,21 @@ function parseHoursFromText(text: string): number {
 }
 
 const BUILTIN_TOOLS: PetToolDefinition[] = [
+  findNearbyAndNavigateTool,
   {
     id: 'web_search',
     title: '即時聯網搜尋',
     description:
-      '查詢最新新聞、比賽戰績、股價匯率、店家資訊、附近推薦、展覽電影、或即時百科知識。閒聊不用呼叫。',
+      '查詢最新新聞、比賽戰績、股價匯率、展覽電影、或即時百科與網路資料。若是要找附近吃的或導航，請改用 find_nearby_and_navigate。閒聊不用呼叫。',
     triggerPhrases: [
       '幫我查一下最新新聞或資料',
-      '這附近有什麼好吃的拉麵或咖啡廳',
       '今天比賽戰績或股價匯率多少',
       '這週末有什麼展覽或電影上映',
+      '幫我上網搜尋這個東西',
     ],
     lexicalTrigger:
-      /幫我查|查一下|查查|搜尋|google一下|上網查|附近.*(好吃|餐廳|咖啡|拉麵|店)|最新.*(新聞|比賽|戰績|股價|匯率|上映|展覽)|開到幾點/i,
-    strongTrigger: /幫我查|查一下|google一下|上網查/i,
+      /幫我查|查一下|查查|搜尋|google一下|上網查|幫我找一下|最新.*(新聞|比賽|戰績|股價|匯率|上映|展覽)|開到幾點/i,
+    strongTrigger: /幫我查|查一下|查查|google一下|上網查|幫我找一下|搜尋一下/i,
     permission: 'silent',
     isSlow: true,
     parameters: {
@@ -47,7 +53,10 @@ const BUILTIN_TOOLS: PetToolDefinition[] = [
       required: ['query'],
     },
     extractDeterministicArgs: (text) => {
-      if (/幫我查|查一下|google一下|上網查/i.test(text)) {
+      if (NEARBY_FOOD_OR_PLACE_RE.test(text) || DIRECT_NAV_RE.test(text)) {
+        return null
+      }
+      if (/幫我查|查一下|查查|google一下|上網查|幫我找一下|搜尋一下/i.test(text)) {
         return { query: text.trim() }
       }
       return null

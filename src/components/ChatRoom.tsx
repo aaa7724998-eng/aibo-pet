@@ -24,6 +24,7 @@ import { formatShortTime } from '../utils/id'
 import { compressImageFile } from '../utils/image'
 import { ChatHistoryTools, type ChatFilterKind } from './chat/ChatHistoryTools'
 import { useChatScrollPin } from './chat/useChatScrollPin'
+import { WhisperChipRow } from './chat/WhisperChipRow'
 
 const INITIAL_VISIBLE_TURNS = 28
 const LOAD_MORE_STEP = 30
@@ -44,6 +45,7 @@ interface ChatRoomProps {
   onToggleLikeTurn: (turnId: string) => void
   onToggleFixTurn?: (turnId: string) => void
   onUndoToolChip?: (turnId: string, chipId: string) => void
+  onShowToast?: (message: string) => void
   onArchiveOldTurns?: () => void
   onBackHome: () => void
   onOpenSettings: () => void
@@ -88,6 +90,7 @@ export const ChatRoom = memo(function ChatRoom({
   onToggleLikeTurn,
   onToggleFixTurn,
   onUndoToolChip,
+  onShowToast,
   onArchiveOldTurns,
   onBackHome,
   onOpenSettings,
@@ -105,7 +108,6 @@ export const ChatRoom = memo(function ChatRoom({
   const [historyFilter, setHistoryFilter] = useState<ChatFilterKind>('all')
   const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_TURNS)
   const [previewPhotoUrl, setPreviewPhotoUrl] = useState<string | null>(null)
-  const [expandedChipId, setExpandedChipId] = useState<string | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -404,45 +406,12 @@ export const ChatRoom = memo(function ChatRoom({
                     )}
 
                     {!turn.isPending && turn.toolChips && turn.toolChips.length > 0 && (
-                      <div className="whisper-chip-row" aria-label="順手完成的小動作">
-                        {turn.toolChips.map((chip) => {
-                          const expanded = expandedChipId === chip.id && Boolean(chip.detail)
-                          return (
-                            <div key={chip.id} className="whisper-chip-wrap">
-                              <span className={`whisper-chip ${chip.undone ? 'undone' : ''}`}>
-                                <button
-                                  type="button"
-                                  className="whisper-chip-main"
-                                  onClick={() => {
-                                    if (!chip.detail) return
-                                    setExpandedChipId((cur) => (cur === chip.id ? null : chip.id))
-                                  }}
-                                  aria-expanded={chip.detail ? expanded : undefined}
-                                >
-                                  <span>{chip.icon}</span>
-                                  <span>{chip.undone ? `已撤銷 · ${chip.label}` : chip.label}</span>
-                                </button>
-                                {!chip.undone && chip.undoAction && onUndoToolChip && (
-                                  <button
-                                    type="button"
-                                    className="whisper-chip-undo"
-                                    onClick={() => {
-                                      void hapticLight()
-                                      onUndoToolChip(turn.id, chip.id)
-                                    }}
-                                    aria-label={`撤銷 ${chip.label}`}
-                                  >
-                                    撤銷
-                                  </button>
-                                )}
-                              </span>
-                              {expanded && chip.detail && (
-                                <div className="whisper-chip-detail">{chip.detail}</div>
-                              )}
-                            </div>
-                          )
-                        })}
-                      </div>
+                      <WhisperChipRow
+                        turnId={turn.id}
+                        chips={turn.toolChips}
+                        onUndoToolChip={onUndoToolChip}
+                        onShowToast={onShowToast}
+                      />
                     )}
 
                     {!turn.isPending && (

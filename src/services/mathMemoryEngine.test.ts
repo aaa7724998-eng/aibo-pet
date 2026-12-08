@@ -28,6 +28,12 @@ describe('mathMemoryEngine: 100% LLM-free mathematical memory formation', () => 
       '快要睡覺了呢',
       '是啊 但房',
       '模型出問題了誒',
+      '又給你大更新了 感覺怎麼樣',
+      '你可以上網搜尋資料了誒',
+      '那你查查這附近有什麼吃的',
+      '你有這個功能嗎 哈哈',
+      '那你指指看啊',
+      '在哪裡啊',
     ]
     for (const msg of noise) {
       expect(

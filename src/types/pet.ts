@@ -54,12 +54,21 @@ export interface PetSettings {
   theme: 'system' | 'light' | 'dark'
 }
 
+export interface TurnToolNavAction {
+  destination: string
+  label?: string
+  lat?: number
+  lon?: number
+  mode?: 'driving' | 'walking' | 'two_wheeler'
+}
+
 export interface TurnToolChip {
   id: string
   toolId: string
   icon: string
   label: string
   detail?: string
+  navAction?: TurnToolNavAction
   undoAction?: {
     kind: 'undo_water' | 'delete_wish' | 'uncomplete_wish' | 'reset_pomodoro' | 'delete_memory'
     targetId?: string

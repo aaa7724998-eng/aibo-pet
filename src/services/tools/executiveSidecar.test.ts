@@ -184,4 +184,60 @@ describe('Semantic Tool Router + Subconscious Executive Sidecar', () => {
     expect(prompt).not.toContain('log_water')
     expect(prompt).not.toContain('[OS]')
   })
+
+  it('calls Gemini Function Calling via /v1beta endpoint (regression against 404 bug)', async () => {
+    const state = createInitialPetState(NOW)
+    state.settings.geminiApiKey = 'test-key'
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify({ candidates: [{ content: { parts: [] } }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    )
+
+    try {
+      await runExecutiveSidecar({
+        state,
+        userText: '幫我把願望打勾',
+        nowMs: NOW,
+        handlers: {},
+        skipRemotePlanner: false,
+      })
+
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+      const calledUrl = String(fetchMock.mock.calls[0]?.[0] ?? '')
+      expect(calledUrl).toContain('/v1beta/models/')
+      expect(calledUrl).toContain(':generateContent')
+    } finally {
+      fetchMock.mockRestore()
+    }
+  })
+
+  it('routes nearby food queries and direct navigation requests to find_nearby_and_navigate with clickable navAction chips', async () => {
+    const state = createInitialPetState(NOW)
+    state.weather.manualCity = '四湖鄉'
+
+    // 1. Direct navigation request
+    const navRes = await runExecutiveSidecar({
+      state,
+      userText: '帶我去四湖參天宮',
+      nowMs: NOW,
+      handlers: {},
+      skipRemotePlanner: true,
+    })
+    expect(navRes.ranTools).toEqual(['find_nearby_and_navigate'])
+    expect(navRes.chips).toHaveLength(1)
+    expect(navRes.chips[0].icon).toBe('🧭')
+    expect(navRes.chips[0].navAction?.destination).toBe('四湖參天宮')
+
+    // 2. Nearby food lookup with "查查這附近有什麼吃的" routes to find_nearby_and_navigate (not silent miss)
+    const candidates = routeToolsForTurn({ userText: '那你查查這附近有什麼吃的' })
+    expect(candidates[0]?.tool.id).toBe('find_nearby_and_navigate')
+    expect(candidates[0]?.lexicalScore).toBeGreaterThanOrEqual(0.85)
+
+    // 3. General "查查" query routes to web_search deterministically
+    const searchCandidates = routeToolsForTurn({ userText: '查查今天台積電股價多少' })
+    expect(searchCandidates[0]?.tool.id).toBe('web_search')
+    expect(searchCandidates[0]?.lexicalScore).toBeGreaterThanOrEqual(0.85)
+  })
 })

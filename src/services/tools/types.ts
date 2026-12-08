@@ -37,7 +37,9 @@ export interface ToolExecutionResult {
   sensorySnippet: string
   /** Optional subtle UI whisper chip shown under the reply bubble (supports 1-tap undo) */
   chip?: TurnToolChip
-  /** Optional raw fact block (only used by web_search for rich factual detail) */
+  /** Optional list of chips when a tool yields multiple quick actions (e.g. nearby navigation) */
+  chips?: TurnToolChip[]
+  /** Optional raw fact block (only used by web_search / nearby lookup for rich factual detail) */
   factDetail?: string
 }
 

@@ -74,6 +74,13 @@ interface PetBackgroundPluginInterface {
   }) => Promise<{ savedPath: string; shared: boolean }>
   speakTts: (opts: { text: string; rate?: number; pitch?: number }) => Promise<{ ok: boolean }>
   stopTts: () => Promise<{ stopped: boolean }>
+  openNavigation: (opts: {
+    destination: string
+    lat?: number
+    lon?: number
+    mode?: 'driving' | 'walking' | 'two_wheeler'
+    startCopilotOverlay?: boolean
+  }) => Promise<{ launched: boolean; via: 'native_maps' | 'native_geo' | 'web'; copilotStarted?: boolean }>
   addListener: (
     eventName: 'ttsState',
     cb: (ev: { speaking: boolean }) => void
@@ -329,6 +336,25 @@ export async function getNativeLocation(): Promise<{
       return { lat: res.lat, lon: res.lon, accuracy: res.accuracy }
     }
     return null
+  } catch {
+    return null
+  }
+}
+
+export async function openNativeNavigation(opts: {
+  destination: string
+  lat?: number
+  lon?: number
+  mode?: 'driving' | 'walking' | 'two_wheeler'
+  startCopilotOverlay?: boolean
+}): Promise<{
+  launched: boolean
+  via: 'native_maps' | 'native_geo' | 'web'
+  copilotStarted?: boolean
+} | null> {
+  if (!Capacitor.isNativePlatform()) return null
+  try {
+    return await PetBackground.openNavigation(opts)
   } catch {
     return null
   }

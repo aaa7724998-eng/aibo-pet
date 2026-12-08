@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.2
+### Added
+- **附近真實店家搜尋與一鍵 Google Maps 導航（`services/navigationService.ts`、`find_nearby_and_navigate`、`WhisperChipRow.tsx`、`PetBackgroundPlugin.kt`）**：
+  - 結合 Android/Web 真實 GPS、OpenStreetMap Overpass 餐飲店家與 Gemini Google Search Grounding 同步查詢附近真實店名、方位與距離，並在回覆泡泡下方產生 **`🔎` 查詢細節** 與 **`🧭` 一鍵導航** 微動作膠囊。
+  - 支援直接說「帶我去〇〇／導航到〇〇」及接續追問「帶我去那家／在哪裡啊」（自動銜接最近建議店家）。
+  - Android 端實作原生 `openNavigation`（優先呼叫 `google.navigation:` 直啟 Google Maps 導航、依序退回 `geo:` 與網頁路線），若已開啟懸浮視窗權限會自動喚起 Aibo 桌面懸浮窗當語音副駕。
+
+### Fixed
+- **修復潛意識工具腦 404 Bug（`executiveSidecar.ts`）**：補回 `planViaGeminiFunctionCalling` 缺少的 `/v1beta` 路徑並擴充 `5xx`／網路異常備援鏈，讓自動呼叫工具與即時聯網真正生效。
+- 補齊 `web_search` 的「查查／幫我找／搜尋一下」等自然口語觸發詞，並提升 Google Grounding 查詢逾時與字數上限。
+- 收緊純數學記憶引擎（`mathMemoryEngine.ts`）的對寵問句／指令過濾，避免「又給你大更新了 感覺怎麼樣」「查查這附近有什麼吃的」等問句誤入使用者記憶。
+
 ## 0.4.1
 ### Added
 - **純數學記憶形成引擎（`services/mathMemoryEngine.ts`）**：完全不經 LLM（0 額外呼叫、0 503/429 失憶），透過 TF-IDF 資訊熵＋陳述方向門控＋線上向量質心聚類與赫布強化（×2/×3 自動固化）＋艾賓浩斯遺忘曲線（`computeMemoryRetention`）＋餘弦/實體/同場時段自動連邊形成記憶。

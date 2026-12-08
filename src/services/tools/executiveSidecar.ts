@@ -90,7 +90,7 @@ async function planViaGeminiFunctionCalling(params: {
     const timer = globalThis.setTimeout(() => controller.abort(), 6500)
     try {
       const res = await fetch(
-        `${GEMINI_BASE_URL}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        `${GEMINI_BASE_URL}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -98,7 +98,13 @@ async function planViaGeminiFunctionCalling(params: {
           signal: controller.signal,
         }
       )
-      if ((res.status === 429 || res.status === 503) && i < chain.length - 1) continue
+      const retryable =
+        res.status === 429 ||
+        res.status === 503 ||
+        res.status === 500 ||
+        res.status === 502 ||
+        res.status === 504
+      if (retryable && i < chain.length - 1) continue
       if (!res.ok) return []
 
       const data = (await res.json()) as {
@@ -140,6 +146,7 @@ async function planViaGeminiFunctionCalling(params: {
       }
       return calls
     } catch {
+      if (i < chain.length - 1) continue
       return []
     } finally {
       globalThis.clearTimeout(timer)
@@ -317,8 +324,8 @@ export async function runExecutiveSidecar(params: {
         ? await planViaGeminiFunctionCalling({ candidates, ctx })
         : await planViaLightweightJson({ candidates, ctx })
 
-    // If Executive LLM failed/returned empty on a crystal-clear strong trigger, fall back to deterministic hit
-    if (planned.length === 0 && deterministicHits.length > 0 && candidates[0].lexicalScore >= 0.85) {
+    // If Executive LLM failed/returned empty on a matched lexical trigger, fall back to deterministic hit
+    if (planned.length === 0 && deterministicHits.length > 0 && candidates[0].lexicalScore >= 0.68) {
       planned = deterministicHits
     }
   } else if (deterministicHits.length > 0) {
@@ -355,6 +362,7 @@ export async function runExecutiveSidecar(params: {
         results.push(res)
         ranTools.push(tool.id)
         if (res.chip) chips.push(res.chip)
+        if (res.chips && res.chips.length > 0) chips.push(...res.chips)
         if (res.factDetail) {
           searchFact = searchFact ? `${searchFact}\n${res.factDetail}` : res.factDetail
         }

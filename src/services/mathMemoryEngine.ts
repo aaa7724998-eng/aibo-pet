@@ -15,9 +15,9 @@ const MAX_GRAPH_LINKS = 6
 const TRIVIAL_UTTERANCE_RE =
   /^(?:早安|早啊|早|午安|晚安|安安|哈+|呵+|嘿+|嗨+|哈囉|好啊|好喔|好的|好|嗯+|對啊|對喔|對|是啊|沒錯|真的嗎|真的|謝謝你?|感謝|抱歉啦?|對不起|睡了|拜拜|掰掰|喔+|欸+|誒+|沒關係|還好|不知道|隨便|收的好好的|太好了|沒事)[！!？?。.…~～\s]*$/
 
-/** Questions aimed at the pet or system status (not self-disclosures about the user) */
+/** Questions or requests aimed at the pet or system status (not self-disclosures about the user) */
 const PET_DIRECTED_Q_RE =
-  /^(?:你|妳|Aibo|小寵物).{0,24}(?:嗎|呢|什麼|怎麼|哪裡|哪個|誰|幾點|怎樣|願望)[？?\s]*$|(?:外面|今天|現在)(?:感覺|天氣|做了)?(?:怎麼樣|什麼|好不好)[啊呀呢嗎？?\s]*$|^(?:讓你|給你|幫你)(?:許個願望|看|吃)|模型出問題|連不上|當機|報錯|503|429/i
+  /^(?:那)?(?:你|妳|Aibo|小寵物).{0,26}(?:嗎|呢|什麼|怎麼|哪裡|哪個|誰|幾點|怎樣|願望|指指看|功能)[啊呀呢嗎啦誒欸？?\s]*$|^(?:那)?(?:你|妳|幫我)?(?:查查|查一下|幫我查|上網查|搜尋|找一下)|(?:感覺|覺得)怎麼樣[啊呀呢嗎？?\s]*$|^(?:又|剛)?(?:給你|幫你|讓你)(?:大?更新|許個願望|看|吃|升級)|(?:外面|今天|現在)(?:感覺|天氣|做了)?(?:怎麼樣|什麼|好不好)[啊呀呢嗎？?\s]*$|^(?:在哪裡|怎麼去|帶我去|幫我導航|導航去|導航到)|模型出問題|連不上|當機|報錯|503|429/i
 
 /** Ephemeral turn-closing / immediate bedtime logistics (not durable memories) */
 const EPHEMERAL_LOGISTICS_RE =
