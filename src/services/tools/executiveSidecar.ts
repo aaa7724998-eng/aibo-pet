@@ -98,7 +98,7 @@ async function planViaGeminiFunctionCalling(params: {
           signal: controller.signal,
         }
       )
-      if (res.status === 429 && i < chain.length - 1) continue
+      if ((res.status === 429 || res.status === 503) && i < chain.length - 1) continue
       if (!res.ok) return []
 
       const data = (await res.json()) as {

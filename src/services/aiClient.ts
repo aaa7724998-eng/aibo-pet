@@ -543,8 +543,10 @@ export async function generatePetReply(
         }
       } catch (err) {
         lastError = err
-        const is429 = err instanceof HttpStatusError && err.status === 429
-        if (!is429 || i === chain.length - 1) {
+        const isRetryable =
+          err instanceof HttpStatusError &&
+          (err.status === 429 || err.status === 503 || err.status === 500 || err.status === 502 || err.status === 504)
+        if (!isRetryable || i === chain.length - 1) {
           throw err
         }
       }
@@ -590,7 +592,7 @@ export async function callLightweightText(
 
   if (settings.provider === 'gemini') {
     const chain = usePrimaryModel
-      ? [primaryModel]
+      ? getGeminiFallbackChain(primaryModel, settings.autoFallbackOn429)
       : getGeminiBackgroundChain(primaryModel, settings.autoFallbackOn429)
 
     let lastError: unknown = null
@@ -609,8 +611,10 @@ export async function callLightweightText(
         })
       } catch (err) {
         lastError = err
-        const is429 = err instanceof HttpStatusError && err.status === 429
-        if (!is429 || i === chain.length - 1) {
+        const isRetryable =
+          err instanceof HttpStatusError &&
+          (err.status === 429 || err.status === 503 || err.status === 500 || err.status === 502 || err.status === 504)
+        if (!isRetryable || i === chain.length - 1) {
           throw err
         }
       }

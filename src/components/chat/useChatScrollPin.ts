@@ -17,6 +17,7 @@ export function useChatScrollPin(deps: {
   const composerRef = useRef<HTMLDivElement>(null)
   const isNearBottomRef = useRef(true)
   const suppressAutoPinRef = useRef(false)
+  const composerFocusedRef = useRef(false)
   const [showScrollBottom, setShowScrollBottom] = useState(false)
 
   const pinBottomNow = useCallback((smooth = false) => {
@@ -50,6 +51,30 @@ export function useChatScrollPin(deps: {
     pinBottomAfterLayout()
   }, [pinBottomAfterLayout, pinBottomNow])
 
+  const setComposerFocused = useCallback(
+    (focused: boolean) => {
+      composerFocusedRef.current = focused
+      if (typeof window === 'undefined') return
+      const isMobile = window.innerWidth <= 860
+      if (focused && isMobile) {
+        document.documentElement.dataset.keyboard = 'open'
+        if (window.scrollY !== 0) window.scrollTo(0, 0)
+        forcePinBottom()
+      } else if (!focused) {
+        // Delay slightly so send-button tap registers cleanly before bottom dock returns
+        window.setTimeout(() => {
+          if (composerFocusedRef.current) return
+          const vv = window.visualViewport
+          const keyboardStillOpen = vv ? window.innerHeight - vv.height > 130 : false
+          if (!keyboardStillOpen) {
+            delete document.documentElement.dataset.keyboard
+          }
+        }, 140)
+      }
+    },
+    [forcePinBottom]
+  )
+
   const handleScroll = useCallback(() => {
     const el = scrollRef.current
     if (!el) return
@@ -72,7 +97,7 @@ export function useChatScrollPin(deps: {
     }
   }, [turnCount, lastTurnKey, isReplying, pendingImageCount, pinBottomNow, pinBottomAfterLayout])
 
-  // Mobile soft keyboard & VisualViewport guard (stops iOS/Android WebView from pushing chat upward)
+  // Mobile soft keyboard & VisualViewport guard (stops iOS/Android WebView from pushing chat upward or showing dock over composer)
   useEffect(() => {
     if (typeof window === 'undefined') return
     const vv = window.visualViewport
@@ -81,7 +106,12 @@ export function useChatScrollPin(deps: {
     const syncViewport = () => {
       const currentH = vv ? vv.height : window.innerHeight
       if (currentH > baselineHeight) baselineHeight = currentH
-      const keyboardOpen = baselineHeight - currentH > 130
+      if (vv && currentH > 200) {
+        document.documentElement.style.setProperty('--app-vh', `${Math.round(currentH)}px`)
+      }
+      const isMobile = window.innerWidth <= 860
+      const keyboardOpen =
+        isMobile && (baselineHeight - currentH > 110 || composerFocusedRef.current)
       if (keyboardOpen) {
         document.documentElement.dataset.keyboard = 'open'
       } else {
@@ -96,6 +126,7 @@ export function useChatScrollPin(deps: {
       }
     }
 
+    syncViewport()
     vv?.addEventListener('resize', syncViewport)
     vv?.addEventListener('scroll', syncViewport)
     window.addEventListener('resize', syncViewport)
@@ -105,6 +136,7 @@ export function useChatScrollPin(deps: {
       vv?.removeEventListener('scroll', syncViewport)
       window.removeEventListener('resize', syncViewport)
       delete document.documentElement.dataset.keyboard
+      document.documentElement.style.removeProperty('--app-vh')
     }
   }, [pinBottomAfterLayout])
 
@@ -154,6 +186,7 @@ export function useChatScrollPin(deps: {
     showScrollBottom,
     handleScroll,
     forcePinBottom,
+    setComposerFocused,
     scrollToBottom: pinBottomNow,
     preserveScrollOnPrepend,
     handleMediaLoaded,

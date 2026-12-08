@@ -144,6 +144,7 @@ export const ChatRoom = memo(function ChatRoom({
     showScrollBottom,
     handleScroll,
     forcePinBottom,
+    setComposerFocused,
     scrollToBottom,
     preserveScrollOnPrepend,
     handleMediaLoaded,
@@ -636,8 +637,10 @@ export const ChatRoom = memo(function ChatRoom({
           }
           onFocus={() => {
             setQuickDockOpen(false)
-            if (window.scrollY !== 0) window.scrollTo(0, 0)
-            forcePinBottom()
+            setComposerFocused(true)
+          }}
+          onBlur={() => {
+            setComposerFocused(false)
           }}
           onChange={(e) => {
             setInput(e.target.value)
