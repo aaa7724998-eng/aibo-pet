@@ -32,6 +32,7 @@ jobs:
         run: |
           npm ci
           npm run lint
+          npm run check:guard
           npm test
           npm run build
           npx cap sync android
