@@ -537,6 +537,60 @@ class PetBackgroundPlugin : Plugin() {
         }.start()
     }
 
+    @PluginMethod
+    fun startSleepSensor(call: PluginCall) {
+        try {
+            val intent = Intent(context, PetSleepSensorService::class.java).apply {
+                action = PetSleepSensorService.ACTION_START
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+            call.resolve(JSObject().put("running", true))
+        } catch (e: Exception) {
+            call.resolve(JSObject().put("running", false).put("error", e.message ?: ""))
+        }
+    }
+
+    @PluginMethod
+    fun stopSleepSensor(call: PluginCall) {
+        try {
+            val intent = Intent(context, PetSleepSensorService::class.java).apply {
+                action = PetSleepSensorService.ACTION_STOP
+            }
+            context.startService(intent)
+        } catch (_: Exception) {
+            // ignore
+        }
+        val stored = PetSleepSensorService.readStoredEpochs(context)
+        val arr = com.getcapacitor.JSArray()
+        for (v in stored) arr.put(v)
+        call.resolve(
+            JSObject()
+                .put("running", false)
+                .put("epochs", arr)
+                .put("startedAt", PetSleepSensorService.readStartedAt(context))
+                .put("sensorName", PetSleepSensorService.readSensorName(context))
+        )
+    }
+
+    @PluginMethod
+    fun getSleepSensorStatus(call: PluginCall) {
+        val stored = PetSleepSensorService.readStoredEpochs(context)
+        val arr = com.getcapacitor.JSArray()
+        for (v in stored) arr.put(v)
+        call.resolve(
+            JSObject()
+                .put("running", PetSleepSensorService.isRunning)
+                .put("epochCount", maxOf(PetSleepSensorService.currentEpochCount, stored.size))
+                .put("latestLevel", PetSleepSensorService.latestMovementLevel)
+                .put("epochs", arr)
+                .put("sensorName", PetSleepSensorService.readSensorName(context))
+        )
+    }
+
     override fun handleOnDestroy() {
         ttsHelper?.shutdown()
         ttsHelper = null

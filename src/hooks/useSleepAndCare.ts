@@ -30,10 +30,13 @@ import {
   writeSleepToHealthConnect,
 } from '../services/healthConnectBridge'
 import { hapticLight, hapticSuccess } from '../services/nativeBridge'
+import { estimateSleepStagesFromEpochs } from '../services/sleepActigraphy'
 import { petSleepAudio } from '../services/sleepAudio'
+import { startSleepSensorTracking, stopSleepSensorTracking } from '../services/sleepSensorBridge'
 import {
   createSleepSession,
   formatSleepDuration,
+  formatStageCompact,
   getWakeupPetReaction,
   MIN_MEANINGFUL_SLEEP_MIN,
 } from '../services/sleepService'
@@ -427,6 +430,7 @@ export function useSleepAndCare({
   )
 
   const handleStartSleep = useCallback(() => {
+    void startSleepSensorTracking()
     setState((prev) => ({
       ...prev,
       sleep: { ...prev.sleep, isSleeping: true, sleepStartedAt: Date.now() },
@@ -447,6 +451,7 @@ export function useSleepAndCare({
     const now = Date.now()
 
     if (!startedAt) {
+      void stopSleepSensorTracking()
       setState((prev) => ({
         ...prev,
         sleep: { ...prev.sleep, isSleeping: false, sleepStartedAt: null },
@@ -456,6 +461,7 @@ export function useSleepAndCare({
 
     const durationMin = Math.round((now - startedAt) / 60_000)
     if (durationMin < MIN_MEANINGFUL_SLEEP_MIN) {
+      void stopSleepSensorTracking()
       setState((prev) => ({
         ...prev,
         sleep: { ...prev.sleep, isSleeping: false, sleepStartedAt: null },
@@ -466,54 +472,80 @@ export function useSleepAndCare({
       return
     }
 
-    const session = createSleepSession({
-      startTimeMs: startedAt,
-      endTimeMs: now,
-      source: 'companion',
-    })
-    const reaction = getWakeupPetReaction(snap.pet.bond, session)
-    void hapticSuccess()
-    showWhisper(reaction.text)
-    showToast(`☀️ 早安！本次睡眠 ${formatSleepDuration(session.durationMin)}（${session.score} 分）`)
+    void stopSleepSensorTracking().then(({ epochs }) => {
+      const est = estimateSleepStagesFromEpochs({
+        epochs,
+        startTimeMs: startedAt,
+        endTimeMs: now,
+      })
 
-    if (isNative) {
-      void writeSleepToHealthConnect(startedAt, now, `與 ${snap.pet.name} 一起入睡`).then((ok) => {
-        if (ok) {
-          showToast(`🩺 已同步寫入 Android 健康連線（${formatSleepDuration(session.durationMin)}）`)
-        } else {
-          showToast('💡 尚未開啟健康連線寫入權限，可到「陪睡」分頁點同步授權')
+      const hasEstStages = est.sensorQuality === 'good'
+      const session = createSleepSession({
+        startTimeMs: startedAt,
+        endTimeMs: now,
+        source: 'companion',
+        sourceLabel: est.sourceLabel,
+        ...(hasEstStages
+          ? {
+              deepMin: est.deepMin,
+              remMin: est.remMin,
+              lightMin: est.lightMin,
+              awakeMin: est.awakeMin,
+            }
+          : {}),
+      })
+      const reaction = getWakeupPetReaction(snap.pet.bond, session)
+      void hapticSuccess()
+      showWhisper(reaction.text)
+      if (hasEstStages) {
+        showToast(
+          `☀️ 早安！本次 ${formatSleepDuration(session.durationMin)}（深眠 ${formatStageCompact(est.deepMin)} · REM ${formatStageCompact(est.remMin)}）`
+        )
+      } else if (est.sensorQuality === 'low_signal') {
+        showToast(
+          `☀️ 早安！本次 ${formatSleepDuration(session.durationMin)}（放床墊角邊即可估算深淺眠）`
+        )
+      } else {
+        showToast(`☀️ 早安！本次睡眠 ${formatSleepDuration(session.durationMin)}（${session.score} 分）`)
+      }
+
+      if (isNative) {
+        void writeSleepToHealthConnect(startedAt, now, `與 ${snap.pet.name} 一起入睡`).then((ok) => {
+          if (ok) {
+            showToast(`🩺 已同步寫入 Android 健康連線（${formatSleepDuration(session.durationMin)}）`)
+          }
+        })
+      }
+
+      setState((prev) => {
+        const beforeStage = getBondStage(prev.pet.bond)
+        const nextBond = prev.pet.bond + 2
+        const afterStage = getBondStage(nextBond)
+        const leveledUp = afterStage.level > beforeStage.level
+        if (leveledUp) triggerLevelUpCelebration(prev.pet.name, afterStage.title)
+        const todayKey = getDateKeyForTimestamp(now)
+        return {
+          ...prev,
+          sleep: {
+            isSleeping: false,
+            sleepStartedAt: null,
+            sessions: [session, ...prev.sleep.sessions].slice(0, 30),
+          },
+          pet: {
+            ...prev.pet,
+            bond: nextBond,
+            activeExpression: reaction.expression,
+            pendingTouchHint: `對方剛睡了 ${formatSleepDuration(session.durationMin)} 醒來`,
+            lastInteractionAt: now,
+          },
+          dailyLogs: leveledUp
+            ? updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
+                ...cur,
+                stageUpTo: afterStage.level as 2 | 3 | 4,
+              }))
+            : prev.dailyLogs,
         }
       })
-    }
-
-    setState((prev) => {
-      const beforeStage = getBondStage(prev.pet.bond)
-      const nextBond = prev.pet.bond + 2
-      const afterStage = getBondStage(nextBond)
-      const leveledUp = afterStage.level > beforeStage.level
-      if (leveledUp) triggerLevelUpCelebration(prev.pet.name, afterStage.title)
-      const todayKey = getDateKeyForTimestamp(now)
-      return {
-        ...prev,
-        sleep: {
-          isSleeping: false,
-          sleepStartedAt: null,
-          sessions: [session, ...prev.sleep.sessions].slice(0, 30),
-        },
-        pet: {
-          ...prev.pet,
-          bond: nextBond,
-          activeExpression: reaction.expression,
-          pendingTouchHint: `對方剛睡了 ${formatSleepDuration(session.durationMin)} 醒來`,
-          lastInteractionAt: now,
-        },
-        dailyLogs: leveledUp
-          ? updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
-              ...cur,
-              stageUpTo: afterStage.level as 2 | 3 | 4,
-            }))
-          : prev.dailyLogs,
-      }
     })
   }, [isNative, setState, showToast, showWhisper, stateRef, triggerLevelUpCelebration])
 

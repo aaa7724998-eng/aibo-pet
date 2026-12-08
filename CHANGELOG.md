@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.6
+### Added
+- **純手機免手錶睡眠階段偵測（`PetSleepSensorService.kt`、`sleepSensorBridge.ts`、`sleepActigraphy.ts`）**：
+  - 進入「🌙 晚安陪睡模式」時自動啟動 Android 低耗電前景感測服務（硬體 FIFO 5 秒批次取樣加速度計，鎖屏不中斷；網頁版亦支援 `DeviceMotion`）。
+  - 醒來時以純數學 Cole-Kripke 平滑濾波＋90 分鐘生理週期模型，依翻身節律自動估算 **深眠、REM、淺眠與清醒比例** 並畫出彩色階段條（標示為 `手機翻身估算`）。
+  - 內建硬桌面防呆：若手機整晚放在無震動床頭櫃，會誠實提示「放床墊角邊可測翻身」而不憑空捏造假數據。
+
 ## 0.4.5
 ### Changed
 - **去遊戲化・保留底層自然默契過渡**：

@@ -82,6 +82,20 @@ interface PetBackgroundPluginInterface {
     startCopilotOverlay?: boolean
   }) => Promise<{ launched: boolean; via: 'native_maps' | 'native_geo' | 'web'; copilotStarted?: boolean }>
   fetchPublicText: (opts: { url: string }) => Promise<{ ok: boolean; status: number; text: string }>
+  startSleepSensor: () => Promise<{ running: boolean; error?: string }>
+  stopSleepSensor: () => Promise<{
+    running: boolean
+    epochs: number[]
+    startedAt: number
+    sensorName: string
+  }>
+  getSleepSensorStatus: () => Promise<{
+    running: boolean
+    epochCount: number
+    latestLevel: number
+    epochs: number[]
+    sensorName: string
+  }>
   addListener: (
     eventName: 'ttsState',
     cb: (ev: { speaking: boolean }) => void
@@ -366,6 +380,56 @@ export async function fetchNativePublicText(url: string): Promise<string | null>
   try {
     const res = await PetBackground.fetchPublicText({ url })
     return res?.ok && res.text ? res.text : null
+  } catch {
+    return null
+  }
+}
+
+export async function startNativeSleepSensor(): Promise<boolean> {
+  if (!Capacitor.isNativePlatform()) return false
+  try {
+    const res = await PetBackground.startSleepSensor()
+    return Boolean(res?.running)
+  } catch {
+    return false
+  }
+}
+
+export async function stopNativeSleepSensor(): Promise<{
+  epochs: number[]
+  startedAt: number
+  sensorName: string
+} | null> {
+  if (!Capacitor.isNativePlatform()) return null
+  try {
+    const res = await PetBackground.stopSleepSensor()
+    return {
+      epochs: Array.isArray(res?.epochs) ? res.epochs.map((n) => Number(n) || 0) : [],
+      startedAt: Number(res?.startedAt ?? 0),
+      sensorName: res?.sensorName ?? '',
+    }
+  } catch {
+    return null
+  }
+}
+
+export async function getNativeSleepSensorStatus(): Promise<{
+  running: boolean
+  epochCount: number
+  latestLevel: number
+  epochs: number[]
+  sensorName: string
+} | null> {
+  if (!Capacitor.isNativePlatform()) return null
+  try {
+    const res = await PetBackground.getSleepSensorStatus()
+    return {
+      running: Boolean(res?.running),
+      epochCount: Number(res?.epochCount ?? 0),
+      latestLevel: Number(res?.latestLevel ?? 0),
+      epochs: Array.isArray(res?.epochs) ? res.epochs.map((n) => Number(n) || 0) : [],
+      sensorName: res?.sensorName ?? '',
+    }
   } catch {
     return null
   }

@@ -109,10 +109,10 @@ export const SleepPanel = memo(function SleepPanel({
       {/* Bedtime Sanctuary Launcher */}
       <div className="pomo-clock-card">
         <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 4 }}>
-          🌙 晚安陪睡模式
+          🌙 晚安陪睡模式（純手機翻身偵測）
         </div>
         <div className="field-hint">
-          進入低亮度暖暗星空畫面，{petName} 會安靜陪著你入睡並記錄睡眠時長。
+          免戴手錶！把手機放床墊邊角（勿壓枕頭下），{petName} 會在背景低耗電偵測翻身節律，醒來自動估算深眠、淺眠、REM 與清醒比例（供生活趨勢參考）。
         </div>
         <div style={{ display: 'flex', gap: 8, justifyContent: 'center', marginTop: 12, flexWrap: 'wrap' }}>
           <button

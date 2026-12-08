@@ -69,6 +69,16 @@
                 android:value="Floating interactive desktop pet overlay for Aibo companion" />
         </service>
 
+        <!-- Overnight Low-Power Sleep Actigraphy Sensor Service -->
+        <service
+            android:name=".PetSleepSensorService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Overnight mattress motion sensor for bedtime sleep stage estimation" />
+        </service>
+
         <!-- Staleness-guarded Daily Notification Receiver -->
         <receiver
             android:name=".PetDailyNotificationReceiver"
