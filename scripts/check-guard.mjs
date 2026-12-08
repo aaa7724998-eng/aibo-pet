@@ -14,14 +14,8 @@ const DEFAULT_MAX_TS_LINES = 450
  * Phase 3 will split the heaviest services/hooks and remove them from this list.
  */
 const LINE_LIMIT_ALLOWLIST = {
-  'src/services/storage.ts': 1147,
-  'src/hooks/useSleepAndCare.ts': 797,
-  'src/hooks/usePetStore.ts': 794,
-  'src/services/mathMemoryEngine.ts': 786,
-  'src/services/resonanceField.ts': 745,
   'src/services/aiClient.ts': 722,
   'src/components/ChatRoom.tsx': 693,
-  'src/hooks/usePetChat.ts': 666,
   'src/services/tools/builtinTools.ts': 613,
   'src/services/associativeMemory.ts': 604,
   'src/services/outingSpots.ts': 602,
@@ -29,7 +23,6 @@ const LINE_LIMIT_ALLOWLIST = {
   'src/services/diaryService.ts': 535,
   'src/services/gpsRoamingService.ts': 527,
   'src/App.tsx': 514,
-  'src/services/petSelfEngine.ts': 502,
   'src/services/gomokuEngine.ts': 492,
   'src/services/hippocampus.ts': 482,
   'src/services/navigationService.ts': 473,

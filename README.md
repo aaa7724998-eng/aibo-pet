@@ -44,7 +44,7 @@ Aibo Pet 的核心是「**自然日常聊天 × 慢慢變熟**」。目前功能
 1. **功能凍結**：新增功能需先說明如何強化「自然度」或「熟悉感」，否則不收。
 2. **不破壞自然度防火牆**：主對話維持零 Tool Calling、零強制 `[OS]`，記憶召回維持上限。
 3. **每個 PR 附測試**：services 以 vitest（node）測，元件／hooks 以 `// @vitest-environment jsdom` + Testing Library 測。
-4. **單檔 < 600 行**：超過就拆（參考 `components/companion/`、`components/notebook/`、`services/outingSpots.ts`）。
+4. **單檔 <= 450 行**（由 `npm run check:guard` 自動把關，詳見 [AGENTS.md](./AGENTS.md) 與 [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)）。
 5. **重面板走動態載入**：Companion／Notebook／Settings／Sleep 皆為 `lazy`，閒置時預載。
 
 ---
@@ -54,9 +54,9 @@ Aibo Pet 的核心是「**自然日常聊天 × 慢慢變熟**」。目前功能
 ```text
 src/
 ├── App.tsx                  # 輕量組裝與版面層
-├── hooks/                   # 領域邏輯拆分（Store / NativeSync / Chat / Outing / Diary / SleepAndCare）
+├── hooks/                   # 領域邏輯拆分（Store / MemoryActions / BackupAndHistory / NativeSync / Chat / Outing / Diary / Care / Pomodoro / Sleep）
 ├── components/              # Live2D 舞台、3 段滑動聊天抽屜、陪伴抽屜、小本本、陪睡聖殿、設定彈窗
-├── services/                # AI Client、Prompt 防火牆、海馬迴向量記憶、IndexedDB v2 媒體分離儲存、GPS/外出/日記/五子棋
+├── services/                # AI Client、ChatOrchestrator、Prompt 防火牆、雙向隔離海馬迴、IndexedDB v3 分離儲存（storage/）、GPS/外出/日記/五子棋
 ├── styles/                  # 模組化 CSS（tokens / base / stage / chat / drawers / sleep-and-games / atmosphere-mobile / outing-and-diary）
 └── utils/                   # 圖片壓縮、拍立得明信片 Canvas 繪製
 android/app/src/main/java/com/aibopet/app/
@@ -81,8 +81,9 @@ npm ci
 # 啟動開發伺服器
 npm run dev
 
-# 靜態檢查、單元測試與正式建置
+# 靜態檢查、架構守衛、單元測試與正式建置
 npm run lint
+npm run check:guard
 npm test
 npm run build
 ```
@@ -115,7 +116,7 @@ cd android
 
 ## 資料隱私與第三方資產說明
 
-- **本機優先（BYOK）**：所有對話、記憶、睡眠與明信片皆僅儲存於使用者本機（IndexedDB v2，媒體與狀態分離儲存）；匯出 JSON 備份時會自動清除所有 API Key。
+- **本機優先（BYOK）**：所有對話、記憶、睡眠與明信片皆僅儲存於使用者本機（IndexedDB v3：meta / chat_turns 分頁 / media Blob 分離儲存）；匯出 JSON 備份時會自動清除所有 API Key。
 - **第三方資源與授權提醒**：
   - 本專案內含 Live2D Cubism SDK Core（`public/vendor/live2dcubismcore.min.js`）與模型資產（`public/models/ug/`）；若計畫將本專案用於商業發行或上架公開應用程式商店，請先確認並遵守 Live2D Cubism SDK 官方授權條款及模型原作者之使用規範。
   - 真實周邊探索使用 OpenStreetMap Overpass 公開資料（© OpenStreetMap contributors，ODbL）；即時天氣使用 Open-Meteo API。
