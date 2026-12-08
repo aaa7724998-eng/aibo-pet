@@ -6,6 +6,7 @@ import {
   extractEntitiesLocal,
   getMemoryEntities,
 } from './associativeMemory'
+import { getMemorySubject } from './memoryPerspective'
 import { cosineSimilarity } from './vectorMemory'
 
 export const CONSOLIDATION_COOLDOWN_MS = 18 * 3_600_000
@@ -63,8 +64,8 @@ export function shouldRunSleepConsolidation(state: PetAppState, nowMs = Date.now
 /**
  * Pure local graph consolidation pass (0 API calls):
  * 1. Backfills missing entities for legacy memories.
- * 2. Prunes dangling links to deleted memory IDs.
- * 3. Rebuilds entity + vector associative edges across all active memories.
+ * 2. Prunes dangling and cross-subject links (strictly isolates owner vs pet blocks).
+ * 3. Rebuilds entity + vector associative edges within each subject block.
  * 4. Quietly closes open loops that are > 72h overdue.
  */
 export function runLocalGraphConsolidation(
@@ -76,12 +77,23 @@ export function runLocalGraphConsolidation(
   resolvedExpiredLoops: number
 } {
   const beforeLinkCount = countMemoryGraphLinks(memories)
-  const validIds = new Set(memories.map((m) => m.id))
+  const byId = new Map(memories.map((m) => [m.id, m]))
   let resolvedExpiredLoops = 0
 
   const cloned: MemoryNote[] = memories.map((m) => {
     const entities = m.entities && m.entities.length > 0 ? m.entities : extractEntitiesLocal(m.text, 5)
-    const cleanLinks = (m.links ?? []).filter((l) => validIds.has(l.targetId) && l.targetId !== m.id)
+    const subj = getMemorySubject(m)
+    const cleanLinks = (m.links ?? []).filter((l) => {
+      const target = byId.get(l.targetId)
+      return Boolean(target && target.id !== m.id && getMemorySubject(target) === subj)
+    })
+    const supersededTarget = m.supersededById ? byId.get(m.supersededById) : undefined
+    const cleanSupersededById =
+      supersededTarget &&
+      supersededTarget.id !== m.id &&
+      getMemorySubject(supersededTarget) === subj
+        ? m.supersededById
+        : undefined
     let openLoopResolvedAt = m.openLoopResolvedAt
     if (
       !openLoopResolvedAt &&
@@ -95,6 +107,7 @@ export function runLocalGraphConsolidation(
       ...m,
       entities,
       links: cleanLinks,
+      supersededById: cleanSupersededById,
       openLoopResolvedAt,
     }
   })
@@ -106,6 +119,7 @@ export function runLocalGraphConsolidation(
     for (let j = i + 1; j < cloned.length; j++) {
       const b = cloned[j]
       if (b.supersededById) continue
+      if (getMemorySubject(a) !== getMemorySubject(b)) continue
       const entsB = getMemoryEntities(b)
       const shared = entsA.filter((ea) =>
         entsB.some(
@@ -182,7 +196,12 @@ export async function runSleepConsolidation(params: {
 
   const active = working.filter((m) => !m.supersededById).slice(0, 24)
   if (!skipRemoteLlm && active.length >= 4 && hasConfiguredKey(state.settings)) {
-    const indexed = active.map((m, idx) => `[${idx}] (${m.category ?? 'event'}) ${m.text}`).join('\n')
+    const indexed = active
+      .map(
+        (m, idx) =>
+          `[${idx}] (${getMemorySubject(m) === 'pet' ? 'Aibo自己' : '主人'} / ${m.category ?? 'event'}) ${m.text}`
+      )
+      .join('\n')
     const recentWishes = state.wishlist
       .filter((w) => !w.done)
       .slice(0, 5)
@@ -201,6 +220,7 @@ export async function runSleepConsolidation(params: {
 }
 規則：
 - 嚴格只填有明確根據的編號，沒有就填空陣列 []。
+- 「主人」與「Aibo自己」屬於不同主體，絕對不可互相關聯或互相取代。
 - causalLinks 最多 3 組；supersedes 最多 2 組（newer 必須是較新狀態、older 是已過時狀態）。
 
 【記憶清單（由新到舊）】
@@ -231,7 +251,7 @@ ${recentWishes ? `\n【參考：未完成願望】${recentWishes}` : ''}`
           const note = typeof rec.note === 'string' ? rec.note.trim().slice(0, 16) : undefined
           const mA = byId.get(active[fromIdx].id)
           const mB = byId.get(active[toIdx].id)
-          if (!mA || !mB) continue
+          if (!mA || !mB || getMemorySubject(mA) !== getMemorySubject(mB)) continue
           mA.links = upsertEdge(mA.links, {
             targetId: mB.id,
             relation: 'causal',
@@ -259,6 +279,7 @@ ${recentWishes ? `\n【參考：未完成願望】${recentWishes}` : ''}`
           const newer = byId.get(active[newerIdx].id)
           const older = byId.get(active[olderIdx].id)
           if (!newer || !older || older.supersededById) continue
+          if (getMemorySubject(newer) !== getMemorySubject(older)) continue
           older.supersededById = newer.id
           newer.links = upsertEdge(newer.links, {
             targetId: older.id,

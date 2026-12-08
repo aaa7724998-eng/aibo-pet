@@ -505,10 +505,19 @@ export function hydrateStateMedia(
    IndexedDB v3 Connection & Helpers
    ========================================================================== */
 
+let turnsOpQueue: Promise<void> = Promise.resolve()
+
+function enqueueTurnsOp(op: () => Promise<void>): Promise<void> {
+  const next = turnsOpQueue.then(op, op)
+  turnsOpQueue = next.catch(() => {})
+  return next
+}
+
 export function resetStorageCacheForTests(): void {
   cachedDbPromise = null
   persistedMediaKeys.clear()
   gcCounter = 0
+  turnsOpQueue = Promise.resolve()
 }
 
 function openDb(): Promise<IDBDatabase | null> {
@@ -608,35 +617,37 @@ export function loadPetStateSyncFallback(): PetAppState {
  */
 export async function upsertChatTurnAsync(turn: ChatTurn): Promise<void> {
   if (turn.isPending) return
-  const db = await openDb()
-  if (!db || !db.objectStoreNames.contains(TURNS_STORE_NAME)) return
+  return enqueueTurnsOp(async () => {
+    const db = await openDb()
+    if (!db || !db.objectStoreNames.contains(TURNS_STORE_NAME)) return
 
-  const mediaEntries = new Map<string, string>()
-  const lightTurn = dehydrateTurnMedia(turn, mediaEntries)
-  const hasMediaStore = db.objectStoreNames.contains(MEDIA_STORE_NAME)
+    const mediaEntries = new Map<string, string>()
+    const lightTurn = dehydrateTurnMedia(turn, mediaEntries)
+    const hasMediaStore = db.objectStoreNames.contains(MEDIA_STORE_NAME)
 
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const stores = hasMediaStore ? [TURNS_STORE_NAME, MEDIA_STORE_NAME] : [TURNS_STORE_NAME]
-      const tx = db.transaction(stores, 'readwrite')
-      if (hasMediaStore) {
-        const mediaStore = tx.objectStore(MEDIA_STORE_NAME)
-        for (const [k, v] of mediaEntries.entries()) {
-          if (!persistedMediaKeys.has(k)) {
-            mediaStore.put(encodeMediaForIdb(k, v), k)
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const stores = hasMediaStore ? [TURNS_STORE_NAME, MEDIA_STORE_NAME] : [TURNS_STORE_NAME]
+        const tx = db.transaction(stores, 'readwrite')
+        if (hasMediaStore) {
+          const mediaStore = tx.objectStore(MEDIA_STORE_NAME)
+          for (const [k, v] of mediaEntries.entries()) {
+            if (!persistedMediaKeys.has(k)) {
+              mediaStore.put(encodeMediaForIdb(k, v), k)
+            }
           }
         }
-      }
-      tx.objectStore(TURNS_STORE_NAME).put(lightTurn)
-      tx.oncomplete = () => {
-        for (const k of mediaEntries.keys()) persistedMediaKeys.add(k)
-        resolve()
-      }
-      tx.onerror = () => reject(tx.error)
-    })
-  } catch {
-    // non-fatal; meta fallback still protects state
-  }
+        tx.objectStore(TURNS_STORE_NAME).put(lightTurn)
+        tx.oncomplete = () => {
+          for (const k of mediaEntries.keys()) persistedMediaKeys.add(k)
+          resolve()
+        }
+        tx.onerror = () => reject(tx.error)
+      })
+    } catch {
+      // non-fatal; meta fallback still protects state
+    }
+  })
 }
 
 /**
@@ -644,55 +655,59 @@ export async function upsertChatTurnAsync(turn: ChatTurn): Promise<void> {
  * Retains up to `MAX_STORED_TURNS` (2,000) newest non-pending turns.
  */
 export async function syncChatTurnsStoreAsync(turns: ChatTurn[]): Promise<void> {
-  const db = await openDb()
-  if (!db || !db.objectStoreNames.contains(TURNS_STORE_NAME)) return
+  return enqueueTurnsOp(async () => {
+    const db = await openDb()
+    if (!db || !db.objectStoreNames.contains(TURNS_STORE_NAME)) return
 
-  const cleanTurns = turns.filter((t) => !t.isPending).slice(-MAX_STORED_TURNS)
-  const mediaEntries = new Map<string, string>()
-  const lightTurns = cleanTurns.map((t) => dehydrateTurnMedia(t, mediaEntries))
-  const hasMediaStore = db.objectStoreNames.contains(MEDIA_STORE_NAME)
+    const cleanTurns = turns.filter((t) => !t.isPending).slice(-MAX_STORED_TURNS)
+    const mediaEntries = new Map<string, string>()
+    const lightTurns = cleanTurns.map((t) => dehydrateTurnMedia(t, mediaEntries))
+    const hasMediaStore = db.objectStoreNames.contains(MEDIA_STORE_NAME)
 
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const stores = hasMediaStore ? [TURNS_STORE_NAME, MEDIA_STORE_NAME] : [TURNS_STORE_NAME]
-      const tx = db.transaction(stores, 'readwrite')
-      const turnStore = tx.objectStore(TURNS_STORE_NAME)
-      turnStore.clear()
-      for (const lt of lightTurns) {
-        turnStore.put(lt)
-      }
-      if (hasMediaStore) {
-        const mediaStore = tx.objectStore(MEDIA_STORE_NAME)
-        for (const [k, v] of mediaEntries.entries()) {
-          if (!persistedMediaKeys.has(k)) {
-            mediaStore.put(encodeMediaForIdb(k, v), k)
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const stores = hasMediaStore ? [TURNS_STORE_NAME, MEDIA_STORE_NAME] : [TURNS_STORE_NAME]
+        const tx = db.transaction(stores, 'readwrite')
+        const turnStore = tx.objectStore(TURNS_STORE_NAME)
+        turnStore.clear()
+        for (const lt of lightTurns) {
+          turnStore.put(lt)
+        }
+        if (hasMediaStore) {
+          const mediaStore = tx.objectStore(MEDIA_STORE_NAME)
+          for (const [k, v] of mediaEntries.entries()) {
+            if (!persistedMediaKeys.has(k)) {
+              mediaStore.put(encodeMediaForIdb(k, v), k)
+            }
           }
         }
-      }
-      tx.oncomplete = () => {
-        for (const k of mediaEntries.keys()) persistedMediaKeys.add(k)
-        resolve()
-      }
-      tx.onerror = () => reject(tx.error)
-    })
-  } catch {
-    // ignore
-  }
+        tx.oncomplete = () => {
+          for (const k of mediaEntries.keys()) persistedMediaKeys.add(k)
+          resolve()
+        }
+        tx.onerror = () => reject(tx.error)
+      })
+    } catch {
+      // ignore
+    }
+  })
 }
 
 export async function clearChatTurnsAsync(): Promise<void> {
-  const db = await openDb()
-  if (!db || !db.objectStoreNames.contains(TURNS_STORE_NAME)) return
-  try {
-    await new Promise<void>((resolve) => {
-      const tx = db.transaction(TURNS_STORE_NAME, 'readwrite')
-      tx.objectStore(TURNS_STORE_NAME).clear()
-      tx.oncomplete = () => resolve()
-      tx.onerror = () => resolve()
-    })
-  } catch {
-    // ignore
-  }
+  return enqueueTurnsOp(async () => {
+    const db = await openDb()
+    if (!db || !db.objectStoreNames.contains(TURNS_STORE_NAME)) return
+    try {
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(TURNS_STORE_NAME, 'readwrite')
+        tx.objectStore(TURNS_STORE_NAME).clear()
+        tx.oncomplete = () => resolve()
+        tx.onerror = () => resolve()
+      })
+    } catch {
+      // ignore
+    }
+  })
 }
 
 /**
@@ -748,11 +763,13 @@ export async function loadRecentChatTurnsAsync(
 }
 
 /**
- * Paginates older chat turns strictly before `beforeCreatedAt` (ascending chronological order).
+ * Paginates older chat turns at or before `beforeCreatedAt` (ascending chronological order),
+ * excluding already-loaded turn IDs so turns sharing the exact same millisecond are never skipped.
  */
 export async function loadOlderChatTurnsAsync(
   beforeCreatedAt: number,
-  limit = 50
+  limit = 50,
+  excludeIds?: Set<string>
 ): Promise<{ turns: ChatTurn[]; hasMore: boolean }> {
   const db = await openDb()
   if (!db || !db.objectStoreNames.contains(TURNS_STORE_NAME)) {
@@ -764,7 +781,8 @@ export async function loadOlderChatTurnsAsync(
       (resolve) => {
         const tx = db.transaction(TURNS_STORE_NAME, 'readonly')
         const idx = tx.objectStore(TURNS_STORE_NAME).index(TURNS_TIME_INDEX)
-        const range = IDBKeyRange.upperBound(beforeCreatedAt, true)
+        const openUpper = !excludeIds || excludeIds.size === 0
+        const range = IDBKeyRange.upperBound(beforeCreatedAt, openUpper)
         const collected: ChatTurn[] = []
         let more = false
 
@@ -772,11 +790,16 @@ export async function loadOlderChatTurnsAsync(
         cursorReq.onsuccess = () => {
           const cursor = cursorReq.result
           if (!cursor) return
+          const turn = cursor.value as ChatTurn
+          if (excludeIds?.has(turn.id)) {
+            cursor.continue()
+            return
+          }
           if (collected.length >= limit) {
             more = true
             return
           }
-          collected.push(cursor.value as ChatTurn)
+          collected.push(turn)
           cursor.continue()
         }
 
@@ -815,6 +838,47 @@ export async function loadAllChatTurnsAsync(): Promise<ChatTurn[]> {
     const refKeys = collectTurnMediaRefKeys(rawTurns)
     const mediaMap = await fetchMediaMapFromDb(db, refKeys)
     return rawTurns.map((t) => hydrateTurnMedia(t, mediaMap))
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Loads all starred assistant turns across the entire `chat_turns` store together with
+ * their immediately preceding user turn so liked voice pairs & Notebook work past 80 turns.
+ */
+export async function loadLikedChatTurnsAsync(): Promise<ChatTurn[]> {
+  const db = await openDb()
+  if (!db || !db.objectStoreNames.contains(TURNS_STORE_NAME)) return []
+  try {
+    const rawTurns = await new Promise<ChatTurn[]>((resolve) => {
+      const tx = db.transaction(TURNS_STORE_NAME, 'readonly')
+      const idx = tx.objectStore(TURNS_STORE_NAME).index(TURNS_TIME_INDEX)
+      const req = idx.getAll()
+      req.onsuccess = () => resolve((req.result as ChatTurn[]) ?? [])
+      req.onerror = () => resolve([])
+    })
+    if (rawTurns.length === 0) return []
+    const neededIndices = new Set<number>()
+    for (let i = 0; i < rawTurns.length; i++) {
+      const t = rawTurns[i]
+      if (t.role === 'assistant' && t.liked && !t.isError && !t.isPending) {
+        neededIndices.add(i)
+        for (let j = i - 1; j >= 0; j--) {
+          if (rawTurns[j].role === 'user') {
+            neededIndices.add(j)
+            break
+          }
+        }
+      }
+    }
+    if (neededIndices.size === 0) return []
+    const subset = Array.from(neededIndices)
+      .sort((a, b) => a - b)
+      .map((idx) => rawTurns[idx])
+    const refKeys = collectTurnMediaRefKeys(subset)
+    const mediaMap = await fetchMediaMapFromDb(db, refKeys)
+    return subset.map((t) => hydrateTurnMedia(t, mediaMap))
   } catch {
     return []
   }
@@ -861,7 +925,7 @@ export async function loadPetStateWithMetaAsync(): Promise<{
           const fullState = hydrateStateMedia(merged, mediaMap)
           if (fullState.turns.length > 0) {
             totalStoredTurns = fullState.turns.length
-            void syncChatTurnsStoreAsync(fullState.turns)
+            await syncChatTurnsStoreAsync(fullState.turns)
           }
           return { state: fullState, totalStoredTurns }
         }
@@ -1008,36 +1072,38 @@ export async function savePetStateAsync(
 }
 
 export async function clearPetStorageAsync(): Promise<void> {
-  persistedMediaKeys.clear()
-  const db = await openDb()
-  if (db) {
-    try {
-      const stores = [STORE_NAME]
-      if (db.objectStoreNames.contains(MEDIA_STORE_NAME)) stores.push(MEDIA_STORE_NAME)
-      if (db.objectStoreNames.contains(TURNS_STORE_NAME)) stores.push(TURNS_STORE_NAME)
-      await new Promise<void>((resolve) => {
-        const tx = db.transaction(stores, 'readwrite')
-        tx.objectStore(STORE_NAME).delete(STATE_KEY)
-        if (db.objectStoreNames.contains(MEDIA_STORE_NAME)) {
-          tx.objectStore(MEDIA_STORE_NAME).clear()
-        }
-        if (db.objectStoreNames.contains(TURNS_STORE_NAME)) {
-          tx.objectStore(TURNS_STORE_NAME).clear()
-        }
-        tx.oncomplete = () => resolve()
-        tx.onerror = () => resolve()
-      })
-    } catch {
-      // ignore
+  await enqueueTurnsOp(async () => {
+    persistedMediaKeys.clear()
+    const db = await openDb()
+    if (db) {
+      try {
+        const stores = [STORE_NAME]
+        if (db.objectStoreNames.contains(MEDIA_STORE_NAME)) stores.push(MEDIA_STORE_NAME)
+        if (db.objectStoreNames.contains(TURNS_STORE_NAME)) stores.push(TURNS_STORE_NAME)
+        await new Promise<void>((resolve) => {
+          const tx = db.transaction(stores, 'readwrite')
+          tx.objectStore(STORE_NAME).delete(STATE_KEY)
+          if (db.objectStoreNames.contains(MEDIA_STORE_NAME)) {
+            tx.objectStore(MEDIA_STORE_NAME).clear()
+          }
+          if (db.objectStoreNames.contains(TURNS_STORE_NAME)) {
+            tx.objectStore(TURNS_STORE_NAME).clear()
+          }
+          tx.oncomplete = () => resolve()
+          tx.onerror = () => resolve()
+        })
+      } catch {
+        // ignore
+      }
     }
-  }
-  if (typeof window !== 'undefined') {
-    try {
-      window.localStorage.removeItem(LEGACY_LS_KEY)
-    } catch {
-      // ignore
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem(LEGACY_LS_KEY)
+      } catch {
+        // ignore
+      }
     }
-  }
+  })
 }
 
 export function exportPetBackupJson(state: PetAppState): string {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { extractEntitiesLocal, integrateMemoryIntoGraph } from '../services/associativeMemory'
 import { exportBackupNativeOrWeb } from '../services/backgroundBridge'
 import { getBondStage } from '../services/bondStages'
@@ -16,6 +16,7 @@ import {
   exportPetBackupJsonAsync,
   INITIAL_LOADED_TURNS,
   loadAllChatTurnsAsync,
+  loadLikedChatTurnsAsync,
   loadOlderChatTurnsAsync,
   loadPetStateSyncFallback,
   loadPetStateWithMetaAsync,
@@ -27,7 +28,14 @@ import {
 import { warmUpToolPrototypes } from '../services/tools/semanticRouter'
 import { exportAlpacaDataset } from '../services/trainingExport'
 import { canEmbedWithGemini, embedTextForMemory } from '../services/vectorMemory'
-import type { MemoryCategory, MemoryNote, MemorySubject, PetAppState, PetSettings } from '../types/pet'
+import type {
+  ChatTurn,
+  MemoryCategory,
+  MemoryNote,
+  MemorySubject,
+  PetAppState,
+  PetSettings,
+} from '../types/pet'
 import { uid } from '../utils/id'
 
 export type PetPatchInput =
@@ -46,6 +54,7 @@ export function usePetStore() {
   const [hydratedFromIdb, setHydratedFromIdb] = useState(false)
   const [olderTurnsCount, setOlderTurnsCount] = useState(0)
   const [isLoadingOlderTurns, setIsLoadingOlderTurns] = useState(false)
+  const [historyVoiceTurns, setHistoryVoiceTurns] = useState<ChatTurn[]>([])
   const [whisper, setWhisper] = useState('')
   const [toast, setToast] = useState('')
   const [levelUpPulse, setLevelUpPulse] = useState(false)
@@ -55,6 +64,18 @@ export function usePetStore() {
   const stateRef = useRef(state)
   const whisperTimerRef = useRef<number | null>(null)
   const toastTimerRef = useRef<number | null>(null)
+
+  const voiceContextTurns = useMemo(() => {
+    if (historyVoiceTurns.length === 0) return state.turns
+    const byId = new Map<string, ChatTurn>()
+    for (const turn of historyVoiceTurns) {
+      if (turn?.id) byId.set(turn.id, turn)
+    }
+    for (const turn of state.turns) {
+      if (turn?.id) byId.set(turn.id, turn)
+    }
+    return Array.from(byId.values()).sort((a, b) => a.createdAt - b.createdAt)
+  }, [historyVoiceTurns, state.turns])
 
   const showWhisper = useCallback((text: string) => {
     setWhisper(text)
@@ -80,11 +101,22 @@ export function usePetStore() {
 
   useEffect(() => {
     let cancelled = false
-    void loadPetStateWithMetaAsync().then(({ state: loaded, totalStoredTurns }) => {
+    void loadPetStateWithMetaAsync().then(async ({ state: loaded, totalStoredTurns }) => {
       if (cancelled) return
       setState(loaded)
       const loadedNonPending = loaded.turns.filter((t) => !t.isPending).length
-      setOlderTurnsCount(Math.max(0, totalStoredTurns - loadedNonPending))
+      const remaining = Math.max(0, totalStoredTurns - loadedNonPending)
+      setOlderTurnsCount(remaining)
+      if (remaining > 0) {
+        try {
+          const liked = await loadLikedChatTurnsAsync()
+          if (!cancelled) setHistoryVoiceTurns(liked)
+        } catch {
+          // ignore secondary voice context load failure
+        }
+      } else {
+        setHistoryVoiceTurns([])
+      }
       setHydratedFromIdb(true)
     })
     return () => {
@@ -438,7 +470,12 @@ export function usePetStore() {
     }
     setIsLoadingOlderTurns(true)
     try {
-      const { turns: older, hasMore } = await loadOlderChatTurnsAsync(oldest.createdAt, 50)
+      const excludeIds = new Set(currentTurns.map((t) => t.id))
+      const { turns: older, hasMore } = await loadOlderChatTurnsAsync(
+        oldest.createdAt,
+        50,
+        excludeIds
+      )
       if (older.length === 0) {
         setOlderTurnsCount(0)
         return 0
@@ -458,6 +495,33 @@ export function usePetStore() {
       setIsLoadingOlderTurns(false)
     }
   }, [isLoadingOlderTurns])
+
+  const handleLoadAllTurnsForSearch = useCallback(async (): Promise<number> => {
+    if (olderTurnsCount <= 0 || isLoadingOlderTurns) return 0
+    setIsLoadingOlderTurns(true)
+    try {
+      const allTurns = await loadAllChatTurnsAsync()
+      if (allTurns.length === 0) {
+        setOlderTurnsCount(0)
+        return 0
+      }
+      let loadedCount = 0
+      setState((prev) => {
+        const existingIds = new Set(prev.turns.map((t) => t.id))
+        const missing = allTurns.filter((t) => !existingIds.has(t.id))
+        if (missing.length === 0) return prev
+        loadedCount = missing.length
+        return {
+          ...prev,
+          turns: [...missing, ...prev.turns].sort((a, b) => a.createdAt - b.createdAt),
+        }
+      })
+      setOlderTurnsCount(0)
+      return loadedCount
+    } finally {
+      setIsLoadingOlderTurns(false)
+    }
+  }, [isLoadingOlderTurns, olderTurnsCount])
 
   const handleExportBackup = useCallback(async () => {
     try {
@@ -490,13 +554,16 @@ export function usePetStore() {
   }, [showToast])
 
   const handleImportBackup = useCallback(
-    (rawText: string, onSuccess?: () => void) => {
+    async (rawText: string, onSuccess?: () => void) => {
       try {
         const restored = parsePetBackupJson(rawText, stateRef.current.settings)
         const cappedTurns = restored.turns.filter((t) => !t.isPending).slice(-MAX_STORED_TURNS)
         const visibleTurns = cappedTurns.slice(-INITIAL_LOADED_TURNS)
-        void syncChatTurnsStoreAsync(cappedTurns)
-        setState({ ...restored, turns: visibleTurns })
+        const nextState: PetAppState = { ...restored, turns: visibleTurns }
+        await syncChatTurnsStoreAsync(cappedTurns)
+        await savePetStateAsync(nextState)
+        setHistoryVoiceTurns(cappedTurns.filter((t) => t.liked))
+        setState(nextState)
         setOlderTurnsCount(Math.max(0, cappedTurns.length - visibleTurns.length))
         onSuccess?.()
         showToast('已成功還原 Aibo 的記憶與熟悉度')
@@ -564,12 +631,13 @@ export function usePetStore() {
     if (isConsolidatingMemories) return
     setIsConsolidatingMemories(true)
     try {
-      const snap = stateRef.current
       const storedTurns = await loadAllChatTurnsAsync()
-      const allTurns = storedTurns.length >= snap.turns.length ? storedTurns : snap.turns
+      const currentSnap = stateRef.current
+      const allTurns =
+        storedTurns.length >= currentSnap.turns.length ? storedTurns : currentSnap.turns
 
-      let workingMemories = snap.memories
-      let detectedOwnerName = snap.pet.ownerName
+      let workingMemories = currentSnap.memories
+      let detectedOwnerName = currentSnap.pet.ownerName
       let addedCount = 0
 
       if (allTurns.length > 0) {
@@ -585,7 +653,7 @@ export function usePetStore() {
         const petRes = rebuildPetMemoriesFromTurnsMath({
           turns: allTurns,
           existingMemories: workingMemories,
-          wishlist: snap.wishlist,
+          wishlist: currentSnap.wishlist,
         })
         workingMemories = petRes.memories
         addedCount += petRes.addedCount
@@ -593,11 +661,12 @@ export function usePetStore() {
 
       const consRes = await runSleepConsolidation({
         state: {
-          ...snap,
+          ...currentSnap,
           memories: workingMemories,
-          pet: { ...snap.pet, ownerName: detectedOwnerName },
+          pet: { ...currentSnap.pet, ownerName: detectedOwnerName },
         },
         force: true,
+        skipRemoteLlm: true,
       })
 
       setState((prev) => ({
@@ -626,19 +695,21 @@ export function usePetStore() {
 
   const handleArchiveOldTurns = useCallback(
     async (keepRecent = 20) => {
-      const snap = stateRef.current
       const storedTurns = await loadAllChatTurnsAsync()
-      const allTurns = storedTurns.length >= snap.turns.length ? storedTurns : snap.turns
+      const currentSnap = stateRef.current
+      const allTurns =
+        storedTurns.length >= currentSnap.turns.length ? storedTurns : currentSnap.turns
       const res = archiveOlderTurns({
         turns: allTurns,
-        memories: snap.memories,
+        memories: currentSnap.memories,
         keepRecent,
       })
       if (res.archivedCount === 0 || !res.digest) {
         showToast('目前對話還很精簡，暫時不需要封存喔')
         return 0
       }
-      void syncChatTurnsStoreAsync(res.remainingTurns)
+      await syncChatTurnsStoreAsync(res.remainingTurns)
+      setHistoryVoiceTurns(res.remainingTurns.filter((t) => t.liked))
       setOlderTurnsCount(0)
       setState((prev) => ({
         ...prev,
@@ -655,8 +726,9 @@ export function usePetStore() {
   )
 
   const handleClearChat = useCallback(
-    (onDone?: () => void) => {
-      void clearChatTurnsAsync()
+    async (onDone?: () => void) => {
+      await clearChatTurnsAsync()
+      setHistoryVoiceTurns([])
       setOlderTurnsCount(0)
       setState((prev) => ({ ...prev, turns: [] }))
       onDone?.()
@@ -666,8 +738,9 @@ export function usePetStore() {
   )
 
   const handleResetAll = useCallback(
-    (onResetExtra?: (fresh: PetAppState) => void) => {
-      void clearPetStorageAsync()
+    async (onResetExtra?: (fresh: PetAppState) => void) => {
+      await clearPetStorageAsync()
+      setHistoryVoiceTurns([])
       setOlderTurnsCount(0)
       const fresh = createInitialPetState()
       fresh.settings = { ...stateRef.current.settings }
@@ -685,6 +758,7 @@ export function usePetStore() {
     hydratedFromIdb,
     olderTurnsCount,
     isLoadingOlderTurns,
+    voiceContextTurns,
     whisper,
     toast,
     levelUpPulse,
@@ -708,6 +782,7 @@ export function usePetStore() {
     handleToggleWishDone,
     handleDeleteWish,
     handleLoadOlderTurns,
+    handleLoadAllTurnsForSearch,
     handleExportBackup,
     handleExportTrainingData,
     handleImportBackup,

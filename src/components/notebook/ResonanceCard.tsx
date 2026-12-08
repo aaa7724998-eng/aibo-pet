@@ -52,44 +52,6 @@ export function ResonanceCard({
           ? '剛剛才聊完，乖乖在旁邊趴著'
           : '目前沒有特別迫切的念頭，安靜陪伴中'
 
-  if (!developerMode) {
-    return (
-      <div
-        className="field-group"
-        style={{
-          padding: '12px 13px',
-          borderRadius: 14,
-          background: 'var(--bg-card)',
-          border: '1px solid var(--border-soft)',
-        }}
-      >
-        <div className="field-label" style={{ margin: 0 }}>
-          ✨ {appState.pet.name} 此刻的小狀態
-        </div>
-        <div className="field-hint" style={{ marginTop: 4 }}>
-          {statusText}
-        </div>
-        {onTriggerProactiveChat && emergence.topAtoms.length > 0 && (
-          <button
-            type="button"
-            className="btn-secondary"
-            style={{
-              marginTop: 10,
-              fontSize: 12,
-              padding: '6px 10px',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 5,
-            }}
-            onClick={onTriggerProactiveChat}
-          >
-            <Sparkles size={13} /> 讓她主動找你聊幾句
-          </button>
-        )}
-      </div>
-    )
-  }
-
   return (
     <div
       className="field-group"
@@ -110,11 +72,13 @@ export function ResonanceCard({
         }}
       >
         <div className="field-label" style={{ margin: 0 }}>
-          ✨ 心智共振場（8 維形態）
+          {developerMode ? '🌊 情緒共鳴場' : `✨ ${appState.pet.name} 此刻的心境`}
         </div>
-        <span className="field-hint">
-          浮現張力 {pressurePct}% / 門檻 {thresholdPct}%
-        </span>
+        {developerMode && (
+          <span className="field-hint">
+            浮現張力 {pressurePct}% / 門檻 {thresholdPct}%
+          </span>
+        )}
       </div>
       <div className="field-hint" style={{ marginTop: 3 }}>
         {statusText}
@@ -188,9 +152,11 @@ export function ResonanceCard({
               <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {KIND_BADGE[hit.atom.kind] ?? '•'} {hit.atom.label}
               </span>
-              <span style={{ fontSize: 11, color: 'var(--ink-muted)', flexShrink: 0 }}>
-                {Math.round(hit.score * 100)}%
-              </span>
+              {developerMode && (
+                <span style={{ fontSize: 11, color: 'var(--ink-muted)', flexShrink: 0 }}>
+                  {Math.round(hit.score * 100)}%
+                </span>
+              )}
             </div>
           ))}
         </div>
@@ -210,7 +176,8 @@ export function ResonanceCard({
           }}
           onClick={onTriggerProactiveChat}
         >
-          <Sparkles size={13} /> 讓她依現在的共振主動開個話題
+          <Sparkles size={13} />{' '}
+          {developerMode ? '讓她依現在的共振主動開個話題' : '讓她依現在的心情主動開個話題'}
         </button>
       )}
     </div>

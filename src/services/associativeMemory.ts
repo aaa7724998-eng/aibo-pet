@@ -6,7 +6,7 @@ import type {
   PostcardItem,
   WishItem,
 } from '../types/pet'
-import { formatMemoryForPetPerspective } from './memoryPerspective'
+import { formatMemoryForPetPerspective, getMemorySubject } from './memoryPerspective'
 import { cosineSimilarity } from './vectorMemory'
 
 export interface CrossModalSources {
@@ -97,6 +97,25 @@ const STOP_WORDS = new Set([
   '應該',
   '可能',
   '其實',
+  '我最',
+  '你最',
+  '這時候',
+  '點久耶',
+  '那你',
+  '你說話',
+  '一早',
+  '這一次',
+  '我明天',
+  '我只',
+  '你一起',
+  '那一口',
+  '晚上',
+  '早上',
+  '下午',
+  '過一半',
+  '越苦越好',
+  '吃不了',
+  '喝不了',
 ])
 
 const MAX_LINKS_PER_MEMORY = 6
@@ -140,13 +159,19 @@ export function extractEntitiesLocal(text: string, maxCount = 5): string[] {
     push(m[0])
   }
 
-  // Meaningful Chinese noun chunks split by common verbs/particles
+  // Meaningful Chinese noun chunks split by common verbs/particles/negations
   const stripped = clean
     .replace(/[「『」』"'，。、！？!?,.\s：:；;（）()]/g, '|')
-    .replace(/(?:不喜歡|喜歡|討厭|習慣|準備|打算|想要|希望|最近|常常|每天|正在|已經|覺得|因為|所以|而且|還有|會去|要去|想去|愛喝|愛吃|不吃|怕|在|的|了|嗎|呢|吧|喔|啊|啦|是|有|會|想|去|吃|喝|看|做|寫|跟|和|與|把|被|給|到|對|很|超|太|真|都|也|又|還)/g, '|')
+    .replace(
+      /(?:不喜歡|喜歡|討厭|習慣|準備|打算|想要|希望|最近|常常|每天|正在|已經|覺得|因為|所以|而且|還有|會去|要去|想去|愛喝|愛吃|不吃|不甜|不苦|不要|不想|不會|不能|沒辦法|吃不了|喝不了|越苦越好|一定|才能|然後|不然|怕|在|的|了|嗎|呢|吧|喔|啊|啦|是|有|會|想|去|吃|喝|看|做|寫|跟|和|與|把|被|給|到|對|很|超|太|真|都|也|又|還)/g,
+      '|'
+    )
 
   for (const seg of stripped.split('|')) {
-    const s = seg.trim()
+    const s = seg
+      .trim()
+      .replace(/^[我你妳他她它這那]+/, '')
+      .replace(/[我你妳他她它呢吧啦喔啊呀嗎]+$/, '')
     if (s.length >= 2 && s.length <= 8 && /^[\u4e00-\u9fff]+$/.test(s)) {
       push(s)
     } else if (s.length > 8 && /^[\u4e00-\u9fff]+$/.test(s)) {
@@ -224,11 +249,13 @@ export function integrateMemoryIntoGraph(params: {
   }
 
   const newEntities = enrichedNew.entities ?? []
+  const newSubject = getMemorySubject(enrichedNew)
   const updatedExisting = existing.map((m) => ({ ...m, links: m.links ? [...m.links] : undefined }))
 
   for (let i = 0; i < updatedExisting.length; i++) {
     const other = updatedExisting[i]
     if (other.id === enrichedNew.id) continue
+    if (getMemorySubject(other) !== newSubject) continue
 
     const otherEntities = getMemoryEntities(other)
     const shared = shareEntityOverlap(newEntities, otherEntities)

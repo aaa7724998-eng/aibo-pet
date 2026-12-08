@@ -14,6 +14,7 @@ import {
   updateDailyLogMap,
 } from '../services/diaryService'
 import { hapticLight } from '../services/nativeBridge'
+import { loadAllChatTurnsAsync } from '../services/storage'
 import type { PetAppState } from '../types/pet'
 
 interface UseDiaryParams {
@@ -36,13 +37,16 @@ export function useDiary({ stateRef, setState, hydratedFromIdb, showToast }: Use
   const runAutoDiaryIfNeeded = useCallback(
     async (trigger: 'open' | 'bedtime' | 'evening') => {
       if (autoDiaryLockRef.current) return
-      const snap = stateRef.current
-      const decision = decideAutoDiaryTarget(snap, trigger)
-      if (!decision || writtenDateKeysRef.current.has(decision.targetDateKey)) return
-
       autoDiaryLockRef.current = true
       try {
-        const entry = await generatePetDiaryEntry(snap, {
+        const storedTurns = await loadAllChatTurnsAsync()
+        const snap = stateRef.current
+        const fullSnap =
+          storedTurns.length > snap.turns.length ? { ...snap, turns: storedTurns } : snap
+        const decision = decideAutoDiaryTarget(fullSnap, trigger)
+        if (!decision || writtenDateKeysRef.current.has(decision.targetDateKey)) return
+
+        const entry = await generatePetDiaryEntry(fullSnap, {
           targetDateKey: decision.targetDateKey,
           origin: 'auto',
           isYesterdayRecap: decision.isYesterdayRecap,
@@ -102,7 +106,11 @@ export function useDiary({ stateRef, setState, hydratedFromIdb, showToast }: Use
     writingDiaryLockRef.current = true
     setIsWritingDiary(true)
     try {
-      const entry = await generatePetDiaryEntry(stateRef.current, { origin: 'manual' })
+      const storedTurns = await loadAllChatTurnsAsync()
+      const snap = stateRef.current
+      const fullSnap =
+        storedTurns.length > snap.turns.length ? { ...snap, turns: storedTurns } : snap
+      const entry = await generatePetDiaryEntry(fullSnap, { origin: 'manual' })
       if (entry.dateKey) writtenDateKeysRef.current.add(entry.dateKey)
       setState((prev) => ({ ...prev, diary: [entry, ...prev.diary].slice(0, 30) }))
       showToast(`📓 ${stateRef.current.pet.name} 寫完今天這一頁了`)

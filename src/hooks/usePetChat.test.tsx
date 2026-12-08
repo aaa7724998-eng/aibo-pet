@@ -1,12 +1,19 @@
 // @vitest-environment jsdom
 import { act, renderHook } from '@testing-library/react'
 import { useRef, useState } from 'react'
-import { describe, expect, it, vi } from 'vitest'
-import type { PetAppState } from '../types/pet'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as aiClient from '../services/aiClient'
+import * as storage from '../services/storage'
 import { createInitialPetState } from '../services/storage'
+import * as executiveSidecar from '../services/tools/executiveSidecar'
+import type { PetAppState } from '../types/pet'
 import { usePetChat } from './usePetChat'
 
-function setup() {
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+function setup(configure?: (s: PetAppState) => void) {
   const showToast = vi.fn()
   const hook = renderHook(() => {
     const [state, setState] = useState<PetAppState>(() => {
@@ -15,6 +22,7 @@ function setup() {
         { id: 'u1', role: 'user', bubbles: ['嗨'], createdAt: 1 },
         { id: 'a1', role: 'assistant', bubbles: ['嗨嗨'], createdAt: 2 },
       ]
+      configure?.(s)
       return s
     })
     const stateRef = useRef(state)
@@ -60,5 +68,84 @@ describe('usePetChat: star / needs-fix marking', () => {
     const before = hook.result.current.state
     act(() => hook.result.current.chat.handleToggleFixTurn('nope'))
     expect(hook.result.current.state).toBe(before)
+  })
+})
+
+describe('usePetChat: handleSend integration', () => {
+  it('persists both user and assistant turns via upsertChatTurnAsync and suppresses weatherHint when get_weather_detail ran', async () => {
+    const upsertSpy = vi.spyOn(storage, 'upsertChatTurnAsync').mockResolvedValue()
+    vi.spyOn(executiveSidecar, 'runExecutiveSidecar').mockResolvedValue({
+      ranTools: ['get_weather_detail'],
+      sensoryNote: '台北明天多雲陣雨，帶把傘比較安心。',
+      searchFact: '',
+      chips: [],
+      usedExecutiveLlm: false,
+    })
+    const replySpy = vi.spyOn(aiClient, 'generatePetReply').mockResolvedValue({
+      bubbles: ['明天台北可能會飄雨喔'],
+      modelUsed: 'gemini-2.5-flash',
+    })
+
+    const { hook } = setup((s) => {
+      s.weather.current = {
+        city: '台北',
+        temperatureC: 20,
+        condition: 'rainy',
+        conditionLabel: '下雨',
+        emoji: '🌧️',
+        isDay: true,
+        precipProbPct: 80,
+        updatedAt: Date.now(),
+      }
+    })
+
+    await act(async () => {
+      await hook.result.current.chat.handleSend('明天台北會下雨嗎？', [], false)
+    })
+
+    expect(replySpy).toHaveBeenCalledTimes(1)
+    expect(replySpy.mock.calls[0][0].weatherHint).toBe('')
+    expect(upsertSpy).toHaveBeenCalledTimes(2)
+    expect(upsertSpy.mock.calls[0][0].role).toBe('user')
+    expect(upsertSpy.mock.calls[1][0].role).toBe('assistant')
+    expect(upsertSpy.mock.calls[1][0].isPending).toBe(false)
+    expect(hook.result.current.state.turns.at(-1)?.bubbles).toEqual(['明天台北可能會飄雨喔'])
+    expect(hook.result.current.chat.isReplying).toBe(false)
+  })
+
+  it('releases busy lock and appends an error turn when generatePetReply throws', async () => {
+    vi.spyOn(storage, 'upsertChatTurnAsync').mockResolvedValue()
+    vi.spyOn(executiveSidecar, 'runExecutiveSidecar').mockResolvedValue({
+      ranTools: [],
+      sensoryNote: '',
+      searchFact: '',
+      chips: [],
+      usedExecutiveLlm: false,
+    })
+    const replySpy = vi
+      .spyOn(aiClient, 'generatePetReply')
+      .mockRejectedValueOnce(new Error('network timeout'))
+      .mockResolvedValueOnce({
+        bubbles: ['剛剛訊號飄走了一下，現在沒事了'],
+        modelUsed: 'gemini-2.5-flash',
+      })
+
+    const { hook } = setup()
+    await act(async () => {
+      await hook.result.current.chat.handleSend('哈囉', [], false)
+    })
+
+    const last = hook.result.current.state.turns.at(-1)
+    expect(last?.isError).toBe(true)
+    expect(last?.bubbles[0]).toContain('network timeout')
+    expect(hook.result.current.chat.isReplying).toBe(false)
+
+    await act(async () => {
+      await hook.result.current.chat.handleSend('再試一次', [], false)
+    })
+
+    expect(replySpy).toHaveBeenCalledTimes(2)
+    expect(hook.result.current.state.turns.at(-1)?.bubbles).toEqual(['剛剛訊號飄走了一下，現在沒事了'])
+    expect(hook.result.current.chat.isReplying).toBe(false)
   })
 })

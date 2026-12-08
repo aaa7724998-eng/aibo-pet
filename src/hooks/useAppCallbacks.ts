@@ -38,6 +38,7 @@ export function useAppCallbacks({
     handleOrganizeMemories,
     handleRebuildMathMemories,
     handleLoadOlderTurns,
+    handleLoadAllTurnsForSearch,
   } = store
   const { finishActiveTrip, handleSavePostcard } = outing
   const { handleWriteDiary } = diary
@@ -126,6 +127,10 @@ export function useAppCallbacks({
     void handleLoadOlderTurns()
   }, [handleLoadOlderTurns])
 
+  const onLoadAllTurnsForSearch = useCallback(() => {
+    void handleLoadAllTurnsForSearch()
+  }, [handleLoadAllTurnsForSearch])
+
   const onExportMarkdown = useCallback(
     (fn: string, md: string) => {
       void handleExportMarkdown(fn, md)
@@ -167,6 +172,7 @@ export function useAppCallbacks({
     onRebuildMathMemories,
     onArchiveOldTurns,
     onLoadOlderTurns,
+    onLoadAllTurnsForSearch,
     onExportMarkdown,
     onCopyText,
     onWriteDiary,

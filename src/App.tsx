@@ -114,6 +114,7 @@ export default function App() {
     showToast,
     applyBondGain: store.applyBondGain,
     triggerLevelUpCelebration: store.triggerLevelUpCelebration,
+    voiceContextTurns: store.voiceContextTurns,
     toolHandlers: {
       onLogWater: care.handleLogWater,
       onStartPomodoro: care.handleStartPomodoroQuick,
@@ -158,7 +159,11 @@ export default function App() {
   const isHomeVisible = activeTab === 'home'
   const isDevMode = Boolean(state.settings.developerMode)
   const { unreadDiaryCount, unreadPostcardCount, totalUnreadJournal, likedTurns, lastChatSnippet } =
-    useAppDerived(state)
+    useAppDerived({
+      diary: state.diary,
+      outing: state.outing,
+      turns: store.voiceContextTurns,
+    })
   const homeResonanceWhisper = useMemo(() => {
     if (!isHomeVisible || store.whisper) return ''
     const res = evaluateProactiveEmergence({ state })
@@ -242,6 +247,7 @@ export default function App() {
     onRebuildMathMemories,
     onArchiveOldTurns,
     onLoadOlderTurns,
+    onLoadAllTurnsForSearch,
     onExportMarkdown,
     onCopyText,
     onWriteDiary,
@@ -297,6 +303,7 @@ export default function App() {
               speakingTurnId={chat.speakingTurnId}
               onSend={onSendChat}
               onLoadOlderTurns={onLoadOlderTurns}
+              onLoadAllTurnsForSearch={onLoadAllTurnsForSearch}
               onSpeakTurn={chat.handleSpeakTurn}
               onStopSpeech={chat.stopPetSpeech}
               onToggleLikeTurn={chat.handleToggleLikeTurn}
@@ -474,14 +481,18 @@ export default function App() {
             onUpdateSettings={store.handleUpdateSettings}
             onExportBackup={() => void store.handleExportBackup()}
             onExportTraining={() => void store.handleExportTrainingData()}
-            onImportBackup={(raw) => store.handleImportBackup(raw, closeSettings)}
-            onClearChat={() => store.handleClearChat(closeSettings)}
-            onResetAll={() =>
-              store.handleResetAll((fresh) => {
+            onImportBackup={(raw) => {
+              void store.handleImportBackup(raw, closeSettings)
+            }}
+            onClearChat={() => {
+              void store.handleClearChat(closeSettings)
+            }}
+            onResetAll={() => {
+              void store.handleResetAll((fresh) => {
                 syncPomoPreset(fresh.pomodoro.focusPresetMin)
                 closeSettings()
               })
-            }
+            }}
             onToast={showToast}
           />
         </Suspense>

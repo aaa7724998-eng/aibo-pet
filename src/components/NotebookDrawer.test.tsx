@@ -9,13 +9,22 @@ afterEach(cleanup)
 
 function Harness({
   developerMode = false,
+  memories = [],
   spies,
 }: {
   developerMode?: boolean
+  memories?: Array<{
+    id: string
+    text: string
+    source: 'manual' | 'auto'
+    subject?: 'owner' | 'pet'
+    createdAt: number
+  }>
   spies: {
     onAddWish: (text: string, owner: 'aibo' | 'user') => void
     onAddMemory?: (text: string, category?: string, subject?: string) => void
     onOrganizeMemories?: () => void
+    onConsolidateMemories?: () => void
     onRebuildMathMemories?: (subject?: string) => void
   }
 }) {
@@ -31,7 +40,7 @@ function Harness({
       onOpenSettings={vi.fn()}
       appState={appState}
       pet={appState.pet}
-      memories={[]}
+      memories={memories}
       diary={[]}
       unreadDiaryCount={0}
       autoDiaryEnabled
@@ -50,6 +59,7 @@ function Harness({
       onDeleteMemory={vi.fn()}
       onToggleMemoryTier={vi.fn()}
       onBackfillVectors={vi.fn()}
+      onConsolidateMemories={spies.onConsolidateMemories ?? vi.fn()}
       onOrganizeMemories={spies.onOrganizeMemories ?? vi.fn()}
       onRebuildMathMemories={spies.onRebuildMathMemories ?? vi.fn()}
       onExportMarkdown={vi.fn()}
@@ -71,8 +81,18 @@ function Harness({
 }
 
 describe('NotebookDrawer', () => {
-  it('switches between the four tabs with clean non-technical labels by default', () => {
-    render(<Harness spies={{ onAddWish: vi.fn() }} />)
+  it('switches tabs and shows Resonance mood bars + memory rebuild controls in normal mode while hiding numeric engineering telemetry', () => {
+    const sampleMemories = [
+      { id: 'm1', text: '喜歡黑巧克力', source: 'auto' as const, subject: 'owner' as const, createdAt: 1000 },
+      { id: 'm2', text: '週末愛喝手沖咖啡', source: 'auto' as const, subject: 'owner' as const, createdAt: 2000 },
+    ]
+    const onRebuildMathMemories = vi.fn()
+    render(
+      <Harness
+        memories={sampleMemories}
+        spies={{ onAddWish: vi.fn(), onRebuildMathMemories }}
+      />
+    )
     const tabs = screen.getAllByRole('tab')
     expect(tabs).toHaveLength(4)
     expect(tabs[0].getAttribute('aria-selected')).toBe('true')
@@ -84,8 +104,14 @@ describe('NotebookDrawer', () => {
     fireEvent.click(screen.getByRole('tab', { name: /記憶/ }))
     expect(screen.getByRole('tab', { name: /記憶/ }).getAttribute('aria-selected')).toBe('true')
     expect(screen.queryByText(/願望瓶目前空空的/)).toBeNull()
-    expect(screen.getByText(/Aibo 此刻的小狀態/)).toBeTruthy()
+    expect(screen.getByText(/Aibo 此刻的心境/)).toBeTruthy()
+    expect(screen.getByText('暖度')).toBeTruthy()
+    expect(screen.getByText('活力')).toBeTruthy()
     expect(screen.queryByText(/浮現張力/)).toBeNull()
+    expect(screen.queryByRole('button', { name: /整理海馬迴連結/ })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /從對話重建記憶/ }))
+    expect(onRebuildMathMemories).toHaveBeenCalledWith('owner')
   })
 
   it('adds a wish from the wishlist tab', () => {
@@ -99,22 +125,40 @@ describe('NotebookDrawer', () => {
     expect(onAddWish.mock.calls[0][0]).toBe('一起去看海')
   })
 
-  it('consolidates memory actions into 整理小本本 in normal mode', () => {
+  it('exposes 整理小本本 and rebuilds pet memories cleanly in normal mode', () => {
     const onOrganizeMemories = vi.fn()
-    render(<Harness spies={{ onAddWish: vi.fn(), onOrganizeMemories }} />)
+    const onRebuildMathMemories = vi.fn()
+    render(<Harness spies={{ onAddWish: vi.fn(), onOrganizeMemories, onRebuildMathMemories }} />)
     fireEvent.click(screen.getByRole('tab', { name: /記憶/ }))
 
     fireEvent.click(screen.getByRole('button', { name: /整理小本本/ }))
     expect(onOrganizeMemories).toHaveBeenCalledTimes(1)
-    expect(screen.queryByRole('button', { name: /從對話重建記憶/ })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /Aibo 的記憶/ }))
+    fireEvent.click(screen.getByRole('button', { name: /從對話重建她的記憶/ }))
+    expect(onRebuildMathMemories).toHaveBeenCalledWith('pet')
   })
 
-  it('shows Owner and Pet memory blocks with engineering rebuild tools in developerMode', () => {
+  it('shows numeric resonance tension and remote LLM consolidation in developerMode', () => {
+    const sampleMemories = [
+      { id: 'm1', text: '喜歡黑巧克力', source: 'auto' as const, subject: 'owner' as const, createdAt: 1000 },
+      { id: 'm2', text: '週末愛喝手沖咖啡', source: 'auto' as const, subject: 'owner' as const, createdAt: 2000 },
+    ]
     const onAddMemory = vi.fn()
-    const onRebuildMathMemories = vi.fn()
-    render(<Harness developerMode spies={{ onAddWish: vi.fn(), onAddMemory, onRebuildMathMemories }} />)
+    const onConsolidateMemories = vi.fn()
+    render(
+      <Harness
+        developerMode
+        memories={sampleMemories}
+        spies={{ onAddWish: vi.fn(), onAddMemory, onConsolidateMemories }}
+      />
+    )
     fireEvent.click(screen.getByRole('tab', { name: /海馬迴/ }))
-    expect(screen.getByText(/心智共振場（8 維形態）/)).toBeTruthy()
+    expect(screen.getByText(/情緒共鳴場/)).toBeTruthy()
+    expect(screen.getByText(/浮現張力/)).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /整理海馬迴連結/ }))
+    expect(onConsolidateMemories).toHaveBeenCalledTimes(1)
 
     const ownerBtn = screen.getByRole('button', { name: /我的記憶/ })
     const petBtn = screen.getByRole('button', { name: /Aibo 的記憶/ })
@@ -124,9 +168,6 @@ describe('NotebookDrawer', () => {
     fireEvent.click(petBtn)
     expect(petBtn.getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByText(/她此刻的小念頭/)).toBeTruthy()
-
-    fireEvent.click(screen.getByRole('button', { name: /從對話重建她的記憶/ }))
-    expect(onRebuildMathMemories).toHaveBeenCalledWith('pet')
 
     const petInput = screen.getByPlaceholderText(/手動幫 Aibo 記一條她的喜好/)
     fireEvent.change(petInput, { target: { value: '最愛吃草莓大福' } })

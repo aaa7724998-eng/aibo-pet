@@ -16,7 +16,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react'
-import { memo, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { getBondStage } from '../services/bondStages'
 import { hapticLight } from '../services/nativeBridge'
 import type { ActiveTrip, ChatArchiveDigest, ChatImage, ChatTurn, PetProfile } from '../types/pet'
@@ -44,6 +44,7 @@ interface ChatRoomProps {
   speakingTurnId: string | null
   onSend: (text: string, images: ChatImage[], forceSearch: boolean) => void
   onLoadOlderTurns?: () => void
+  onLoadAllTurnsForSearch?: () => void
   onSpeakTurn: (turnId: string, text: string) => void
   onStopSpeech: () => void
   onToggleLikeTurn: (turnId: string) => void
@@ -93,6 +94,7 @@ export const ChatRoom = memo(function ChatRoom({
   speakingTurnId,
   onSend,
   onLoadOlderTurns,
+  onLoadAllTurnsForSearch,
   onSpeakTurn,
   onStopSpeech,
   onToggleLikeTurn,
@@ -121,6 +123,12 @@ export const ChatRoom = memo(function ChatRoom({
 
   const stage = getBondStage(pet.bond)
   const isFiltering = historyQuery.trim().length > 0 || historyFilter !== 'all'
+
+  useEffect(() => {
+    if (isFiltering && olderTurnsCount > 0 && !isLoadingOlderTurns) {
+      onLoadAllTurnsForSearch?.()
+    }
+  }, [isFiltering, olderTurnsCount, isLoadingOlderTurns, onLoadAllTurnsForSearch])
 
   const filteredTurns = useMemo(() => {
     const q = historyQuery.trim().toLowerCase()

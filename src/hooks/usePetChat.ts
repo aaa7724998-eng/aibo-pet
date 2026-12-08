@@ -48,6 +48,7 @@ interface UsePetChatParams {
   showToast: (text: string) => void
   applyBondGain: (delta: number, extraPatch?: PetPatchInput) => void
   triggerLevelUpCelebration: (petName: string, stageTitle: string) => void
+  voiceContextTurns?: ChatTurn[]
   toolHandlers?: ToolActionHandlers
   undoHandlers?: ToolChipUndoHandlers
 }
@@ -62,6 +63,7 @@ export function usePetChat({
   showToast,
   applyBondGain,
   triggerLevelUpCelebration,
+  voiceContextTurns,
   toolHandlers,
   undoHandlers,
 }: UsePetChatParams) {
@@ -71,11 +73,16 @@ export function usePetChat({
   const sendingLockRef = useRef(false)
   const toolHandlersRef = useRef<ToolActionHandlers>(toolHandlers ?? {})
   const undoHandlersRef = useRef<ToolChipUndoHandlers>(undoHandlers ?? {})
+  const voiceContextTurnsRef = useRef<ChatTurn[] | undefined>(voiceContextTurns)
 
   useEffect(() => {
     toolHandlersRef.current = toolHandlers ?? {}
     undoHandlersRef.current = undoHandlers ?? {}
   }, [toolHandlers, undoHandlers])
+
+  useEffect(() => {
+    voiceContextTurnsRef.current = voiceContextTurns
+  }, [voiceContextTurns])
 
   useEffect(() => {
     return subscribeLipSync((_mouth, speaking, turnId) => {
@@ -243,7 +250,7 @@ export function usePetChat({
           userText: text,
           nowMs: now,
         })
-        const likedVoicePairs = extractLikedVoicePairs(snap.turns, 2)
+        const likedVoicePairs = extractLikedVoicePairs(voiceContextTurnsRef.current ?? snap.turns, 2)
         const userStyleHint = inferUserStyleHint(turnsForModel)
 
         const resonanceHit = text
@@ -584,7 +591,7 @@ export function usePetChat({
           memories: snap.memories,
           topicSeed: evalRes.topicSeed,
           fallbackWhisper: evalRes.homeWhisper,
-          likedVoicePairs: extractLikedVoicePairs(snap.turns, 2),
+          likedVoicePairs: extractLikedVoicePairs(voiceContextTurnsRef.current ?? snap.turns, 2),
           recentTurns: snap.turns,
         })
         const bubbles = res.bubbles
