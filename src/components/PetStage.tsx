@@ -1,5 +1,5 @@
 import { memo, useEffect, useState } from 'react'
-import { getBondProgressPct, getBondStage } from '../services/bondStages'
+import { getBondStage } from '../services/bondStages'
 import { hapticLight, hapticMedium } from '../services/nativeBridge'
 import { resolveWeatherAccessory } from '../services/weatherService'
 import type { ActiveTrip, PetProfile, SnackId, WeatherState } from '../types/pet'
@@ -76,7 +76,6 @@ export const PetStage = memo(function PetStage({
   }, [])
 
   const stage = getBondStage(pet.bond)
-  const progressPct = getBondProgressPct(pet.bond)
   const days = daysTogether(pet.firstMetAt)
   const accessory = resolveWeatherAccessory(weather)
   const atmosKind = getAtmosphereKind(weather, currentHour)
@@ -120,9 +119,7 @@ export const PetStage = memo(function PetStage({
       {/* Minimal Floating Top HUD */}
       <TopHud
         pet={pet}
-        stage={stage}
         days={days}
-        progressPct={progressPct}
         activeTrip={activeTrip}
         tripSecondsLeft={tripSecondsLeft}
         pomoRunning={pomoRunning}

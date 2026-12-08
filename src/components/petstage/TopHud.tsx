@@ -1,14 +1,11 @@
 import { Settings } from 'lucide-react'
-import type { BondStageSpec } from '../../services/bondStages'
 import { formatMMSS } from '../../services/companionCare'
 import type { ActiveTrip, PetProfile, WeatherState } from '../../types/pet'
 import type { CareTab } from '../CompanionDrawer'
 
 interface TopHudProps {
   pet: PetProfile
-  stage: BondStageSpec
   days: number
-  progressPct: number
   activeTrip: ActiveTrip | null
   tripSecondsLeft: number
   pomoRunning: boolean
@@ -21,9 +18,7 @@ interface TopHudProps {
 
 export function TopHud({
   pet,
-  stage,
   days,
-  progressPct,
   activeTrip,
   tripSecondsLeft,
   pomoRunning,
@@ -40,15 +35,9 @@ export function TopHud({
         <div className="room-id-meta">
           <div className="room-id-top">
             <span className="room-id-name">{pet.name}</span>
-            <span className="room-id-lvl">Lv.{stage.level}</span>
           </div>
-          <div className="room-bond-mini-wrap" title={`熟度 ${Math.round(pet.bond)} · 第 ${days} 天`}>
-            <span className="room-id-sub">
-              {stage.title} · 第 {days} 天
-            </span>
-            <div className="room-bond-mini-track">
-              <div className="room-bond-mini-fill" style={{ width: `${progressPct}%` }} />
-            </div>
+          <div className="room-bond-mini-wrap" title={`相伴第 ${days} 天`}>
+            <span className="room-id-sub">相伴第 {days} 天</span>
           </div>
         </div>
       </div>

@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'react'
-import { getMaxGpsRadiusMeters } from '../../services/gpsRoamingService'
 import type { CitySearchResult } from '../../services/weatherService'
 import type { SnackId } from '../../types/pet'
 
@@ -8,12 +7,12 @@ import type { SnackId } from '../../types/pet'
  * panels) so values survive tab switches exactly like the original
  * single-component implementation.
  */
-export function useOutingForm(bond: number) {
+export function useOutingForm(_bond?: number) {
   const [placeInput, setPlaceInput] = useState('')
   const [selectedSnack, setSelectedSnack] = useState<SnackId>('daifuku')
   const [selectedDuration, setSelectedDuration] = useState<number>(20)
   const [tripMode, setTripMode] = useState<'gps' | 'classic'>('gps')
-  const [selectedRadius, setSelectedRadius] = useState<number>(() => getMaxGpsRadiusMeters(bond))
+  const [selectedRadius, setSelectedRadius] = useState<number>(2000)
   return useMemo(
     () => ({
       placeInput,

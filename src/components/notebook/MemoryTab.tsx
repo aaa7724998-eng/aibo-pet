@@ -1,7 +1,6 @@
 import { FileText, Copy, Heart, Link2, Pin, Plus, Sparkles, Star, Trash2 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { countMemoryGraphLinks } from '../../services/associativeMemory'
-import { BOND_STAGES, getBondStage } from '../../services/bondStages'
 import {
   buildMemoriesMarkdown,
   inferMemoryCategory,
@@ -35,11 +34,8 @@ export interface MemoryTabProps {
   setNewCategory: (v: MemoryCategory) => void
   catFilter: MemoryCategory | 'all'
   setCatFilter: (v: MemoryCategory | 'all') => void
-  pendingStageSwitch: (typeof BOND_STAGES)[number] | null
-  setPendingStageSwitch: (v: (typeof BOND_STAGES)[number] | null) => void
   onUpdateOwnerName: (name: string) => void
   onUpdatePetName: (name: string) => void
-  onSetBond: (bond: number) => void
   onAddMemory: (text: string, category?: MemoryCategory) => void
   onDeleteMemory: (id: string) => void
   onToggleMemoryTier: (id: string) => void
@@ -67,11 +63,8 @@ export function MemoryTab({
   setNewCategory,
   catFilter,
   setCatFilter,
-  pendingStageSwitch,
-  setPendingStageSwitch,
   onUpdateOwnerName,
   onUpdatePetName,
-  onSetBond,
   onAddMemory,
   onDeleteMemory,
   onToggleMemoryTier,
@@ -95,7 +88,6 @@ export function MemoryTab({
     return scopedMemories.filter((m) => (m.category ?? inferMemoryCategory(m.text)) === catFilter)
   }, [catFilter, scopedMemories])
 
-  const currentStage = getBondStage(pet.bond)
   const coreCount = ownerMemories.filter((m) => m.tier === 'core' || m.source === 'manual').length
   const vectorizedCount = ownerMemories.filter(
     (m) => Array.isArray(m.embedding) && m.embedding.length > 0
@@ -144,83 +136,6 @@ export function MemoryTab({
             placeholder="空白就叫你「你」"
           />
         </div>
-      </div>
-
-      <div className="field-group">
-        <div className="field-label">
-          熟悉度階段（目前 Lv.{currentStage.level}・熟度 {Math.round(pet.bond)}）
-        </div>
-        <div className="field-hint">
-          互動越多會慢慢從害羞變熟；若想提前體驗其他階段的語氣與地圖，點選其他階段後再確認切換。
-        </div>
-        <div className="stage-roadmap" style={{ marginTop: 6 }}>
-          {BOND_STAGES.map((s) => {
-            const active = s.id === currentStage.id
-            const unlocked = pet.bond >= s.minBond
-            return (
-              <button
-                key={s.id}
-                type="button"
-                className={`stage-item ${active ? 'active' : ''} ${unlocked ? '' : 'locked'}`}
-                onClick={() => {
-                  if (active) {
-                    setPendingStageSwitch(null)
-                    return
-                  }
-                  setPendingStageSwitch(s)
-                }}
-                style={{ textAlign: 'left', cursor: active ? 'default' : 'pointer' }}
-                title={active ? '目前已在此階段' : '點一下預覽切換到此熟悉度階段'}
-              >
-                <div className="stage-item-head">
-                  <span>
-                    Lv.{s.level} {s.title}
-                  </span>
-                  <span>{active ? '目前階段' : `熟度 ${s.minBond}+`}</span>
-                </div>
-                <div className="stage-item-sub">{s.subtitle}</div>
-              </button>
-            )
-          })}
-        </div>
-        {pendingStageSwitch && (
-          <div
-            className="field-hint"
-            style={{
-              marginTop: 8,
-              padding: '8px 10px',
-              borderRadius: 12,
-              background: 'var(--bg-soft)',
-              border: '1px solid var(--border)',
-            }}
-          >
-            <div style={{ marginBottom: 6 }}>
-              確定要切換到「Lv.{pendingStageSwitch.level} {pendingStageSwitch.title}」體驗嗎？
-              目前熟度（{Math.round(pet.bond)}）會被改為 {pendingStageSwitch.minBond + 2}。
-            </div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button
-                type="button"
-                className="btn-primary"
-                style={{ padding: '5px 12px', fontSize: 12 }}
-                onClick={() => {
-                  onSetBond(pendingStageSwitch.minBond + 2)
-                  setPendingStageSwitch(null)
-                }}
-              >
-                確定切換
-              </button>
-              <button
-                type="button"
-                className="btn-secondary"
-                style={{ padding: '5px 12px', fontSize: 12 }}
-                onClick={() => setPendingStageSwitch(null)}
-              >
-                取消
-              </button>
-            </div>
-          </div>
-        )}
       </div>
 
       <div className="field-group">

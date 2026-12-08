@@ -89,7 +89,7 @@ export function NativeCompanionSection({ settings, native, onToast }: Props) {
           <div className="toggle-row" style={{ background: 'var(--bg-card)' }}>
             <div>
               <div className="field-label">每日溫柔定時通知</div>
-              <div className="field-hint">12:15 / 21:00 / 23:30 依目前熟度傳短訊</div>
+              <div className="field-hint">12:15 / 21:00 / 23:30 依彼此默契自然傳短訊</div>
             </div>
             <input
               type="checkbox"

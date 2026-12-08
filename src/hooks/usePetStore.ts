@@ -497,7 +497,7 @@ export function usePetStore() {
     (onDone?: () => void) => {
       setState((prev) => ({ ...prev, turns: [] }))
       onDone?.()
-      showToast('已清空聊天紀錄（保留熟度與小本本）')
+      showToast('已清空聊天紀錄（保留記憶與小本本）')
     },
     [showToast]
   )

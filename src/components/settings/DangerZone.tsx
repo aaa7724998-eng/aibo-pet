@@ -15,7 +15,7 @@ export function DangerZone({ onClearChat, onResetAll }: Props) {
       }}
     >
       <button type="button" className="btn-secondary" onClick={onClearChat}>
-        清空聊天紀錄（保留熟度與記憶）
+        清空聊天紀錄（保留小本本與記憶）
       </button>
       <button type="button" className="btn-danger" onClick={onResetAll}>
         從零重新認識

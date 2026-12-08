@@ -25,9 +25,8 @@ import { recordApiUsage } from './usageTracker'
 export { OUTING_SPOTS, type OutingSpot } from './outingSpots'
 import { OUTING_SPOTS, type OutingSpot } from './outingSpots'
 
-export function getUnlockedSpots(bond: number): OutingSpot[] {
-  const level = getBondStage(bond).level
-  return OUTING_SPOTS.filter((s) => s.minLevel <= level)
+export function getUnlockedSpots(_bond?: number): OutingSpot[] {
+  return [...OUTING_SPOTS]
 }
 
 export function pickTripSpot(bond: number, visitedSpotIds: string[]): OutingSpot {

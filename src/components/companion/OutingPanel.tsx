@@ -1,10 +1,9 @@
 import { Camera, Image as ImageIcon } from 'lucide-react'
 import { memo, useRef } from 'react'
 import { SNACKS } from '../../config/models'
-import { getBondStage } from '../../services/bondStages'
 import { formatMMSS } from '../../services/companionCare'
-import { GPS_RADIUS_OPTIONS, getMaxGpsRadiusMeters } from '../../services/gpsRoamingService'
-import { getUnlockedSpots, OUTING_SPOTS } from '../../services/outingService'
+import { GPS_RADIUS_OPTIONS } from '../../services/gpsRoamingService'
+import { OUTING_SPOTS } from '../../services/outingService'
 import type { ActiveTrip, ChatImage, SnackId } from '../../types/pet'
 import { compressImageFile } from '../../utils/image'
 import type { OutingForm } from './useCompanionForms'
@@ -37,7 +36,6 @@ export interface OutingPanelProps {
 export const OutingPanel = memo(function OutingPanel({
   form,
   petName,
-  bond,
   weatherCity,
   activeTrip,
   tripSecondsLeft,
@@ -68,10 +66,7 @@ export const OutingPanel = memo(function OutingPanel({
   const cameraRef = useRef<HTMLInputElement>(null)
   const albumRef = useRef<HTMLInputElement>(null)
 
-  const unlockedSpots = getUnlockedSpots(bond)
-  const currentStageLevel = getBondStage(bond).level
-  const maxRadius = getMaxGpsRadiusMeters(bond)
-  const effectiveRadius = Math.min(selectedRadius, maxRadius)
+  const effectiveRadius = selectedRadius
 
   const handlePickedPhoto = async (file: File | null) => {
     if (!file) return
@@ -154,11 +149,11 @@ export const OutingPanel = memo(function OutingPanel({
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
           <span style={{ fontSize: 15, fontWeight: 700 }}>🎒 幫她裝小背包自己去散步</span>
           <span className="field-hint">
-            已解鎖 {unlockedSpots.length}/{OUTING_SPOTS.length} 處
+            共 {OUTING_SPOTS.length} 處散步地點
           </span>
         </div>
         <div className="field-hint" style={{ marginTop: 4 }}>
-          熟度越高她敢走得越遠（家門口 → 城市 → 海邊山間 → 夢幻遠方），回家會帶回風景明信片與路邊小紀念品。
+          塞點心讓她自己去附近或遠方晃晃，回家會帶回風景明信片與路邊小紀念品。
         </div>
 
         {activeTrip ? (
@@ -203,7 +198,7 @@ export const OutingPanel = memo(function OutingPanel({
             {tripMode === 'gps' && (
               <div className="field-group" style={{ marginTop: 8 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span className="field-label">GPS 探索半徑（隨熟度擴大）</span>
+                  <span className="field-label">GPS 探索半徑</span>
                   <button
                     type="button"
                     className="btn-secondary"
@@ -215,22 +210,17 @@ export const OutingPanel = memo(function OutingPanel({
                   </button>
                 </div>
                 <div className="chip-grid" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
-                  {GPS_RADIUS_OPTIONS.map((opt) => {
-                    const locked = opt.minLevel > currentStageLevel
-                    return (
-                      <button
-                        key={opt.meters}
-                        type="button"
-                        disabled={locked}
-                        className={`chip-opt ${!locked && effectiveRadius === opt.meters ? 'selected' : ''} ${locked ? 'gps-radius-locked' : ''}`}
-                        onClick={() => setSelectedRadius(opt.meters)}
-                        title={locked ? `熟度 Lv.${opt.minLevel} 解鎖` : `探索周圍 ${opt.label}`}
-                      >
-                        <div>{opt.label}</div>
-                        {locked && <div style={{ fontSize: 10, opacity: 0.72 }}>Lv.{opt.minLevel}</div>}
-                      </button>
-                    )
-                  })}
+                  {GPS_RADIUS_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.meters}
+                      type="button"
+                      className={`chip-opt ${effectiveRadius === opt.meters ? 'selected' : ''}`}
+                      onClick={() => setSelectedRadius(opt.meters)}
+                      title={`探索周圍 ${opt.label}`}
+                    >
+                      <div>{opt.label}</div>
+                    </button>
+                  ))}
                 </div>
                 {nearbyScanInfo && (
                   <div className="field-hint" style={{ marginTop: 4 }}>

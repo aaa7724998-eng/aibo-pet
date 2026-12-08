@@ -402,15 +402,13 @@ describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, Gomok
     const { buildDiaryTopicBrief, getDateKeyForTimestamp, updateDailyLogMap } = await import('./diaryService')
 
     expect(OUTING_SPOTS).toHaveLength(24)
-    expect(getUnlockedSpots(0)).toHaveLength(6)
-    expect(getUnlockedSpots(30)).toHaveLength(12)
-    expect(getUnlockedSpots(70)).toHaveLength(18)
+    expect(getUnlockedSpots(0)).toHaveLength(24)
     expect(getUnlockedSpots(130)).toHaveLength(24)
 
-    // Prioritize unvisited unlocked spots
-    const lv1Ids = getUnlockedSpots(0).map((s) => s.id)
-    const remaining = pickTripSpot(0, lv1Ids.slice(0, 5))
-    expect(remaining.id).toBe(lv1Ids[5])
+    // Prioritize unvisited spots
+    const allIds = getUnlockedSpots(0).map((s) => s.id)
+    const remaining = pickTripSpot(0, allIds.slice(0, 23))
+    expect(remaining.id).toBe(allIds[23])
 
     const state = createInitialPetState()
     state.pet.bond = 70
@@ -445,7 +443,7 @@ describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, Gomok
     expect(prompt).not.toContain(result.souvenir.name)
   })
 
-  it('handles GPS roaming geometry, 4-stage radius unlock, OSM POI filtering, and real-GPS trip completion', async () => {
+  it('handles GPS roaming geometry, unlocked radii, OSM POI filtering, and real-GPS trip completion', async () => {
     const {
       classifyOverpassElement,
       computeCompassDirection,
@@ -456,10 +454,8 @@ describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, Gomok
     } = await import('./gpsRoamingService')
     const { buildRealGpsTrip, completeSoloTrip } = await import('./outingService')
 
-    // 4-stage radius unlock
-    expect(getMaxGpsRadiusMeters(0)).toBe(500)
-    expect(getMaxGpsRadiusMeters(30)).toBe(2000)
-    expect(getMaxGpsRadiusMeters(70)).toBe(8000)
+    // All GPS roaming radii are unlocked without game-level gates
+    expect(getMaxGpsRadiusMeters(0)).toBe(25000)
     expect(getMaxGpsRadiusMeters(130)).toBe(25000)
 
     // Haversine & compass geometry (Taipei Main Station -> Daan Forest Park ~2.6km SE)

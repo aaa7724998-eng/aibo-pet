@@ -1,7 +1,6 @@
 import type { PoiCategory } from '../types/pet'
 import type { ScenicPalette } from '../utils/postcardCanvas'
 import { getNativeLocation } from './backgroundBridge'
-import { getBondStage } from './bondStages'
 import { TAIWAN_CITIES } from './weatherService'
 
 export interface GpsRadiusOption {
@@ -17,10 +16,8 @@ export const GPS_RADIUS_OPTIONS: GpsRadiusOption[] = [
   { meters: 25000, label: '25 km', minLevel: 4 },
 ]
 
-export function getMaxGpsRadiusMeters(bond: number): number {
-  const level = getBondStage(bond).level
-  const unlocked = GPS_RADIUS_OPTIONS.filter((o) => o.minLevel <= level)
-  return unlocked[unlocked.length - 1]?.meters ?? 500
+export function getMaxGpsRadiusMeters(_bond?: number): number {
+  return GPS_RADIUS_OPTIONS[GPS_RADIUS_OPTIONS.length - 1]?.meters ?? 25000
 }
 
 export function formatDistanceLabel(meters: number): string {

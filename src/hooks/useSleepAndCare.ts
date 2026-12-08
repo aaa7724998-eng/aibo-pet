@@ -632,7 +632,7 @@ export function useSleepAndCare({
           gomokuPetWins: cur.gomokuPetWins + (winner === 'aibo' ? 1 : 0),
         })),
       }))
-      showToast('♟️ 五子棋完局，熟度 +2')
+      showToast('♟️ 五子棋完局，謝謝你陪我下棋')
     },
     [applyBondGain, setState, showToast]
   )
@@ -655,7 +655,7 @@ export function useSleepAndCare({
           draws: prev.chessStats.draws + (winner === 'draw' ? 1 : 0),
         },
       }))
-      showToast('♚ 西洋棋完局，熟度 +2')
+      showToast('♚ 西洋棋完局，謝謝你陪我下棋')
     },
     [applyBondGain, setState, showToast]
   )

@@ -1,6 +1,5 @@
 import { BookOpen, Heart, Image as ImageIcon, Settings, Sparkles } from 'lucide-react'
 import { memo, startTransition, useState } from 'react'
-import { BOND_STAGES, getBondStage } from '../services/bondStages'
 import type {
   ChatTurn,
   DiaryEntry,
@@ -44,7 +43,7 @@ interface NotebookDrawerProps {
   onClose: () => void
   onUpdateOwnerName: (name: string) => void
   onUpdatePetName: (name: string) => void
-  onSetBond: (bond: number) => void
+  onSetBond?: (bond: number) => void
   onAddMemory: (text: string, category?: MemoryCategory) => void
   onDeleteMemory: (id: string) => void
   onToggleMemoryTier: (id: string) => void
@@ -92,7 +91,6 @@ export const NotebookDrawer = memo(function NotebookDrawer({
   onClose,
   onUpdateOwnerName,
   onUpdatePetName,
-  onSetBond,
   onAddMemory,
   onDeleteMemory,
   onToggleMemoryTier,
@@ -121,15 +119,10 @@ export const NotebookDrawer = memo(function NotebookDrawer({
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({})
   const [editingReplyId, setEditingReplyId] = useState<string | null>(null)
   const [lightboxCard, setLightboxCard] = useState<PostcardItem | null>(null)
-  const [pendingStageSwitch, setPendingStageSwitch] = useState<(typeof BOND_STAGES)[number] | null>(
-    null
-  )
   const [wishText, setWishText] = useState('')
   const [wishOwner, setWishOwner] = useState<'aibo' | 'user'>('aibo')
 
   if (!open) return null
-
-  const currentStage = getBondStage(pet.bond)
 
   const handleSwitchTab = (next: NotebookTab) => {
     startTransition(() => setTab(next))
@@ -147,7 +140,7 @@ export const NotebookDrawer = memo(function NotebookDrawer({
         <header className="editorial-header">
           <div>
             <div className="editorial-eyebrow">
-              Lv.{currentStage.level} {currentStage.title} · {diary.length} 篇手帳 · {postcards.length} 張明信片
+              {memories.length} 條記憶 · {diary.length} 篇手帳 · {postcards.length} 張明信片
             </div>
             <h1 className="editorial-title">{pet.name} 的小本本</h1>
           </div>
@@ -221,11 +214,8 @@ export const NotebookDrawer = memo(function NotebookDrawer({
               setNewCategory={setNewCategory}
               catFilter={catFilter}
               setCatFilter={setCatFilter}
-              pendingStageSwitch={pendingStageSwitch}
-              setPendingStageSwitch={setPendingStageSwitch}
               onUpdateOwnerName={onUpdateOwnerName}
               onUpdatePetName={onUpdatePetName}
-              onSetBond={onSetBond}
               onAddMemory={onAddMemory}
               onDeleteMemory={onDeleteMemory}
               onToggleMemoryTier={onToggleMemoryTier}

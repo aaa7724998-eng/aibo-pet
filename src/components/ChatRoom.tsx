@@ -194,7 +194,7 @@ export const ChatRoom = memo(function ChatRoom({
       ? '正在打字中…'
       : activeTrip
         ? `🎒 正在「${activeTrip.spotName}」散步`
-        : `Lv.${stage.level} ${stage.title}`
+        : stage.title
 
   return (
     <section className="chat-fullscreen-view" aria-label="聊天室">

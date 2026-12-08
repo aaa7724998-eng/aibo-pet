@@ -263,7 +263,7 @@ export function useOutingAndGps({
         const todayKey = getDateKeyForTimestamp(Date.now())
         void hapticSuccess()
         showWhisper(result.postcard.caption)
-        showToast(`📷 已沖洗好「${result.postcard.placeLabel}」拍立得合照（熟度 +3）`)
+        showToast(`📷 已沖洗好「${result.postcard.placeLabel}」拍立得合照`)
         setState((prev) => {
           const beforeStage = getBondStage(prev.pet.bond)
           const nextBond = prev.pet.bond + 3

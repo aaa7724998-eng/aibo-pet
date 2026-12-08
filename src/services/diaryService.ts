@@ -87,10 +87,10 @@ export function buildDiaryTopicBrief(
     if (!topics.includes(tag) && topics.length < 3) topics.push(tag)
   }
 
-  // 1. Milestone stage-up (highest emotional priority)
+  // 1. Milestone closeness shift (highest emotional priority)
   if (log?.stageUpTo) {
-    clues.push(`這天彼此的熟度剛升到 Lv.${log.stageUpTo}，覺得跟對方的距離又更近了一點`)
-    addTopic(`✨ 變熟 Lv.${log.stageUpTo}`)
+    clues.push('這天覺得跟對方的距離又更近了一點，相處起來越來越自然安心')
+    addTopic('✨ 默契更近了')
   }
 
   // 1b. Outings & outside world moments

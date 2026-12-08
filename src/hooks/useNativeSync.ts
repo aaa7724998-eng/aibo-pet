@@ -158,7 +158,7 @@ export function useNativeSync({
           })),
         }
       })
-      showToast(`✨ 已同步剛剛桌面的互動（熟度 +${bondGain}）`)
+      showToast('✨ 已同步剛剛桌面的互動')
     }
     void syncOverlay()
     const onVis = () => {
