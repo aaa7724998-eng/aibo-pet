@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { extractEntitiesLocal, integrateMemoryIntoGraph } from './associativeMemory'
-import { selectMemoriesForTurn } from './hippocampus'
+import { computeLexicalScore, selectMemoriesForTurn } from './hippocampus'
+import { evaluateUtteranceSalience } from './mathMemorySalience'
 import { runLocalGraphConsolidation } from './memoryConsolidation'
 import { buildPetSystemPrompt } from './promptBuilder'
 import { evaluateProactiveEmergence } from './resonanceField'
@@ -178,4 +179,139 @@ describe('Golden Regression Suite (De-identified Production Failure Patterns)', 
     expect(selectedIds).not.toContain(petEchoMem.id)
     expect(selectedIds).toContain(freshOwnerMem.id)
   })
+
+  it('handles broad and food recall queries without false 我喜 matches', async () => {
+    const nowMs = new Date('2026-12-08T19:00:00').getTime()
+    const state = createInitialPetState(nowMs)
+    const memories: MemoryNote[] = [
+      {
+        id: 'm-choc',
+        subject: 'owner',
+        kind: 'profile',
+        category: 'preference',
+        text: '巧克力不甜我都吃不了',
+        source: 'auto',
+        tier: 'archival',
+        lastMentionedAt: nowMs - 600_000,
+        createdAt: nowMs - 86_400_000,
+      },
+      {
+        id: 'm-home',
+        subject: 'owner',
+        kind: 'profile',
+        category: 'preference',
+        text: '我喜歡宅在家裡',
+        source: 'auto',
+        tier: 'archival',
+        createdAt: nowMs - 86_400_000,
+      },
+      {
+        id: 'm-work',
+        subject: 'owner',
+        kind: 'profile',
+        category: 'identity',
+        text: '我在家工作',
+        source: 'auto',
+        tier: 'archival',
+        createdAt: nowMs - 86_400_000,
+      },
+      {
+        id: 'm-pet-tea',
+        subject: 'pet',
+        kind: 'profile',
+        category: 'preference',
+        text: '我喜歡喝一點熱茶',
+        source: 'auto',
+        tier: 'archival',
+        createdAt: nowMs - 86_400_000,
+      },
+    ]
+    const recentTurns: ChatTurn[] = [
+      { id: 'u-prev', role: 'user', bubbles: ['今天好冷'], createdAt: nowMs - 600_000 },
+      { id: 'a-prev', role: 'assistant', bubbles: ['要穿暖一點喔'], createdAt: nowMs - 590_000 },
+    ]
+
+    expect(computeLexicalScore('你記得我喜歡吃什麼嗎', '我喜歡宅在家裡')).toBe(0)
+
+    const foodRes = await selectMemoriesForTurn({
+      memories,
+      queryText: '你記得我喜歡吃什麼嗎',
+      settings: state.settings,
+      recentTurns,
+      nowMs,
+      coreLimit: 3,
+      recalledLimit: 3,
+      skipRemoteEmbedding: true,
+    })
+    expect(foodRes.recalled[0]?.id).toBe('m-choc')
+    expect(foodRes.recalled.some((m) => m.subject === 'pet')).toBe(false)
+
+    const broadRes = await selectMemoriesForTurn({
+      memories,
+      queryText: '你現在記得什麼嗎',
+      settings: state.settings,
+      recentTurns,
+      nowMs,
+      coreLimit: 3,
+      recalledLimit: 3,
+      skipRemoteEmbedding: true,
+    })
+    expect(broadRes.recalled.length).toBeGreaterThanOrEqual(4)
+    expect(broadRes.recalled.some((m) => m.id === 'm-choc')).toBe(true)
+    expect(broadRes.recalled.some((m) => m.id === 'm-pet-tea')).toBe(true)
+  })
+
+  it('honors tier="core" on auto memories mid-session and captures everyday sleep/diet/hobby facts', async () => {
+    const nowMs = new Date('2026-12-08T20:00:00').getTime()
+    const state = createInitialPetState(nowMs)
+    const memories: MemoryNote[] = [
+      {
+        id: 'm-pinned-auto',
+        subject: 'owner',
+        kind: 'profile',
+        category: 'habit',
+        text: '每天早上一定喝黑咖啡',
+        source: 'auto',
+        tier: 'core',
+        createdAt: nowMs - 86_400_000,
+      },
+      {
+        id: 'm-arch-1',
+        subject: 'owner',
+        kind: 'profile',
+        category: 'identity',
+        text: '在台北上班',
+        source: 'auto',
+        tier: 'archival',
+        createdAt: nowMs - 43_200_000,
+      },
+    ]
+    const recentTurns: ChatTurn[] = [
+      { id: 'u1', role: 'user', bubbles: ['剛下班'], createdAt: nowMs - 300_000 },
+      { id: 'a1', role: 'assistant', bubbles: ['辛苦了呀'], createdAt: nowMs - 290_000 },
+    ]
+
+    const sel = await selectMemoriesForTurn({
+      memories,
+      queryText: '今天好累',
+      settings: state.settings,
+      recentTurns,
+      nowMs,
+      coreLimit: 3,
+      recalledLimit: 3,
+      skipRemoteEmbedding: true,
+    })
+    expect(sel.core.some((m) => m.id === 'm-pinned-auto')).toBe(true)
+
+    const sleepCand = evaluateUtteranceSalience({ userText: '我平常都十一點睡覺', turns: [], memories: [] })
+    const dietCand = evaluateUtteranceSalience({ userText: '我不吃香菜', turns: [], memories: [] })
+    const hobbyCand = evaluateUtteranceSalience({ userText: '最近在學彈吉他', turns: [], memories: [] })
+    const noiseCand = evaluateUtteranceSalience({ userText: '快要睡覺了呢', turns: [], memories: [] })
+
+    expect(sleepCand?.kind).toBe('profile')
+    expect(dietCand?.kind).toBe('profile')
+    expect(hobbyCand?.kind).toBe('profile')
+    expect(noiseCand).toBeNull()
+  })
 })
+

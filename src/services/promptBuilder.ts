@@ -141,7 +141,7 @@ export function buildPetSystemPrompt(params: {
     : '你還不知道對方叫什麼，先自然叫「你」就好。'
 
   const effectiveCore = coreMemories ? coreMemories.slice(0, 6) : memories.slice(0, 6)
-  const effectiveRecalled = recalledMemories ? recalledMemories.slice(0, 3) : []
+  const effectiveRecalled = recalledMemories ? recalledMemories.slice(0, 5) : []
   const effectiveWoven = wovenMemoryHints
     .map((h) => h.trim())
     .filter(Boolean)
@@ -175,6 +175,7 @@ export function buildPetSystemPrompt(params: {
 
   const renderPrompt = (opts: {
     coreOwner: MemoryNote[]
+    recalledOwner: MemoryNote[]
     woven: string[]
     extra: string
     petSelf: MemoryNote[]
@@ -193,8 +194,8 @@ export function buildPetSystemPrompt(params: {
           .map((m) => `- ${formatMemoryForPetPerspective(m, perspectiveOpts)}`)
           .join('\n')}`
       }
-      if (recalledOwner.length > 0) {
-        memorySection += `\n聊到這裡，你剛好想到：\n${recalledOwner
+      if (opts.recalledOwner.length > 0) {
+        memorySection += `\n聊到這裡，你剛好想到：\n${opts.recalledOwner
           .map((m) => `- ${formatMemoryForPetPerspective(m, perspectiveOpts)}`)
           .join('\n')}`
       }
@@ -233,47 +234,60 @@ ${exampleLines}`.trim()
   // sheds lower-priority background embellishments before explicit intent extraContext.
   const MAX_NON_SEARCH_CHARS = 960
   let curCoreOwner = coreOwner
+  let curRecalledOwner = recalledOwner
   let curWoven = effectiveWoven
   let curExtra = extraContext
   let curPetSelf = allPetSelfMemories
-  let prompt = renderPrompt({
-    coreOwner: curCoreOwner,
-    woven: curWoven,
-    extra: curExtra,
-    petSelf: curPetSelf,
-  })
+  const renderCurPrompt = () =>
+    renderPrompt({
+      coreOwner: curCoreOwner,
+      recalledOwner: curRecalledOwner,
+      woven: curWoven,
+      extra: curExtra,
+      petSelf: curPetSelf,
+    })
+
+  let prompt = renderCurPrompt()
 
   if (!searchBlock && prompt.length > MAX_NON_SEARCH_CHARS && curWoven.length > 0) {
     curWoven = curWoven.slice(0, 1)
-    prompt = renderPrompt({ coreOwner: curCoreOwner, woven: curWoven, extra: curExtra, petSelf: curPetSelf })
+    prompt = renderCurPrompt()
     if (prompt.length > MAX_NON_SEARCH_CHARS) {
       curWoven = []
-      prompt = renderPrompt({ coreOwner: curCoreOwner, woven: curWoven, extra: curExtra, petSelf: curPetSelf })
+      prompt = renderCurPrompt()
     }
   }
   if (!searchBlock && prompt.length > MAX_NON_SEARCH_CHARS && curPetSelf.length > 2) {
     curPetSelf = curPetSelf.slice(0, 2)
-    prompt = renderPrompt({ coreOwner: curCoreOwner, woven: curWoven, extra: curExtra, petSelf: curPetSelf })
+    prompt = renderCurPrompt()
   }
   if (!searchBlock && prompt.length > MAX_NON_SEARCH_CHARS && curPetSelf.length > 0) {
     curPetSelf = curPetSelf.slice(0, 1)
-    prompt = renderPrompt({ coreOwner: curCoreOwner, woven: curWoven, extra: curExtra, petSelf: curPetSelf })
+    prompt = renderCurPrompt()
     if (prompt.length > MAX_NON_SEARCH_CHARS) {
       curPetSelf = []
-      prompt = renderPrompt({ coreOwner: curCoreOwner, woven: curWoven, extra: curExtra, petSelf: curPetSelf })
+      prompt = renderCurPrompt()
     }
   }
   if (!searchBlock && prompt.length > MAX_NON_SEARCH_CHARS && curCoreOwner.length > 1) {
     curCoreOwner = curCoreOwner.slice(0, 2)
-    prompt = renderPrompt({ coreOwner: curCoreOwner, woven: curWoven, extra: curExtra, petSelf: curPetSelf })
+    prompt = renderCurPrompt()
     if (prompt.length > MAX_NON_SEARCH_CHARS && curCoreOwner.length > 1) {
       curCoreOwner = curCoreOwner.slice(0, 1)
-      prompt = renderPrompt({ coreOwner: curCoreOwner, woven: curWoven, extra: curExtra, petSelf: curPetSelf })
+      prompt = renderCurPrompt()
     }
   }
   if (!searchBlock && prompt.length > MAX_NON_SEARCH_CHARS && curExtra.trim()) {
     curExtra = ''
-    prompt = renderPrompt({ coreOwner: curCoreOwner, woven: curWoven, extra: curExtra, petSelf: curPetSelf })
+    prompt = renderCurPrompt()
+  }
+  if (!searchBlock && prompt.length > MAX_NON_SEARCH_CHARS && curRecalledOwner.length > 3) {
+    curRecalledOwner = curRecalledOwner.slice(0, 3)
+    prompt = renderCurPrompt()
+  }
+  if (!searchBlock && prompt.length > MAX_NON_SEARCH_CHARS && curRecalledOwner.length > 2) {
+    curRecalledOwner = curRecalledOwner.slice(0, 2)
+    prompt = renderCurPrompt()
   }
 
   return prompt

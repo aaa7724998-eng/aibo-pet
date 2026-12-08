@@ -57,8 +57,8 @@ export async function prepareTurnContext(params: {
       postcards: snap.outing.postcards,
     },
     nowMs: now,
-    coreLimit: 2,
-    recalledLimit: 2,
+    coreLimit: 3,
+    recalledLimit: 3,
     wantQueryVector: true,
   })
 
@@ -243,6 +243,7 @@ export function computePostReplyMemoryIngest(params: {
   let savedMemText: string | undefined
   let reinforcedMemText: string | undefined
   let petSelfAddedText: string | undefined
+  const newMemoriesToEmbed: Array<{ id: string; text: string }> = []
 
   if (autoMemoryOn) {
     const mathRes = ingestTurnMathMemory({
@@ -266,11 +267,16 @@ export function computePostReplyMemoryIngest(params: {
     detectedOwnerName = mathRes.detectedOwnerName || immediateNewName
     updatedMemories = petSelfRes.memories
 
-    if (mathRes.addedMemory) savedMemText = mathRes.addedMemory.text
-    else if (mathRes.reinforcedMemory && (mathRes.reinforcedMemory.reinforcements ?? 1) === 2) {
+    if (mathRes.addedMemory) {
+      savedMemText = mathRes.addedMemory.text
+      newMemoriesToEmbed.push({ id: mathRes.addedMemory.id, text: mathRes.addedMemory.text })
+    } else if (mathRes.reinforcedMemory && (mathRes.reinforcedMemory.reinforcements ?? 1) === 2) {
       reinforcedMemText = mathRes.reinforcedMemory.text
     }
-    if (petSelfRes.addedMemory) petSelfAddedText = petSelfRes.addedMemory.text
+    if (petSelfRes.addedMemory) {
+      petSelfAddedText = petSelfRes.addedMemory.text
+      newMemoriesToEmbed.push({ id: petSelfRes.addedMemory.id, text: petSelfRes.addedMemory.text })
+    }
   }
 
   return {
@@ -281,6 +287,7 @@ export function computePostReplyMemoryIngest(params: {
     savedMemText,
     reinforcedMemText,
     petSelfAddedText,
+    newMemoriesToEmbed,
   }
 }
 

@@ -24,7 +24,6 @@ const LINE_LIMIT_ALLOWLIST = {
   'src/services/gpsRoamingService.ts': 527,
   'src/App.tsx': 514,
   'src/services/gomokuEngine.ts': 492,
-  'src/services/hippocampus.ts': 482,
   'src/services/navigationService.ts': 473,
   'src/styles/redesign-v2.css': 1326,
   'src/styles/chat.css': 735,

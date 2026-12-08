@@ -6,6 +6,7 @@ import * as aiClient from '../services/aiClient'
 import * as storage from '../services/storage'
 import { createInitialPetState } from '../services/storage'
 import * as executiveSidecar from '../services/tools/executiveSidecar'
+import * as vectorMemory from '../services/vectorMemory'
 import type { PetAppState } from '../types/pet'
 import { usePetChat } from './usePetChat'
 
@@ -148,4 +149,44 @@ describe('usePetChat: handleSend integration', () => {
     expect(hook.result.current.state.turns.at(-1)?.bubbles).toEqual(['剛剛訊號飄走了一下，現在沒事了'])
     expect(hook.result.current.chat.isReplying).toBe(false)
   })
+
+  it('auto-embeds newly saved memories in background when Gemini key is present', async () => {
+    vi.spyOn(storage, 'upsertChatTurnAsync').mockResolvedValue()
+    vi.spyOn(executiveSidecar, 'runExecutiveSidecar').mockResolvedValue({
+      ranTools: [],
+      sensoryNote: '',
+      searchFact: '',
+      chips: [],
+      usedExecutiveLlm: false,
+    })
+    vi.spyOn(aiClient, 'generatePetReply').mockResolvedValue({
+      bubbles: ['了解，香菜真的挑人吃！'],
+      modelUsed: 'gemini-2.5-flash',
+    })
+    const embedSpy = vi
+      .spyOn(vectorMemory, 'embedTextForMemory')
+      .mockImplementation(async (_text, _settings, taskType) => ({
+        vector: taskType === 'query' ? [0.9, 0.1] : [0.25, 0.75],
+        model: 'models/gemini-embedding-001',
+      }))
+
+    const { hook } = setup((s) => {
+      s.settings.geminiApiKey = 'AIza-test-key'
+    })
+
+    await act(async () => {
+      await hook.result.current.chat.handleSend('我不吃香菜', [], false)
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(embedSpy.mock.calls.some((call) => call[0] === '我不吃香菜' && call[2] === 'document')).toBe(
+      true
+    )
+    const saved = hook.result.current.state.memories.find((m) => m.text === '我不吃香菜')
+    expect(saved?.embedding).toEqual([0.25, 0.75])
+    expect(saved?.embeddingModel).toBe('models/gemini-embedding-001')
+  })
 })
+

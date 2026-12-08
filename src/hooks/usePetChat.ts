@@ -26,6 +26,7 @@ import { evaluateProactiveEmergence } from '../services/resonanceField'
 import { upsertChatTurnAsync } from '../services/storage'
 import type { ToolActionHandlers } from '../services/tools/types'
 import { speakPetText, stopPetSpeech, subscribeLipSync } from '../services/ttsService'
+import { canEmbedWithGemini, embedTextForMemory } from '../services/vectorMemory'
 import type { ChatImage, ChatTurn, PetAppState } from '../types/pet'
 import { uid } from '../utils/id'
 import type { PetPatchInput } from './usePetStore'
@@ -295,6 +296,23 @@ export function usePetChat({
             showToast(`✨ ${snap.pet.name} 更牢記：${ingest.reinforcedMemText}`)
           } else if (ingest.petSelfAddedText) {
             showToast(`🐱 ${snap.pet.name} 記下自己的小念頭：${ingest.petSelfAddedText}`)
+          }
+
+          if (ingest.newMemoriesToEmbed.length > 0 && canEmbedWithGemini(stateRef.current.settings)) {
+            const embedSettings = stateRef.current.settings
+            for (const mem of ingest.newMemoriesToEmbed) {
+              void embedTextForMemory(mem.text, embedSettings, 'document')
+                .then((res) => {
+                  if (!res) return
+                  setState((prev) => ({
+                    ...prev,
+                    memories: prev.memories.map((m) =>
+                      m.id === mem.id ? { ...m, embedding: res.vector, embeddingModel: res.model } : m
+                    ),
+                  }))
+                })
+                .catch(() => {})
+            }
           }
         } else if (images.length > 0) {
           applyBondGain(2)
