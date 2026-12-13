@@ -613,7 +613,7 @@ export async function callLightweightText(
         lastError = err
         const isRetryable =
           err instanceof HttpStatusError &&
-          (err.status === 429 || err.status === 503 || err.status === 500 || err.status === 502 || err.status === 504)
+          [429, 503, 500, 502, 504, 404, 400].includes(err.status)
         if (!isRetryable || i === chain.length - 1) {
           throw err
         }
@@ -706,7 +706,7 @@ export async function generateProactivePetOpener(params: {
   const raw = await callLightweightText({
     settings,
     systemPrompt,
-    userPrompt: `${contextBlock}（對方剛點進來，你剛心裡突然浮現上面的念頭，自然跟他說 1～2 句簡短的話，像真的傳 LINE 開話題一樣，可選用 ||| 斷成兩則短訊）`,
+    userPrompt: `${contextBlock}（對方剛點進來，順著上面的心事直接用你平常聊天的口氣開個頭，回 1～2 句簡短的話，像真的傳 LINE 開話題一樣，可選用 ||| 斷成兩則短訊）`,
     temperature: Math.min(1, Math.max(0.7, settings.temperature)),
     maxOutputTokens: 140,
     isBackground: false,

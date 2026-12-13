@@ -1,11 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { extractEntitiesLocal, integrateMemoryIntoGraph } from './associativeMemory'
+import { applyProactiveBubblePatch } from './chatOrchestrator'
+import { generatePetDiaryEntry } from './diaryService'
 import { computeLexicalScore, selectMemoriesForTurn } from './hippocampus'
 import { cleanUtteranceForMemory, ingestTurnMathMemory } from './mathMemoryEngine'
 import { evaluateUtteranceSalience } from './mathMemorySalience'
 import { runLocalGraphConsolidation } from './memoryConsolidation'
 import { buildPetSystemPrompt } from './promptBuilder'
-import { evaluateProactiveEmergence } from './resonanceField'
+import { parsePetReply } from './replyParser'
+import { buildTelemetryAtoms } from './resonanceEncoding'
+import { buildResonanceField, evaluateProactiveEmergence } from './resonanceField'
 import { createInitialPetState } from './storage'
 import { routeToolsForTurn } from './tools/semanticRouter'
 import type { ChatTurn, MemoryNote } from '../types/pet'
@@ -457,6 +461,223 @@ describe('Golden Regression Suite (De-identified Production Failure Patterns)', 
     const kept = afterWorkDay.memories.find((m) => m.id === 'early-prof')
     expect(kept?.text).toBe('喜歡早起享受安靜的時光')
   })
+
+  it('enforces 48h shared desire/wish cooldown across legacy slotKeys and suppresses morning memory at night', () => {
+    const day1 = new Date('2026-12-11T06:30:00').getTime()
+    const day2Morning = new Date('2026-12-12T06:30:00').getTime()
+    const day2Night = new Date('2026-12-12T22:32:00').getTime()
+
+    const state = createInitialPetState(day2Morning)
+    state.wishlist = [
+      {
+        id: 'wish_seed_boardgame',
+        owner: 'aibo',
+        text: '想安安靜靜跟你下完一盤棋',
+        done: false,
+        createdAt: day1 - 86_400_000,
+      },
+    ]
+    state.memories = [
+      {
+        id: 'm-morning',
+        subject: 'pet',
+        kind: 'profile',
+        category: 'preference',
+        text: '我最喜歡一早醒來這樣靜靜跟你說話了',
+        source: 'auto',
+        tier: 'archival',
+        createdAt: day1 - 86_400_000,
+      },
+    ]
+    state.resonance = {
+      proactiveHistory: {
+        'desire:wish_urge_wish_seed_boardgame:2026-12-11-s2': day1,
+      },
+    }
+
+    const morningAtoms = buildResonanceField(state, day2Morning)
+    expect(morningAtoms.find((a) => a.id === 'wish:wish_seed_boardgame')?.inRefractory).toBe(true)
+    const desireBoardgame = morningAtoms.find((a) => a.id === 'desire:wish_urge_wish_seed_boardgame')
+    if (desireBoardgame) {
+      expect(desireBoardgame.inRefractory).toBe(true)
+    }
+
+    const nightAtoms = buildResonanceField(state, day2Night)
+    expect(nightAtoms.find((a) => a.id === 'memory:m-morning')?.inRefractory).toBe(true)
+  })
+
+  it('suppresses fake 0ml hydration nags when user is not logging water, while keeping alerts for active logs', () => {
+    const eveningMs = new Date('2026-12-12T19:00:00').getTime()
+    const inactiveState = createInitialPetState(eveningMs)
+    inactiveState.hydration = {
+      dateKey: '2026-12-12',
+      todayMl: 0,
+      goalMl: 2000,
+      cupsToday: 0,
+      lastDrinkAt: null,
+      logs: [],
+      history: { '2026-12-08': 2000 },
+      streakDays: 0,
+    }
+    expect(
+      buildTelemetryAtoms(inactiveState, eveningMs).some((a) => a.id.startsWith('telemetry:hydration_low:'))
+    ).toBe(false)
+
+    const activeState = createInitialPetState(eveningMs)
+    activeState.hydration = {
+      dateKey: '2026-12-12',
+      todayMl: 250,
+      goalMl: 2000,
+      cupsToday: 1,
+      lastDrinkAt: eveningMs - 7200_000,
+      logs: [{ id: 'l1', ml: 250, label: '溫開水', timestamp: eveningMs - 7200_000 }],
+      history: {},
+      streakDays: 1,
+    }
+    expect(
+      buildTelemetryAtoms(activeState, eveningMs).some((a) => a.id.startsWith('telemetry:hydration_low:'))
+    ).toBe(true)
+  })
+
+  it('expires past M/D event memories, upgrades service/reminder profiles, and drops shift countdowns', async () => {
+    const dec13Morning = new Date('2026-12-13T08:00:00').getTime()
+    const state = createInitialPetState(dec13Morning)
+
+    for (const transient of ['今天要上班啦', '明天再上一天就放假啦', '還沒啊 上完今天的班才放']) {
+      expect(
+        evaluateUtteranceSalience({ userText: transient, turns: [], memories: [], nowMs: dec13Morning })
+      ).toBeNull()
+    }
+
+    const roleIngest = ingestTurnMathMemory({
+      userText: '我在消防隊當替代役啊 上班24小時都在分隊備勤',
+      turns: [],
+      existingMemories: [
+        {
+          id: 'm-old-work',
+          subject: 'owner',
+          kind: 'episode',
+          category: 'event',
+          text: '我在外面工作備勤',
+          source: 'auto',
+          tier: 'archival',
+          createdAt: dec13Morning - 4 * 86_400_000,
+        },
+      ],
+      currentOwnerName: 'Cris',
+      nowMs: dec13Morning,
+    })
+    expect(roleIngest.memories[0]?.kind).toBe('profile')
+    expect(roleIngest.memories[0]?.category).toBe('identity')
+
+    const migraineIngest = ingestTurnMathMemory({
+      userText: '那當然 我不想在偏頭痛了 以後我不睡覺記得告訴我偏頭痛很痛 哈哈',
+      turns: [],
+      existingMemories: [],
+      currentOwnerName: 'Cris',
+      nowMs: dec13Morning,
+    })
+    expect(migraineIngest.addedMemory?.kind).toBe('profile')
+    expect(migraineIngest.addedMemory?.category).toBe('habit')
+
+    const expiredWork: MemoryNote = {
+      id: 'm-dec9-1',
+      subject: 'owner',
+      kind: 'profile',
+      category: 'habit',
+      text: '可惜12/9早起只能上班',
+      source: 'auto',
+      tier: 'archival',
+      createdAt: new Date('2026-12-04T07:10:00').getTime(),
+    }
+    const expiredSleep: MemoryNote = {
+      id: 'm-dec9-2',
+      subject: 'owner',
+      kind: 'profile',
+      category: 'habit',
+      text: '希望今天不要睡不著 12/9要上班了',
+      source: 'auto',
+      tier: 'archival',
+      createdAt: new Date('2026-12-08T01:20:00').getTime(),
+    }
+    const sel = await selectMemoriesForTurn({
+      memories: [expiredWork, expiredSleep, roleIngest.memories[0], migraineIngest.addedMemory!],
+      queryText: '早安',
+      settings: state.settings,
+      recentTurns: [{ id: 'a0', role: 'assistant', bubbles: ['晚安'], createdAt: dec13Morning - 8 * 3_600_000 }],
+      nowMs: dec13Morning,
+      coreLimit: 3,
+      recalledLimit: 3,
+      skipRemoteEmbedding: true,
+    })
+    const ids = [...sel.core, ...sel.recalled].map((m) => m.id)
+    expect(ids).not.toContain('m-dec9-1')
+    expect(ids).not.toContain('m-dec9-2')
+  })
+
+  it('tracks proactive mentions, splits single-newline short bubbles, and varies offline diary leads cleanly', async () => {
+    const nowMs = new Date('2026-12-11T22:10:00').getTime()
+    const state = createInitialPetState(nowMs)
+    state.settings.geminiApiKey = ''
+    state.memories = [
+      {
+        id: 'pet-noodle',
+        subject: 'pet',
+        kind: 'profile',
+        category: 'preference',
+        text: '我想吃麻醬涼麵配冰青茶',
+        source: 'auto',
+        tier: 'archival',
+        createdAt: nowMs - 86_400_000,
+        mentionCount: 0,
+      },
+    ]
+    state.turns = [
+      {
+        id: 'u-long',
+        role: 'user',
+        bubbles: ['那當然 我不想在偏頭痛了 以後我不睡覺記得告訴我偏頭痛很痛'],
+        createdAt: nowMs - 3600_000,
+      },
+      { id: 'a-pro', role: 'assistant', bubbles: [], createdAt: nowMs, isPending: true, isProactive: true },
+    ]
+
+    const patched = applyProactiveBubblePatch(state, {
+      assistantId: 'a-pro',
+      visibleBubbles: ['好想吃之前說的那個麻醬涼麵配冰青茶喔'],
+      expr: 'default',
+      finishedAt: nowMs + 1000,
+      isLast: true,
+      firedAtomIds: ['memory:pet-noodle'],
+      homeWhisper: '想吃麻醬涼麵',
+    })
+    const noodleAfter = patched.memories.find((m) => m.id === 'pet-noodle')
+    expect(noodleAfter?.mentionCount).toBe(1)
+    expect(noodleAfter?.lastMentionedAt).toBe(nowMs + 1000)
+
+    expect(parsePetReply('聽起來好好吃喔，分我一口啦\n紅茶別喝太冰的好不好')).toEqual([
+      '聽起來好好吃喔，分我一口啦',
+      '紅茶別喝太冰的好不好',
+    ])
+
+    const d1 = await generatePetDiaryEntry(state, { targetDateKey: '2026-12-11', origin: 'auto' })
+    const stateNext = {
+      ...state,
+      turns: [
+        {
+          id: 'u-day2',
+          role: 'user' as const,
+          bubbles: ['那當然 我不想在偏頭痛了 以後我不睡覺記得告訴我偏頭痛很痛'],
+          createdAt: nowMs + 86_400_000 - 3600_000,
+        },
+      ],
+    }
+    const d2 = await generatePetDiaryEntry(stateNext, { targetDateKey: '2026-12-12', origin: 'auto' })
+    expect(d1.content).not.toContain('以後我不睡「')
+    expect(d1.content).not.toContain('以後我不睡」')
+    expect(d1.content.slice(0, 12)).not.toBe(d2.content.slice(0, 12))
+  })
 })
+
 
 

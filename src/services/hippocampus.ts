@@ -80,8 +80,29 @@ export function detectMentionedMemoryIds(replyText: string, memories: MemoryNote
     .map((m) => m.id)
 }
 
+function isPastAnchoredDate(text: string, createdAt: number, nowMs: number): boolean {
+  const m = text.match(/(?<!\d)(\d{1,2})\/(\d{1,2})(?!\d)/)
+  if (!m) return false
+  const mo = Number(m[1])
+  const da = Number(m[2])
+  if (mo < 1 || mo > 12 || da < 1 || da > 31) return false
+  let year = new Date(createdAt).getFullYear()
+  if (new Date(year, mo - 1, da).getTime() < createdAt - 60 * 86_400_000) {
+    year += 1
+  }
+  const eventEndMs = new Date(year, mo - 1, da, 23, 59, 59, 999).getTime()
+  return nowMs - eventEndMs >= 2 * 86_400_000
+}
+
 function isStaleEpisode(memory: MemoryNote, nowMs: number): boolean {
-  return memory.kind === 'episode' && nowMs - memory.createdAt > EPISODE_FRESH_MS
+  if (memory.source === 'manual' || memory.tier === 'core') {
+    return memory.kind === 'episode' && nowMs - memory.createdAt > EPISODE_FRESH_MS
+  }
+  return (
+    (memory.kind === 'episode' && nowMs - memory.createdAt > EPISODE_FRESH_MS) ||
+    (memory.category === 'event' && nowMs - memory.createdAt > EPISODE_FRESH_MS) ||
+    isPastAnchoredDate(memory.text, memory.createdAt, nowMs)
+  )
 }
 
 function isNewChatSession(recentTurns: ChatTurn[], nowMs: number): boolean {

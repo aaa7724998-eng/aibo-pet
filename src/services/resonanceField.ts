@@ -1,8 +1,9 @@
-import type { PetAppState } from '../types/pet'
+import type { PetAppState, ResonanceState } from '../types/pet'
 import { extractEntitiesLocal } from './associativeMemory'
 import { formatMemoryForPetPerspective, getMemorySubject } from './memoryPerspective'
 import { computePetInnerDesire } from './petDesireEngine'
 import {
+  DESIRE_REFRACTORY_MS,
   MIN_IDLE_BEFORE_PROACTIVE_MS,
   PROACTIVE_FIRE_THRESHOLD,
   PROACTIVE_GLOBAL_COOLDOWN_MS,
@@ -22,6 +23,7 @@ import { cosineSimilarity } from './vectorMemory'
 
 export {
   ATOM_REFRACTORY_MS,
+  DESIRE_REFRACTORY_MS,
   MIN_IDLE_BEFORE_PROACTIVE_MS,
   PROACTIVE_FIRE_THRESHOLD,
   PROACTIVE_GLOBAL_COOLDOWN_MS,
@@ -36,6 +38,36 @@ export {
   type ScoredResonanceAtom,
   type TurnResonanceResult,
 } from './resonanceEncoding'
+
+function isDesireOrLinkedRefractory(
+  desireBaseId: string,
+  resState: ResonanceState | undefined,
+  nowMs: number
+): boolean {
+  if (isAtomRefractory(desireBaseId, resState, nowMs, DESIRE_REFRACTORY_MS)) return true
+  const history = resState?.proactiveHistory
+  if (history) {
+    const legacyPrefix = `${desireBaseId}:`
+    for (const [key, ts] of Object.entries(history)) {
+      if (key.startsWith(legacyPrefix) && typeof ts === 'number' && nowMs - ts < DESIRE_REFRACTORY_MS) {
+        return true
+      }
+    }
+  }
+  if (desireBaseId.startsWith('desire:wish_urge_')) {
+    const wishId = desireBaseId.slice('desire:wish_urge_'.length)
+    if (isAtomRefractory(`wish:${wishId}`, resState, nowMs, DESIRE_REFRACTORY_MS)) return true
+  }
+  if (desireBaseId.startsWith('desire:food_mem_')) {
+    const memId = desireBaseId.slice('desire:food_mem_'.length)
+    if (isAtomRefractory(`memory:${memId}`, resState, nowMs, DESIRE_REFRACTORY_MS)) return true
+  }
+  if (desireBaseId.startsWith('desire:goal_mem_')) {
+    const memId = desireBaseId.slice('desire:goal_mem_'.length)
+    if (isAtomRefractory(`memory:${memId}`, resState, nowMs, DESIRE_REFRACTORY_MS)) return true
+  }
+  return false
+}
 
 /**
  * Projects all active memories, open loops, live telemetry pulses, wishes, and recent outings
@@ -82,7 +114,8 @@ export function buildResonanceField(state: PetAppState, nowMs = Date.now()): Res
 
     const outOfTimeWindow =
       (/夕陽|黃昏|落日|日落/.test(m.text) && (hour >= 18 || hour < 5 || w?.isDay === false)) ||
-      (/日出|晨跑/.test(m.text) && (hour >= 11 || hour < 4))
+      (/日出|晨跑|一早|早起|早上|剛醒|醒來|起床|早餐/.test(m.text) && (hour >= 11 || hour < 4)) ||
+      (/看星星|夜景|夜市|宵夜/.test(m.text) && (w?.isDay === true || (hour >= 6 && hour < 17)))
 
     atoms.push({
       id,
@@ -99,7 +132,9 @@ export function buildResonanceField(state: PetAppState, nowMs = Date.now()): Res
 
   for (const wish of state.wishlist.filter((wItem) => !wItem.done).slice(0, 8)) {
     const id = `wish:${wish.id}`
-    const ref = isAtomRefractory(id, resState, nowMs)
+    const ref =
+      isAtomRefractory(id, resState, nowMs, DESIRE_REFRACTORY_MS) ||
+      isDesireOrLinkedRefractory(`desire:wish_urge_${wish.id}`, resState, nowMs)
     const isSunsetOutOfWindow =
       /夕陽|黃昏|落日|日落/.test(wish.text) && (hour >= 18 || hour < 5 || w?.isDay === false)
     const isMorningOutOfWindow = /日出|晨跑|早餐/.test(wish.text) && (hour >= 11 || hour < 4)
@@ -144,8 +179,8 @@ export function buildResonanceField(state: PetAppState, nowMs = Date.now()): Res
   }
 
   const innerDesire = computePetInnerDesire(state, nowMs)
-  const desireId = `desire:${innerDesire.primary.id}:${innerDesire.slotKey}`
-  const desireRef = isAtomRefractory(desireId, resState, nowMs)
+  const desireId = `desire:${innerDesire.primary.id}`
+  const desireRef = isDesireOrLinkedRefractory(desireId, resState, nowMs)
   const desireForm = encodeTextDynamicForm(innerDesire.primary.title, nowMs)
   desireForm.curiosity = Math.max(desireForm.curiosity, 0.66)
   desireForm.socialPull = Math.max(desireForm.socialPull, 0.62)
@@ -292,7 +327,7 @@ export function evaluateProactiveEmergence(params: {
       )
     const cluster = sharesEntityWithLead && second ? [lead, second] : [lead]
     const parts = cluster.map((c) => c.atom.narrative)
-    const topicSeed = `你剛心裡突然想到：${parts.join('，剛好也想到')}。自然開個頭聊一句就好。`
+    const topicSeed = `${parts.join('，順帶也聯想到')}。用你平常最自然的語氣順口開個話題就好。`
     const homeWhisper =
       lead.atom.kind === 'open_loop'
         ? `對了，${lead.atom.label}還順利嗎？`

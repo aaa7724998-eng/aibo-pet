@@ -221,9 +221,10 @@ export function ingestTurnMathMemory(params: {
       }
     }
     const nextReinforcements = (target.reinforcements ?? 1) + 1
-    const nextKind: MemoryKind =
-      nextReinforcements >= 2 && target.category !== 'event' ? 'profile' : target.kind ?? cand.kind
-    const nextStability = computeStabilityDays(nextReinforcements, nextKind)
+    const nextCategory =
+      cand.kind === 'profile' && cand.category !== 'event' && target.category === 'event'
+        ? cand.category
+        : target.category ?? cand.category
     const mergedEntities = Array.from(new Set([...getMemoryEntities(target), ...cand.entities])).slice(0, 5)
     const targetHasDate = DATED_MEMORY_RE.test(target.text)
     const preserveTargetText =
@@ -235,12 +236,22 @@ export function ingestTurnMathMemory(params: {
       : cand.text.length > target.text.length && cand.salience >= (target.salience ?? 0.5)
         ? cand.text
         : target.text
+    const hasExplicitMdDate = /(?<!\d)\d{1,2}\/\d{1,2}(?!\d)/.test(nextText)
+    const nextKind: MemoryKind = hasExplicitMdDate
+      ? 'episode'
+      : cand.kind === 'profile' && !DATED_MEMORY_RE.test(nextText)
+        ? 'profile'
+        : nextReinforcements >= 2 && nextCategory !== 'event'
+          ? 'profile'
+          : target.kind ?? cand.kind
+    const nextStability = computeStabilityDays(nextReinforcements, nextKind)
 
     const reinforced: MemoryNote = {
       ...target,
       subject: 'owner',
       text: nextText,
       kind: nextKind,
+      category: nextCategory,
       entities: mergedEntities,
       reinforcements: nextReinforcements,
       stabilityDays: nextStability,

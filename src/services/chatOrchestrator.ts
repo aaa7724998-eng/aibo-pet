@@ -294,33 +294,28 @@ export function computePostReplyMemoryIngest(params: {
 export function applyProactiveBubblePatch(
   prev: PetAppState,
   params: {
-    assistantId: string
-    visibleBubbles: string[]
-    expr: ExpressionId
-    finishedAt: number
-    isLast: boolean
-    firedAtomIds: string[]
-    homeWhisper: string
+    assistantId: string; visibleBubbles: string[]; expr: ExpressionId
+    finishedAt: number; isLast: boolean; firedAtomIds: string[]; homeWhisper: string
   }
 ): PetAppState {
-  const {
-    assistantId,
-    visibleBubbles,
-    expr,
-    finishedAt,
-    isLast,
-    firedAtomIds,
-    homeWhisper,
-  } = params
-
+  const { assistantId, visibleBubbles, expr, finishedAt, isLast, firedAtomIds, homeWhisper } = params
   const nextHistory = { ...(prev.resonance?.proactiveHistory ?? {}) }
   for (const aid of firedAtomIds) nextHistory[aid] = finishedAt
+  const mentionedIds = isLast
+    ? new Set(detectMentionedMemoryIds(visibleBubbles.join(' '), prev.memories))
+    : null
   return {
     ...prev,
-    pet: {
-      ...prev.pet,
-      activeExpression: expr,
-    },
+    pet: { ...prev.pet, activeExpression: expr },
+    ...(mentionedIds && mentionedIds.size > 0
+      ? {
+          memories: prev.memories.map((m) =>
+            mentionedIds.has(m.id)
+              ? { ...m, lastMentionedAt: finishedAt, mentionCount: (m.mentionCount ?? 0) + 1 }
+              : m
+          ),
+        }
+      : {}),
     ...(isLast
       ? {
           resonance: {

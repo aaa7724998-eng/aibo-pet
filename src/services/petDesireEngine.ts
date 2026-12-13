@@ -187,7 +187,7 @@ export function computePetInnerDesire(
       title: `又想到「${shortSnippet}」`,
       reason: '她自己曾提過的真實口味記憶',
       promptHint: `你此刻有點嘴饞之前提過的「${shortSnippet}」`,
-      proactiveNarrative: `你突然嘴饞想起自己之前提過的「${shortSnippet}」，想問對方要不要一起吃`,
+      proactiveNarrative: `此刻有點嘴饞之前提過的「${shortSnippet}」，想問對方要不要一起吃`,
       entities: getMemoryEntities(picked),
       salience: 0.66,
     }
@@ -214,7 +214,7 @@ export function computePetInnerDesire(
       title: `想吃${axis.vibe}`,
       reason: `${tempTag}${axis.reason}`,
       promptHint: `你現在偏想吃${axis.vibe}東西，自己自由想一樣具體的說出來`,
-      proactiveNarrative: `你現在突然有點嘴饞，特別想吃${axis.vibe}東西，想順口跟對方聊點吃的`,
+      proactiveNarrative: `此刻有點嘴饞，特別想吃${axis.vibe}東西，想順口跟對方聊點吃的`,
       entities: axis.entities,
       salience: 0.61,
     }
@@ -235,7 +235,7 @@ export function computePetInnerDesire(
   })
 
   let activityUrge: PetDesireItem
-  if (aiboWishes.length > 0 && (petSeed % 2 === 0 || isWeekend)) {
+  if (aiboWishes.length > 0 && (petSeed % 3 === 0 || (isWeekend && petSeed % 2 === 0))) {
     const sunsetWish = aiboWishes.find((w) => /海|夕陽|散步|出去|玩|旅/.test(w.text))
     const indoorWish = aiboWishes.find((w) => /棋|遊戲|電影|書|睡|聊/.test(w.text))
     const chosenWish =
@@ -254,7 +254,7 @@ export function computePetInnerDesire(
       title: cleanWish,
       reason: '她願望瓶裡一直惦記著的事',
       promptHint: `你心裡一直惦記著想「${cleanWish}」`,
-      proactiveNarrative: `你突然想起自己願望瓶裡寫的「${cleanWish}」，想找機會跟對方撒嬌提一下`,
+      proactiveNarrative: `心裡惦記著願望瓶裡寫的「${cleanWish}」，想找機會跟對方撒嬌提一下`,
       entities: extractEntitiesLocal(cleanWish, 4),
       salience: 0.67,
     }
@@ -269,7 +269,7 @@ export function computePetInnerDesire(
       title: cleanGoal,
       reason: '她自己曾說過想做的事',
       promptHint: `你心裡還惦記著「${cleanGoal}」`,
-      proactiveNarrative: `你突然又想起自己之前說過的「${cleanGoal}」，有點期待跟對方一起`,
+      proactiveNarrative: `心裡還惦記著之前說過的「${cleanGoal}」，有點期待跟對方一起`,
       entities: getMemoryEntities(picked),
       salience: 0.65,
     }

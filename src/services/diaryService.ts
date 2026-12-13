@@ -339,10 +339,18 @@ export function decideAutoDiaryTarget(
   return null
 }
 
-function extractConcreteLeadFromClues(clues: string[]): string {
+function trimNaturalSnippet(raw: string, maxLen: number): string {
+  const s = raw.trim()
+  if (s.length <= maxLen) return s
+  const head = s.slice(0, maxLen)
+  const sep = Math.max(head.lastIndexOf(' '), head.lastIndexOf('，'), head.lastIndexOf('、'), head.lastIndexOf('。'))
+  return (sep >= 6 ? head.slice(0, sep) : head).trim()
+}
+
+function extractConcreteLeadFromClues(clues: string[], targetDateKey: string): string {
   for (const c of clues) {
     const outing = c.match(/去了外面看看：(.+)/)
-    if (outing?.[1]) return `今天背著小背包去「${outing[1].slice(0, 18)}」晃了一圈，`
+    if (outing?.[1]) return `今天背著小背包去「${trimNaturalSnippet(outing[1], 18)}」晃了一圈，`
   }
   for (const c of clues) {
     const snack = c.match(/對方餵了我([^，。]+)/)
@@ -351,13 +359,19 @@ function extractConcreteLeadFromClues(clues: string[]): string {
   for (const c of clues) {
     const chat = c.match(/這天聊到：「([^」]+)」/)
     if (chat?.[1]) {
-      const topic = chat[1].trim().slice(0, 18)
-      return `今天跟他聊到「${topic}」的時候，耳朵不自覺豎起來聽了好久，`
+      const topic = trimNaturalSnippet(chat[1], 18)
+      const leads = [
+        `今天看他提到「${topic}」的時候，心裡一直暖暖地記在心上，`,
+        `想到今天他聊起「${topic}」的語氣，就想多在螢幕裡陪他一會兒，`,
+        `把今天聊到的「${topic}」悄悄記進角落筆記裡，`,
+        `今天聽他說起「${topic}」的時候，忍不住在旁邊默默替他打氣，`,
+      ]
+      return leads[hashDateSeed(targetDateKey) % leads.length]
     }
   }
   for (const c of clues) {
     const mem = c.match(/新記住關於對方的事：([^、，。]+)/)
-    if (mem?.[1]) return `偷偷把「${mem[1].slice(0, 16)}」寫進小本本裡了，`
+    if (mem?.[1]) return `悄悄把「${trimNaturalSnippet(mem[1], 16)}」收進小本本裡了，`
   }
   for (const c of clues) {
     if (c.includes('下雨')) return '窗外今天一直滴答滴答下著雨，'
@@ -415,31 +429,20 @@ function pickNonRepeatingClosing(
   return pool[startIdx]
 }
 
-function generateDemoDiary(
-  state: PetAppState,
-  brief: DiaryTopicBrief,
-  origin: 'auto' | 'manual'
-): DiaryEntry {
+const DIARY_STAGE_EMOJI: Record<string, string> = { shy: '🌱', warming: '☁️', cozy: '🍪', bonded: '🧡' }
+
+function generateDemoDiary(state: PetAppState, brief: DiaryTopicBrief, origin: 'auto' | 'manual'): DiaryEntry {
   const stage = getBondStage(state.pet.bond)
-  const topicLead = extractConcreteLeadFromClues(brief.clues)
+  const topicLead = extractConcreteLeadFromClues(brief.clues, brief.targetDateKey)
   const closing = pickNonRepeatingClosing(stage.id, brief.targetDateKey, brief.recentDiaries)
-  const content = `${topicLead}${closing}`
-
-  const emojiByStage: Record<string, string> = {
-    shy: '🌱',
-    warming: '☁️',
-    cozy: '🍪',
-    bonded: '🧡',
-  }
-
   return {
     id: uid('diary'),
     dateKey: brief.targetDateKey,
     origin,
     read: origin === 'manual',
     topics: brief.topics,
-    content,
-    moodEmoji: emojiByStage[stage.id] ?? '🐾',
+    content: `${topicLead}${closing}`,
+    moodEmoji: DIARY_STAGE_EMOJI[stage.id] ?? '🐾',
     stageTitle: stage.title,
     createdAt: Date.now(),
   }
@@ -465,9 +468,7 @@ export async function generatePetDiaryEntry(
   const brief = buildDiaryTopicBrief(state, targetDateKey)
 
   if (!hasConfiguredKey(state.settings)) {
-    if (origin === 'manual') {
-      await new Promise((r) => setTimeout(r, 320))
-    }
+    if (origin === 'manual') await new Promise((r) => setTimeout(r, 320))
     return generateDemoDiary(state, brief, origin)
   }
 
@@ -501,22 +502,11 @@ ${stage.voicePrompt}
       temperature: 0.92,
       maxOutputTokens: 200,
       isBackground: true,
+      usePrimaryModel: true,
     })
 
-    const clean = raw
-      .replace(/[*_#`]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 150)
-
+    const clean = raw.replace(/[*_#`]/g, '').replace(/\s+/g, ' ').trim().slice(0, 150)
     if (!clean) return generateDemoDiary(state, brief, origin)
-
-    const emojiByStage: Record<string, string> = {
-      shy: '🌱',
-      warming: '☁️',
-      cozy: '🍪',
-      bonded: '🧡',
-    }
 
     return {
       id: uid('diary'),
@@ -525,7 +515,7 @@ ${stage.voicePrompt}
       read: origin === 'manual',
       topics: brief.topics,
       content: clean,
-      moodEmoji: emojiByStage[stage.id] ?? '🐾',
+      moodEmoji: DIARY_STAGE_EMOJI[stage.id] ?? '🐾',
       stageTitle: stage.title,
       createdAt: Date.now(),
     }

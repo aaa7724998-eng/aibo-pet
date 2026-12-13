@@ -52,6 +52,17 @@ export function parsePetReply(raw: string): string[] {
     }
   }
 
+  if (parts.length === 1 && parts[0].includes('\n')) {
+    const lines = parts[0]
+      .split(/\n+/)
+      .map((p) => p.trim())
+      .filter(Boolean)
+    const isList = lines.some((l) => /^(?:\d+[.)、]|[-•*]\s)/.test(l))
+    if (!isList && lines.length >= 2 && lines.length <= 3 && lines.every((l) => l.length <= 60)) {
+      parts = lines
+    }
+  }
+
   // Strip leading markdown list markers and stray theatrical stage directions
   parts = parts
     .map((p) => stripStageDirections(p.replace(/^[-•*]\s+/, '').trim()))

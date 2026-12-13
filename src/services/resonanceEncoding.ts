@@ -61,6 +61,7 @@ export interface ProactiveEmergenceResult {
 export const PROACTIVE_GLOBAL_COOLDOWN_MS = 3 * 3_600_000
 export const MIN_IDLE_BEFORE_PROACTIVE_MS = 25 * 60_000
 export const ATOM_REFRACTORY_MS = 16 * 3_600_000
+export const DESIRE_REFRACTORY_MS = 48 * 3_600_000
 export const PROACTIVE_FIRE_THRESHOLD = 0.54
 
 export function neutralForm(): DynamicFormVector {
@@ -218,7 +219,11 @@ export function encodeAmbientForm(state: PetAppState, nowMs = Date.now()): Dynam
     }
   }
 
-  if (hour >= 14 && state.hydration.todayMl < (state.hydration.goalMl || 2000) * 0.35) {
+  if (
+    hour >= 14 &&
+    hasRecentHydrationActivity(state.hydration, nowMs) &&
+    state.hydration.todayMl < (state.hydration.goalMl || 2000) * 0.35
+  ) {
     careNeed += 0.35
   }
 
@@ -258,10 +263,26 @@ export function encodeAmbientForm(state: PetAppState, nowMs = Date.now()): Dynam
 export function isAtomRefractory(
   atomId: string,
   resonance: ResonanceState | undefined,
-  nowMs: number
+  nowMs: number,
+  refractoryMs = ATOM_REFRACTORY_MS
 ): boolean {
   const last = resonance?.proactiveHistory?.[atomId]
-  return typeof last === 'number' && nowMs - last < ATOM_REFRACTORY_MS
+  return typeof last === 'number' && nowMs - last < refractoryMs
+}
+
+export function hasRecentHydrationActivity(
+  hydration: PetAppState['hydration'],
+  nowMs: number
+): boolean {
+  if (hydration.todayMl > 0 || (hydration.logs?.length ?? 0) > 0) return true
+  for (const [dateKey, ml] of Object.entries(hydration.history ?? {})) {
+    if (!(ml > 0)) continue
+    const parts = dateKey.split('-').map(Number)
+    if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) continue
+    const ts = new Date(parts[0], parts[1] - 1, parts[2]).getTime()
+    if (nowMs - ts >= 0 && nowMs - ts <= 3 * 86_400_000) return true
+  }
+  return false
 }
 
 export function buildTelemetryAtoms(state: PetAppState, nowMs: number): ResonanceAtom[] {
@@ -345,7 +366,12 @@ export function buildTelemetryAtoms(state: PetAppState, nowMs: number): Resonanc
   }
 
   const waterGoal = state.hydration.goalMl || 2000
-  if (hour >= 14 && hour <= 21 && state.hydration.todayMl < waterGoal * 0.35) {
+  if (
+    hour >= 14 &&
+    hour <= 21 &&
+    hasRecentHydrationActivity(state.hydration, nowMs) &&
+    state.hydration.todayMl < waterGoal * 0.35
+  ) {
     const id = `telemetry:hydration_low:${state.hydration.dateKey}`
     const ref = isAtomRefractory(id, resState, nowMs)
     atoms.push({
