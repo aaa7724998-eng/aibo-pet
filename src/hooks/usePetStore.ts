@@ -3,11 +3,14 @@ import { getBondStage } from '../services/bondStages'
 import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
 import { hapticSuccess } from '../services/nativeBridge'
 import {
+  CURRENT_MEMORY_RULE_VERSION,
+  loadAllChatTurnsAsync,
   loadLikedChatTurnsAsync,
   loadPetStateSyncFallback,
   loadPetStateWithMetaAsync,
   savePetStateAsync,
 } from '../services/storage'
+import { upgradeMemoriesForRuleVersion } from '../services/memoryUpgrade'
 import { warmUpToolPrototypes } from '../services/tools/semanticRouter'
 import type { ChatTurn, PetAppState, PetSettings } from '../types/pet'
 import { usePetBackupAndHistory } from './usePetBackupAndHistory'
@@ -76,8 +79,22 @@ export function usePetStore() {
     let cancelled = false
     void loadPetStateWithMetaAsync().then(async ({ state: loaded, totalStoredTurns }) => {
       if (cancelled) return
-      setState(loaded)
-      const loadedNonPending = loaded.turns.filter((t) => !t.isPending).length
+      let finalState = loaded
+      if ((loaded.memoryRuleVersion ?? 0) < CURRENT_MEMORY_RULE_VERSION) {
+        const allTurns =
+          totalStoredTurns > loaded.turns.length ? await loadAllChatTurnsAsync() : loaded.turns
+        const up = upgradeMemoriesForRuleVersion({ state: loaded, allTurns })
+        finalState = {
+          ...loaded,
+          memories: up.memories,
+          memoryRuleVersion: CURRENT_MEMORY_RULE_VERSION,
+          ...(up.detectedOwnerName ? { pet: { ...loaded.pet, ownerName: up.detectedOwnerName } } : {}),
+        }
+        void savePetStateAsync(finalState)
+      }
+      if (cancelled) return
+      setState(finalState)
+      const loadedNonPending = finalState.turns.filter((t) => !t.isPending).length
       const remaining = Math.max(0, totalStoredTurns - loadedNonPending)
       setOlderTurnsCount(remaining)
       if (remaining > 0) {

@@ -6,7 +6,9 @@ import {
 } from 'react'
 import { exportBackupNativeOrWeb } from '../services/backgroundBridge'
 import { archiveOlderTurns } from '../services/chatArchive'
+import { upgradeMemoriesForRuleVersion } from '../services/memoryUpgrade'
 import {
+  CURRENT_MEMORY_RULE_VERSION,
   clearChatTurnsAsync,
   clearPetStorageAsync,
   createInitialPetState,
@@ -142,7 +144,16 @@ export function usePetBackupAndHistory({
         const restored = parsePetBackupJson(rawText, stateRef.current.settings)
         const cappedTurns = restored.turns.filter((t) => !t.isPending).slice(-MAX_STORED_TURNS)
         const visibleTurns = cappedTurns.slice(-INITIAL_LOADED_TURNS)
-        const nextState: PetAppState = { ...restored, turns: visibleTurns }
+        let nextState: PetAppState = { ...restored, turns: visibleTurns }
+        if ((restored.memoryRuleVersion ?? 0) < CURRENT_MEMORY_RULE_VERSION) {
+          const up = upgradeMemoriesForRuleVersion({ state: restored, allTurns: cappedTurns })
+          nextState = {
+            ...nextState,
+            memories: up.memories,
+            memoryRuleVersion: CURRENT_MEMORY_RULE_VERSION,
+            ...(up.detectedOwnerName ? { pet: { ...nextState.pet, ownerName: up.detectedOwnerName } } : {}),
+          }
+        }
         await syncChatTurnsStoreAsync(cappedTurns)
         await savePetStateAsync(nextState)
         setHistoryVoiceTurns(cappedTurns.filter((t) => t.liked))

@@ -7,7 +7,8 @@ import {
 } from '../config/models'
 import type { ChatImage, ChatTurn, MemoryNote, PetProfile, PetSettings } from '../types/pet'
 import { getBondStage } from './bondStages'
-import { buildPetSystemPrompt } from './promptBuilder'
+import { buildPetSystemPromptDetailed } from './promptBuilder'
+import { recordDebugEvent } from './debugTrace'
 import { parsePetReply } from './replyParser'
 import { recordApiUsage, type TokenUsage } from './usageTracker'
 
@@ -33,6 +34,8 @@ export interface GeneratePetReplyResult {
   bubbles: string[]
   modelUsed: string
   fellBackFrom?: string
+  systemPromptUsed?: string
+  promptShed?: string[]
 }
 
 export interface SimpleTextCallOptions {
@@ -468,57 +471,30 @@ function generateDemoPetReply(pet: PetProfile, turns: ChatTurn[]): string[] {
   return ['嗯，我在聽呢', '貼上免費 Gemini Key 之後我們就能一直聊下去了']
 }
 
-export async function generatePetReply(
-  options: GeneratePetReplyOptions
-): Promise<GeneratePetReplyResult> {
+export async function generatePetReply(options: GeneratePetReplyOptions): Promise<GeneratePetReplyResult> {
   const {
-    settings,
-    pet,
-    memories,
-    coreMemories,
-    recalledMemories,
-    wovenMemoryHints,
-    likedVoicePairs,
-    userStyleHint,
-    weatherHint,
-    sleepHint,
-    extraContext,
-    subconsciousNote,
-    searchFact,
-    turns,
-    signal,
+    settings, pet, memories, coreMemories, recalledMemories, wovenMemoryHints, likedVoicePairs,
+    userStyleHint, weatherHint, sleepHint, extraContext, subconsciousNote, searchFact, turns, signal,
   } = options
 
   if (!hasConfiguredKey(settings)) {
     await new Promise((r) => setTimeout(r, 420))
     if (subconsciousNote?.trim()) {
-      return {
-        bubbles: ['好喔，幫你處理好了', '有需要再叫我'],
-        modelUsed: 'demo',
-      }
+      return { bubbles: ['好喔，幫你處理好了', '有需要再叫我'], modelUsed: 'demo' }
     }
     return { bubbles: generateDemoPetReply(pet, turns), modelUsed: 'demo' }
   }
 
-  const systemPrompt = buildPetSystemPrompt({
-    pet,
-    memories,
-    coreMemories,
-    recalledMemories,
-    wovenMemoryHints,
-    likedVoicePairs,
-    userStyleHint,
-    weatherHint,
-    sleepHint,
-    extraContext,
-    subconsciousNote,
-    searchFact,
+  const built = buildPetSystemPromptDetailed({
+    pet, memories, coreMemories, recalledMemories, wovenMemoryHints, likedVoicePairs,
+    userStyleHint, weatherHint, sleepHint, extraContext, subconsciousNote, searchFact,
   })
   const history = buildConversationHistory(turns, 16)
-  if (history.length === 0) return { bubbles: [], modelUsed: getActiveModelId(settings) }
+  if (history.length === 0) {
+    return { bubbles: [], modelUsed: getActiveModelId(settings), systemPromptUsed: built.prompt, promptShed: built.shed }
+  }
 
   const primaryModel = getActiveModelId(settings)
-
   if (settings.provider === 'gemini') {
     const chain = getGeminiFallbackChain(primaryModel, settings.autoFallbackOn429)
     let lastError: unknown = null
@@ -527,47 +503,47 @@ export async function generatePetReply(
       const candidateModel = chain[i]
       try {
         const raw = await callGeminiSingle({
-          apiKey: settings.geminiApiKey,
-          model: candidateModel,
-          systemPrompt,
-          history,
-          temperature: settings.temperature,
-          maxOutputTokens: 320,
-          signal,
+          apiKey: settings.geminiApiKey, model: candidateModel, systemPrompt: built.prompt,
+          history, temperature: settings.temperature, maxOutputTokens: 320, signal,
         })
         const bubbles = parsePetReply(raw)
         return {
           bubbles: bubbles.length > 0 ? bubbles : ['……嗯？'],
           modelUsed: candidateModel,
           fellBackFrom: i > 0 ? primaryModel : undefined,
+          systemPromptUsed: built.prompt,
+          promptShed: built.shed,
         }
       } catch (err) {
         lastError = err
         const isRetryable =
           err instanceof HttpStatusError &&
           (err.status === 429 || err.status === 503 || err.status === 500 || err.status === 502 || err.status === 504)
-        if (!isRetryable || i === chain.length - 1) {
-          throw err
-        }
+        recordDebugEvent({
+          kind: 'llm_fallback',
+          at: Date.now(),
+          scope: 'chat',
+          fromModel: candidateModel,
+          toModel: isRetryable && i < chain.length - 1 ? chain[i + 1] : undefined,
+          status: err instanceof HttpStatusError ? err.status : undefined,
+          error: err instanceof Error ? err.message : String(err),
+        })
+        if (!isRetryable || i === chain.length - 1) throw err
       }
     }
     throw lastError ?? new Error('無法取得回覆')
   }
 
   const raw = await callOpenAiCompatible({
-    baseUrl: settings.compatBaseUrl,
-    apiKey: settings.compatApiKey,
-    model: primaryModel,
-    systemPrompt,
-    history,
-    temperature: settings.temperature,
-    maxOutputTokens: 320,
-    signal,
+    baseUrl: settings.compatBaseUrl, apiKey: settings.compatApiKey, model: primaryModel,
+    systemPrompt: built.prompt, history, temperature: settings.temperature, maxOutputTokens: 320, signal,
   })
   const bubbles = parsePetReply(raw)
   return {
     bubbles: bubbles.length > 0 ? bubbles : ['……嗯？'],
     modelUsed: primaryModel,
+    systemPromptUsed: built.prompt,
+    promptShed: built.shed,
   }
 }
 
@@ -575,15 +551,8 @@ export async function callLightweightText(
   options: SimpleTextCallOptions & { usePrimaryModel?: boolean }
 ): Promise<string> {
   const {
-    settings,
-    systemPrompt,
-    userPrompt,
-    temperature = 0.2,
-    maxOutputTokens = 220,
-    isBackground = true,
-    responseMimeType,
-    usePrimaryModel = false,
-    signal,
+    settings, systemPrompt, userPrompt, temperature = 0.2, maxOutputTokens = 220,
+    isBackground = true, responseMimeType, usePrimaryModel = false, signal,
   } = options
   if (!hasConfiguredKey(settings)) return ''
 
@@ -599,38 +568,30 @@ export async function callLightweightText(
     for (let i = 0; i < chain.length; i++) {
       try {
         return await callGeminiSingle({
-          apiKey: settings.geminiApiKey,
-          model: chain[i],
-          systemPrompt,
-          history,
-          temperature,
-          maxOutputTokens,
-          responseMimeType,
-          isBackground,
-          signal,
+          apiKey: settings.geminiApiKey, model: chain[i], systemPrompt, history,
+          temperature, maxOutputTokens, responseMimeType, isBackground, signal,
         })
       } catch (err) {
         lastError = err
         const isRetryable =
-          err instanceof HttpStatusError &&
-          [429, 503, 500, 502, 504, 404, 400].includes(err.status)
-        if (!isRetryable || i === chain.length - 1) {
-          throw err
-        }
+          err instanceof HttpStatusError && [429, 503, 500, 502, 504, 404, 400].includes(err.status)
+        recordDebugEvent({
+          kind: 'llm_fallback',
+          at: Date.now(),
+          scope: 'lightweight',
+          fromModel: chain[i],
+          toModel: isRetryable && i < chain.length - 1 ? chain[i + 1] : undefined,
+          status: err instanceof HttpStatusError ? err.status : undefined,
+          error: err instanceof Error ? err.message : String(err),
+        })
+        if (!isRetryable || i === chain.length - 1) throw err
       }
     }
     throw lastError ?? new Error('輕量模型呼叫失敗')
   }
   return callOpenAiCompatible({
-    baseUrl: settings.compatBaseUrl,
-    apiKey: settings.compatApiKey,
-    model: primaryModel,
-    systemPrompt,
-    history,
-    temperature,
-    maxOutputTokens,
-    isBackground,
-    signal,
+    baseUrl: settings.compatBaseUrl, apiKey: settings.compatApiKey, model: primaryModel,
+    systemPrompt, history, temperature, maxOutputTokens, isBackground, signal,
   })
 }
 
@@ -642,14 +603,9 @@ export async function testApiConnection(settings: PetSettings): Promise<string> 
   const timer = window.setTimeout(() => controller.abort(), 15000)
   try {
     const reply = await callLightweightText({
-      settings,
-      systemPrompt: '你是 Aibo，一隻害羞可愛的小寵物。只回短短一句中文打招呼。',
-      userPrompt: '哈囉，聽得到嗎？',
-      temperature: 0.5,
-      maxOutputTokens: 50,
-      isBackground: true,
-      usePrimaryModel: true,
-      signal: controller.signal,
+      settings, systemPrompt: '你是 Aibo，一隻害羞可愛的小寵物。只回短短一句中文打招呼。',
+      userPrompt: '哈囉，聽得到嗎？', temperature: 0.5, maxOutputTokens: 50,
+      isBackground: true, usePrimaryModel: true, signal: controller.signal,
     })
     const model = getActiveModelId(settings)
     return `連線成功（${model}）：${reply || '嗯，聽得到。'}`
@@ -675,19 +631,14 @@ export async function generateProactivePetOpener(params: {
   if (!hasConfiguredKey(settings)) {
     await new Promise((r) => setTimeout(r, 320))
     const stage = getBondStage(pet.bond)
-    const demoLine = fallbackWhisper.trim() || stage.starterPrompts[0] || '欸，突然想到你'
-    return { bubbles: [demoLine], modelUsed: 'demo' }
+    return { bubbles: [fallbackWhisper.trim() || stage.starterPrompts[0] || '欸，突然想到你'], modelUsed: 'demo' }
   }
 
   const ownerCoreMemories = memories.filter((m) => !m.supersededById && m.subject !== 'pet').slice(0, 2)
   const petCoreMemories = memories.filter((m) => !m.supersededById && m.subject === 'pet').slice(0, 2)
-
-  const systemPrompt = buildPetSystemPrompt({
-    pet,
-    memories,
-    coreMemories: [...ownerCoreMemories, ...petCoreMemories],
-    likedVoicePairs,
-    proactiveSeed: topicSeed,
+  const built = buildPetSystemPromptDetailed({
+    pet, memories, coreMemories: [...ownerCoreMemories, ...petCoreMemories],
+    likedVoicePairs, proactiveSeed: topicSeed,
   })
 
   const recentContextLines = (recentTurns ?? [])
@@ -705,7 +656,7 @@ export async function generateProactivePetOpener(params: {
 
   const raw = await callLightweightText({
     settings,
-    systemPrompt,
+    systemPrompt: built.prompt,
     userPrompt: `${contextBlock}（對方剛點進來，順著上面的心事直接用你平常聊天的口氣開個頭，回 1～2 句簡短的話，像真的傳 LINE 開話題一樣，可選用 ||| 斷成兩則短訊）`,
     temperature: Math.min(1, Math.max(0.7, settings.temperature)),
     maxOutputTokens: 140,
@@ -717,5 +668,7 @@ export async function generateProactivePetOpener(params: {
   return {
     bubbles: bubbles.length > 0 ? bubbles : [fallbackWhisper || '欸，在忙嗎？'],
     modelUsed: getActiveModelId(settings),
+    systemPromptUsed: built.prompt,
+    promptShed: built.shed,
   }
 }

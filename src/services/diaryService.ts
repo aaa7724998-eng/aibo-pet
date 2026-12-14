@@ -1,8 +1,9 @@
-import { hasConfiguredKey, SNACKS } from '../config/models'
+import { getActiveModelId, hasConfiguredKey, SNACKS } from '../config/models'
 import type { DailyActivityLog, DiaryEntry, PetAppState } from '../types/pet'
 import { uid } from '../utils/id'
 import { callLightweightText } from './aiClient'
 import { getBondStage } from './bondStages'
+import { recordDebugEvent } from './debugTrace'
 import { formatSleepDuration } from './sleepService'
 import { pruneDailyLogs } from './storage'
 
@@ -444,7 +445,7 @@ function generateDemoDiary(state: PetAppState, brief: DiaryTopicBrief, origin: '
     content: `${topicLead}${closing}`,
     moodEmoji: DIARY_STAGE_EMOJI[stage.id] ?? '🐾',
     stageTitle: stage.title,
-    createdAt: Date.now(),
+    createdAt: Date.now(), generatedBy: 'fallback',
   }
 }
 
@@ -494,6 +495,7 @@ ${stage.voicePrompt}
 - 鬆弛、真誠、有生活感，不要用標題、不要用條列、不要寫大道理、不要用括號動作旁白。
 - 直接輸出日記本文即可。`
 
+  const modelUsed = getActiveModelId(state.settings)
   try {
     const raw = await callLightweightText({
       settings: state.settings,
@@ -506,8 +508,12 @@ ${stage.voicePrompt}
     })
 
     const clean = raw.replace(/[*_#`]/g, '').replace(/\s+/g, ' ').trim().slice(0, 150)
-    if (!clean) return generateDemoDiary(state, brief, origin)
+    if (!clean) {
+      recordDebugEvent({ kind: 'diary_gen', at: Date.now(), dateKey: targetDateKey, origin, usedFallback: true, modelUsed, error: 'empty_response' })
+      return generateDemoDiary(state, brief, origin)
+    }
 
+    recordDebugEvent({ kind: 'diary_gen', at: Date.now(), dateKey: targetDateKey, origin, usedFallback: false, modelUsed })
     return {
       id: uid('diary'),
       dateKey: targetDateKey,
@@ -517,9 +523,10 @@ ${stage.voicePrompt}
       content: clean,
       moodEmoji: DIARY_STAGE_EMOJI[stage.id] ?? '🐾',
       stageTitle: stage.title,
-      createdAt: Date.now(),
+      createdAt: Date.now(), generatedBy: 'llm', modelUsed,
     }
-  } catch {
+  } catch (err) {
+    recordDebugEvent({ kind: 'diary_gen', at: Date.now(), dateKey: targetDateKey, origin, usedFallback: true, modelUsed, error: err instanceof Error ? err.message : String(err) })
     return generateDemoDiary(state, brief, origin)
   }
 }

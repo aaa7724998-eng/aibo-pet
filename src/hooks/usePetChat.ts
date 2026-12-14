@@ -19,6 +19,8 @@ import {
   prepareTurnContext,
 } from '../services/chatOrchestrator'
 import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
+import { recordChatTurnDebug, recordProactiveTurnDebug } from '../services/debugTrace'
+import { detectMentionedMemoryIds } from '../services/hippocampus'
 import { extractLocalOwnerName } from '../services/memoryObserver'
 import { extractLikedVoicePairs, formatTouchHintForUser } from '../services/promptBuilder'
 import { inferExpressionFromReply } from '../services/replyParser'
@@ -190,6 +192,9 @@ export function usePetChat({
         showToast(`📝 ${snap.pet.name} 記住你的名字「${immediateNewName}」了`)
       }
       setIsReplying(true)
+      const turnStartedAt = Date.now()
+      let lastRecall: Parameters<typeof recordChatTurnDebug>[0]['recall'] | null = null
+      let lastExec: Parameters<typeof recordChatTurnDebug>[0]['exec']
 
       try {
         const { recall, resonanceHit, exec, replyParams } = await prepareTurnContext({
@@ -204,6 +209,7 @@ export function usePetChat({
           onSlowToolStart: () => setIsSearching(true),
           onSlowToolEnd: () => setIsSearching(false),
         })
+        lastRecall = recall; lastExec = exec
 
         const replyRes = await generatePetReply(replyParams)
         if (replyRes.fellBackFrom) {
@@ -264,6 +270,10 @@ export function usePetChat({
               })
             : afterBubble
         })
+        recordChatTurnDebug({
+          turnId: assistantId, userText: text, recall, exec, res: replyRes, ingestSummary: ingest?.ingestSummary,
+          mentionedIds: detectMentionedMemoryIds(fullReply, stateRef.current.memories), latencyMs: Date.now() - turnStartedAt,
+        })
 
         if (leveledUp) {
           triggerLevelUpCelebration(postBubbleSnap.pet.name, afterStage.title)
@@ -308,6 +318,7 @@ export function usePetChat({
         }
       } catch (err) {
         const errMsg = err instanceof Error ? err.message : '好像斷線了，待會再試一次看看。'
+        recordChatTurnDebug({ turnId: assistantId, userText: text, recall: lastRecall ?? { core: [], recalled: [], wovenHints: [], queryVector: undefined, recallIntent: null }, exec: lastExec, latencyMs: Date.now() - turnStartedAt, error: errMsg })
         setState((prev) => ({
           ...prev,
           turns: prev.turns.map((t) =>
@@ -374,6 +385,7 @@ export function usePetChat({
         ],
       }))
 
+      const startedAt = Date.now()
       try {
         const res = await generateProactivePetOpener({
           settings: snap.settings,
@@ -403,8 +415,14 @@ export function usePetChat({
             })
           )
         }
+        recordProactiveTurnDebug({
+          turnId: assistantId, firedAtomIds: evalRes.firedAtomIds, pressure: evalRes.pressure, topicSeed: evalRes.topicSeed,
+          modelUsed: res.modelUsed, systemPromptUsed: res.systemPromptUsed, promptShed: res.promptShed,
+          mentionedIds: detectMentionedMemoryIds(bubbles.join(' '), snap.memories), latencyMs: Date.now() - startedAt,
+        })
         return true
-      } catch {
+      } catch (err) {
+        recordProactiveTurnDebug({ turnId: assistantId, firedAtomIds: evalRes.firedAtomIds, pressure: evalRes.pressure, topicSeed: evalRes.topicSeed, latencyMs: Date.now() - startedAt, error: err instanceof Error ? err.message : String(err) })
         setState((prev) => ({ ...prev, turns: prev.turns.filter((t) => t.id !== assistantId) }))
         return false
       } finally {

@@ -244,23 +244,23 @@ export function computePostReplyMemoryIngest(params: {
   let reinforcedMemText: string | undefined
   let petSelfAddedText: string | undefined
   const newMemoriesToEmbed: Array<{ id: string; text: string }> = []
+  const ingestSummary: {
+    ownerAction: 'added' | 'reinforced' | 'dropped'
+    ownerId?: string
+    petAction: 'added' | 'reinforced' | 'dropped'
+    petId?: string
+  } = { ownerAction: 'dropped', petAction: 'dropped' }
 
   if (autoMemoryOn) {
     const mathRes = ingestTurnMathMemory({
-      userText,
-      previousPetPrompt,
-      queryVector,
-      turns: latestSnap.turns,
+      userText, previousPetPrompt, queryVector, turns: latestSnap.turns,
       existingMemories: latestSnap.memories,
-      currentOwnerName: immediateNewName || latestSnap.pet.ownerName,
-      nowMs: ingestedAt,
+      currentOwnerName: immediateNewName || latestSnap.pet.ownerName, nowMs: ingestedAt,
     })
 
     const petSelfRes = ingestPetReplyMathMemory({
-      replyText: replyBubbles.join(' ||| '),
-      existingMemories: mathRes.memories,
-      wishlist: latestSnap.wishlist,
-      nowMs: ingestedAt,
+      replyText: replyBubbles.join(' ||| '), existingMemories: mathRes.memories,
+      wishlist: latestSnap.wishlist, nowMs: ingestedAt,
     })
 
     bondDelta = mathRes.bondDelta
@@ -270,24 +270,29 @@ export function computePostReplyMemoryIngest(params: {
     if (mathRes.addedMemory) {
       savedMemText = mathRes.addedMemory.text
       newMemoriesToEmbed.push({ id: mathRes.addedMemory.id, text: mathRes.addedMemory.text })
-    } else if (mathRes.reinforcedMemory && (mathRes.reinforcedMemory.reinforcements ?? 1) === 2) {
-      reinforcedMemText = mathRes.reinforcedMemory.text
+      ingestSummary.ownerAction = 'added'
+      ingestSummary.ownerId = mathRes.addedMemory.id
+    } else if (mathRes.reinforcedMemory) {
+      ingestSummary.ownerAction = 'reinforced'
+      ingestSummary.ownerId = mathRes.reinforcedMemory.id
+      if ((mathRes.reinforcedMemory.reinforcements ?? 1) === 2) {
+        reinforcedMemText = mathRes.reinforcedMemory.text
+      }
     }
     if (petSelfRes.addedMemory) {
       petSelfAddedText = petSelfRes.addedMemory.text
       newMemoriesToEmbed.push({ id: petSelfRes.addedMemory.id, text: petSelfRes.addedMemory.text })
+      ingestSummary.petAction = 'added'
+      ingestSummary.petId = petSelfRes.addedMemory.id
+    } else if (petSelfRes.reinforcedMemory) {
+      ingestSummary.petAction = 'reinforced'
+      ingestSummary.petId = petSelfRes.reinforcedMemory.id
     }
   }
 
   return {
-    autoMemoryOn,
-    bondDelta,
-    detectedOwnerName,
-    updatedMemories,
-    savedMemText,
-    reinforcedMemText,
-    petSelfAddedText,
-    newMemoriesToEmbed,
+    autoMemoryOn, bondDelta, detectedOwnerName, updatedMemories,
+    savedMemText, reinforcedMemText, petSelfAddedText, newMemoriesToEmbed, ingestSummary,
   }
 }
 

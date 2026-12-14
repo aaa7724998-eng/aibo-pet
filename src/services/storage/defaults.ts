@@ -3,6 +3,7 @@ import type { PetAppState } from '../../types/pet'
 
 export const LEGACY_LS_KEY = 'aibo_pet_state_v1'
 export const CURRENT_VERSION = 5
+export const CURRENT_MEMORY_RULE_VERSION = 2
 
 export const MAX_STORED_TURNS = 2000
 export const INITIAL_LOADED_TURNS = 80
@@ -21,6 +22,7 @@ export function createInitialPetState(now = Date.now()): PetAppState {
   const todayKey = getLocalDateKey(new Date(now))
   return {
     version: CURRENT_VERSION,
+    memoryRuleVersion: CURRENT_MEMORY_RULE_VERSION,
     settings: { ...DEFAULT_SETTINGS },
     pet: {
       name: 'Aibo',
@@ -231,6 +233,7 @@ export function mergeWithDefaults(raw: Partial<PetAppState> | null | undefined):
 
   return {
     version: CURRENT_VERSION,
+    memoryRuleVersion: typeof raw.memoryRuleVersion === 'number' ? raw.memoryRuleVersion : 0,
     settings: {
       ...base.settings,
       ...(raw.settings ?? {}),

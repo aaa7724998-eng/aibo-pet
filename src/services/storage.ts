@@ -29,6 +29,7 @@ import {
 import { loadRecentChatTurnsAsync, syncChatTurnsStoreAsync } from './storage/turnsStore'
 
 export {
+  CURRENT_MEMORY_RULE_VERSION,
   INITIAL_LOADED_TURNS,
   MAX_STORED_TURNS,
   MEDIA_REF_PREFIX,

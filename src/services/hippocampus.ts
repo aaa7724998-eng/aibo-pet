@@ -23,10 +23,9 @@ export interface HippocampusSelection {
   recalled: MemoryNote[]
   /** 0-2 natural Taiwanese associative whispers woven from 2-hop / cross-modal / open-loop hits */
   wovenHints?: string[]
-  /** Optional due Open Loop surfaced on this turn so chat can mark it resolved once asked */
   openLoopHit?: MemoryNote | null
-  /** Reused by Semantic Tool Router to avoid a second embedding API call */
   queryVector?: number[] | null
+  recallIntent?: MemoryRecallIntent | null
 }
 
 export const MEMORY_COOLDOWN_MS = 4 * 3_600_000
@@ -94,7 +93,7 @@ function isPastAnchoredDate(text: string, createdAt: number, nowMs: number): boo
   return nowMs - eventEndMs >= 2 * 86_400_000
 }
 
-function isStaleEpisode(memory: MemoryNote, nowMs: number): boolean {
+export function isStaleEpisode(memory: MemoryNote, nowMs: number): boolean {
   if (memory.source === 'manual' || memory.tier === 'core') {
     return memory.kind === 'episode' && nowMs - memory.createdAt > EPISODE_FRESH_MS
   }
@@ -355,11 +354,8 @@ export async function selectMemoriesForTurn(params: {
     }
 
     return {
-      core: [],
-      recalled: recallSelection,
-      wovenHints: [],
-      openLoopHit: null,
-      queryVector: queryVec,
+      core: [], recalled: recallSelection, wovenHints: [], openLoopHit: null,
+      queryVector: queryVec, recallIntent,
     }
   }
 

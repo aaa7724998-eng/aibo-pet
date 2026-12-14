@@ -3,6 +3,7 @@ import { act, renderHook } from '@testing-library/react'
 import { useRef, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as aiClient from '../services/aiClient'
+import { loadDebugTrace, resetDebugTraceForTests } from '../services/debugTrace'
 import * as storage from '../services/storage'
 import { createInitialPetState } from '../services/storage'
 import * as executiveSidecar from '../services/tools/executiveSidecar'
@@ -12,6 +13,7 @@ import { usePetChat } from './usePetChat'
 
 afterEach(() => {
   vi.restoreAllMocks()
+  resetDebugTraceForTests()
 })
 
 function setup(configure?: (s: PetAppState) => void) {
@@ -228,6 +230,58 @@ describe('usePetChat: handleSend integration', () => {
     expect(typeof mem?.lastMentionedAt).toBe('number')
     expect(mem!.lastMentionedAt).toBeGreaterThan(0)
   })
+
+  it('records chat_turn debug event and prompt snapshot after handleSend completes', async () => {
+    resetDebugTraceForTests()
+    vi.spyOn(storage, 'upsertChatTurnAsync').mockResolvedValue()
+    vi.spyOn(executiveSidecar, 'runExecutiveSidecar').mockResolvedValue({
+      ranTools: [],
+      sensoryNote: '',
+      searchFact: '',
+      chips: [],
+      usedExecutiveLlm: false,
+    })
+    vi.spyOn(aiClient, 'generatePetReply').mockResolvedValue({
+      bubbles: ['麻醬涼麵真的很讚耶'],
+      modelUsed: 'gemini-2.5-flash',
+      systemPromptUsed: 'SYSTEM PROMPT PREVIEW FOR DEBUG',
+      promptShed: ['woven'],
+    })
+
+    const { hook } = setup((s) => {
+      s.memories = [
+        {
+          id: 'mem-noodle-2',
+          subject: 'pet',
+          kind: 'profile',
+          category: 'preference',
+          text: '我想吃麻醬涼麵',
+          source: 'auto',
+          tier: 'archival',
+          createdAt: 1_700_000_000_000 - 86_400_000,
+        },
+      ]
+    })
+
+    await act(async () => {
+      await hook.result.current.chat.handleSend('聊一下麻醬涼麵', [], false)
+    })
+
+    const trace = loadDebugTrace()
+    const chatEv = trace.events.find((e) => e.kind === 'chat_turn')
+    expect(chatEv).toMatchObject({
+      kind: 'chat_turn',
+      modelUsed: 'gemini-2.5-flash',
+      promptChars: 'SYSTEM PROMPT PREVIEW FOR DEBUG'.length,
+      promptShed: ['woven'],
+      mentionedIds: ['mem-noodle-2'],
+    })
+    expect(trace.recentPrompts).toHaveLength(1)
+    expect(trace.recentPrompts[0]).toMatchObject({
+      kind: 'chat',
+      modelUsed: 'gemini-2.5-flash',
+      shed: ['woven'],
+      systemPrompt: 'SYSTEM PROMPT PREVIEW FOR DEBUG',
+    })
+  })
 })
-
-

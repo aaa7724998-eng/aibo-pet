@@ -1,9 +1,10 @@
 import type { PetAppState } from '../../types/pet'
+import { buildBackupDebugEnvelope } from '../debugTrace'
 import { mergeWithDefaults } from './defaults'
 import { loadAllChatTurnsAsync } from './turnsStore'
 
 export function exportPetBackupJson(state: PetAppState): string {
-  const safeCopy: PetAppState = {
+  const safeCopy = {
     ...state,
     settings: {
       ...state.settings,
@@ -11,6 +12,7 @@ export function exportPetBackupJson(state: PetAppState): string {
       compatApiKey: '',
     },
     turns: state.turns.filter((t) => !t.isPending),
+    _debug: buildBackupDebugEnvelope(state),
   }
   return JSON.stringify(safeCopy, null, 2)
 }

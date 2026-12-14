@@ -1,5 +1,6 @@
 import { GEMINI_BASE_URL } from '../config/models'
 import type { PetSettings } from '../types/pet'
+import { recordDebugEvent } from './debugTrace'
 
 export const VECTOR_DIMENSIONS = 256
 
@@ -65,7 +66,17 @@ export async function embedTextForMemory(
         taskType: taskType === 'query' ? 'RETRIEVAL_QUERY' : 'RETRIEVAL_DOCUMENT',
       }),
     })
-    if (!res.ok) return null
+    if (!res.ok) {
+      recordDebugEvent({
+        kind: 'llm_fallback',
+        at: Date.now(),
+        scope: 'embed',
+        fromModel: 'gemini-embedding-001',
+        status: res.status,
+        error: `HTTP ${res.status}`,
+      })
+      return null
+    }
     const json = (await res.json()) as { embedding?: { values?: number[] } }
     const values = json?.embedding?.values
     if (Array.isArray(values) && values.length > 0) {
@@ -75,7 +86,17 @@ export async function embedTextForMemory(
       }
     }
     return null
-  } catch {
+  } catch (err) {
+    const isAbort = err instanceof Error && err.name === 'AbortError'
+    if (!isAbort) {
+      recordDebugEvent({
+        kind: 'llm_fallback',
+        at: Date.now(),
+        scope: 'embed',
+        fromModel: 'gemini-embedding-001',
+        error: err instanceof Error ? err.message : String(err),
+      })
+    }
     return null
   } finally {
     globalThis.clearTimeout(timer)

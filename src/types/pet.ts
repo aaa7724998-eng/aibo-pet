@@ -333,6 +333,8 @@ export interface DiaryEntry {
   stageTitle: string
   createdAt: number
   userReply?: string
+  generatedBy?: 'llm' | 'fallback'
+  modelUsed?: string
 }
 
 export interface PetProfile {
@@ -397,6 +399,7 @@ export interface ChatArchiveDigest {
 
 export interface PetAppState {
   version: number
+  memoryRuleVersion?: number
   settings: PetSettings
   pet: PetProfile
   memories: MemoryNote[]

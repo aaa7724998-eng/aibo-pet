@@ -8,6 +8,7 @@ import {
 import { extractEntitiesLocal, integrateMemoryIntoGraph } from '../services/associativeMemory'
 import { exportBackupNativeOrWeb } from '../services/backgroundBridge'
 import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
+import { recordDebugEvent } from '../services/debugTrace'
 import { rebuildMemoriesFromTurnsMath } from '../services/mathMemoryEngine'
 import { runSleepConsolidation } from '../services/memoryConsolidation'
 import { inferMemoryCategory, isDuplicateMemory } from '../services/memoryObserver'
@@ -300,6 +301,7 @@ export function usePetMemoryActions({
         showToast('目前還沒有聊天紀錄可以分析喔')
         return
       }
+      const ruleVer = snap.memoryRuleVersion ?? 0
       if (subject === 'pet') {
         const res = rebuildPetMemoriesFromTurnsMath({
           turns: allTurns,
@@ -307,6 +309,11 @@ export function usePetMemoryActions({
           wishlist: snap.wishlist,
         })
         setState((prev) => ({ ...prev, memories: res.memories }))
+        recordDebugEvent({
+          kind: 'memory_migration', at: Date.now(), trigger: 'manual_rebuild',
+          fromRuleVersion: ruleVer, toRuleVersion: ruleVer,
+          addedCount: res.addedCount, reinforcedCount: res.reinforcedCount, upgradedCount: 0, totalAfter: res.memories.length,
+        })
         if (res.addedCount === 0 && res.reinforcedCount === 0) {
           showToast(`🐱 ${snap.pet.name} 的記憶已經完整同步目前全部對話囉！`)
         } else {
@@ -326,6 +333,11 @@ export function usePetMemoryActions({
         memories: res.memories,
         pet: res.detectedOwnerName ? { ...prev.pet, ownerName: res.detectedOwnerName } : prev.pet,
       }))
+      recordDebugEvent({
+        kind: 'memory_migration', at: Date.now(), trigger: 'manual_rebuild',
+        fromRuleVersion: ruleVer, toRuleVersion: ruleVer,
+        addedCount: res.addedCount, reinforcedCount: res.reinforcedCount, upgradedCount: 0, totalAfter: res.memories.length,
+      })
       if (res.addedCount === 0 && res.reinforcedCount === 0) {
         showToast('🧮 海馬迴已經完整同步目前全部對話囉！')
       } else {
@@ -349,6 +361,7 @@ export function usePetMemoryActions({
       let workingMemories = currentSnap.memories
       let detectedOwnerName = currentSnap.pet.ownerName
       let addedCount = 0
+      let reinforcedCount = 0
 
       if (allTurns.length > 0) {
         const ownerRes = rebuildMemoriesFromTurnsMath({
@@ -357,7 +370,7 @@ export function usePetMemoryActions({
           currentOwnerName: detectedOwnerName,
         })
         workingMemories = ownerRes.memories
-        addedCount += ownerRes.addedCount
+        addedCount += ownerRes.addedCount; reinforcedCount += ownerRes.reinforcedCount
         if (ownerRes.detectedOwnerName) detectedOwnerName = ownerRes.detectedOwnerName
 
         const petRes = rebuildPetMemoriesFromTurnsMath({
@@ -366,7 +379,7 @@ export function usePetMemoryActions({
           wishlist: currentSnap.wishlist,
         })
         workingMemories = petRes.memories
-        addedCount += petRes.addedCount
+        addedCount += petRes.addedCount; reinforcedCount += petRes.reinforcedCount
       }
 
       const consRes = await runSleepConsolidation({
@@ -385,6 +398,12 @@ export function usePetMemoryActions({
         pet: detectedOwnerName ? { ...prev.pet, ownerName: detectedOwnerName } : prev.pet,
         sleep: { ...prev.sleep, lastConsolidatedAt: consRes.consolidatedAt },
       }))
+      const ruleVer = currentSnap.memoryRuleVersion ?? 0
+      recordDebugEvent({
+        kind: 'memory_migration', at: Date.now(), trigger: 'manual_organize',
+        fromRuleVersion: ruleVer, toRuleVersion: ruleVer,
+        addedCount, reinforcedCount, upgradedCount: consRes.supersededCount + consRes.resolvedExpiredLoops, totalAfter: consRes.memories.length,
+      })
 
       const bits: string[] = []
       if (addedCount > 0) bits.push(`補記了 ${addedCount} 件小事`)

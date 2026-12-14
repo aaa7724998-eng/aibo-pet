@@ -103,7 +103,12 @@ export function extractLikedVoicePairs(turns: ChatTurn[], maxCount = 2): FewShot
  *   and `searchFact` (turn-only) are injected ONLY when relevant.
  * - `likedVoicePairs` (up to 2) REPLACE trailing default examples so prompt size never bloats!
  */
-export function buildPetSystemPrompt(params: {
+export interface BuiltPromptResult {
+  prompt: string
+  shed: string[]
+}
+
+export function buildPetSystemPromptDetailed(params: {
   pet: PetProfile
   memories: MemoryNote[]
   coreMemories?: MemoryNote[]
@@ -118,7 +123,7 @@ export function buildPetSystemPrompt(params: {
   proactiveSeed?: string
   searchFact?: string
   now?: Date
-}): string {
+}): BuiltPromptResult {
   const {
     pet,
     memories,
@@ -252,9 +257,15 @@ ${exampleLines}`.trim()
       petSelf: curPetSelf,
     })
 
+  const shed: string[] = []
+  const markShed = (label: string) => {
+    if (!shed.includes(label)) shed.push(label)
+  }
+
   let prompt = renderCurPrompt()
 
   if (!searchBlock && prompt.length > MAX_NON_SEARCH_CHARS && curWoven.length > 0) {
+    markShed('woven')
     curWoven = curWoven.slice(0, 1)
     prompt = renderCurPrompt()
     if (prompt.length > MAX_NON_SEARCH_CHARS) {
@@ -263,10 +274,12 @@ ${exampleLines}`.trim()
     }
   }
   if (!searchBlock && prompt.length > MAX_NON_SEARCH_CHARS && curPetSelf.length > 2) {
+    markShed('petSelf')
     curPetSelf = curPetSelf.slice(0, 2)
     prompt = renderCurPrompt()
   }
   if (!searchBlock && prompt.length > MAX_NON_SEARCH_CHARS && curPetSelf.length > 0) {
+    markShed('petSelf')
     curPetSelf = curPetSelf.slice(0, 1)
     prompt = renderCurPrompt()
     if (prompt.length > MAX_NON_SEARCH_CHARS) {
@@ -275,6 +288,7 @@ ${exampleLines}`.trim()
     }
   }
   if (!searchBlock && prompt.length > MAX_NON_SEARCH_CHARS && curCoreOwner.length > 1) {
+    markShed('coreOwner')
     curCoreOwner = curCoreOwner.slice(0, 2)
     prompt = renderCurPrompt()
     if (prompt.length > MAX_NON_SEARCH_CHARS && curCoreOwner.length > 1) {
@@ -283,17 +297,24 @@ ${exampleLines}`.trim()
     }
   }
   if (!searchBlock && prompt.length > MAX_NON_SEARCH_CHARS && curExtra.trim()) {
+    markShed('extraContext')
     curExtra = ''
     prompt = renderCurPrompt()
   }
   if (!searchBlock && prompt.length > MAX_NON_SEARCH_CHARS && curRecalledOwner.length > 3) {
+    markShed('recalledOwner')
     curRecalledOwner = curRecalledOwner.slice(0, 3)
     prompt = renderCurPrompt()
   }
   if (!searchBlock && prompt.length > MAX_NON_SEARCH_CHARS && curRecalledOwner.length > 2) {
+    markShed('recalledOwner')
     curRecalledOwner = curRecalledOwner.slice(0, 2)
     prompt = renderCurPrompt()
   }
 
-  return prompt
+  return { prompt, shed }
+}
+
+export function buildPetSystemPrompt(params: Parameters<typeof buildPetSystemPromptDetailed>[0]): string {
+  return buildPetSystemPromptDetailed(params).prompt
 }
