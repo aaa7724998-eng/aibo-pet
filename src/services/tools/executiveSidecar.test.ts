@@ -333,5 +333,70 @@ describe('Semantic Tool Router + Subconscious Executive Sidecar', () => {
     expect(res.ranTools).toEqual(['query_life_history'])
     expect(res.sensoryNote).toContain('12/1～12/7')
     expect(res.chips[0]?.label).toContain('以前聊過的紀錄')
+
+    // First-met / first-message queries return firstMetAt + earliest archive digest (sorted by fromTs asc)
+    const stateMulti = createInitialPetState(NOW)
+    stateMulti.pet.firstMetAt = new Date(2026, 11, 4, 7, 8, 0).getTime()
+    stateMulti.chatArchives = [
+      {
+        id: 'arch-later',
+        createdAt: NOW - 2 * 86_400_000,
+        fromTs: new Date(2026, 11, 8, 9, 0, 0).getTime(),
+        toTs: new Date(2026, 11, 9, 21, 0, 0).getTime(),
+        turnCount: 30,
+        topics: ['拉麵'],
+        summary: '12/8～12/9 共 30 則對話，聊到了 拉麵',
+        starredQuotes: [],
+      },
+      {
+        id: 'arch-first',
+        createdAt: NOW - 8 * 86_400_000,
+        fromTs: new Date(2026, 11, 4, 7, 9, 0).getTime(),
+        toTs: new Date(2026, 11, 6, 20, 0, 0).getTime(),
+        turnCount: 74,
+        topics: ['Cris', '早安'],
+        summary: '12/4～12/6 共 74 則對話，聊到了 Cris、早安',
+        starredQuotes: [],
+      },
+    ]
+
+    const firstMetWithArchive = await runExecutiveSidecar({
+      state: stateMulti,
+      userText: '好厲害 那我對你說的第一句話是什麼時候 講了什麼',
+      nowMs: NOW,
+      handlers: {},
+      skipRemotePlanner: true,
+    })
+    expect(firstMetWithArchive.ranTools).toEqual(['query_life_history'])
+    expect(firstMetWithArchive.sensoryNote).toContain('2026/12/4 07:08')
+    expect(firstMetWithArchive.sensoryNote).toContain('12/4～12/6')
+
+    // Fallback to earliest user turn when chatArchives is empty
+    const stateTurnsOnly = createInitialPetState(NOW)
+    stateTurnsOnly.pet.firstMetAt = new Date(2026, 11, 10, 9, 15, 0).getTime()
+    stateTurnsOnly.turns = [
+      {
+        id: 'u-first',
+        role: 'user',
+        bubbles: ['嗨 Aibo 我剛把你做出來'],
+        createdAt: new Date(2026, 11, 10, 9, 16, 0).getTime(),
+      },
+      {
+        id: 'u-second',
+        role: 'user',
+        bubbles: ['晚安先去睡'],
+        createdAt: new Date(2026, 11, 10, 23, 30, 0).getTime(),
+      },
+    ]
+    const firstMetTurnsOnly = await runExecutiveSidecar({
+      state: stateTurnsOnly,
+      userText: '我對你說的第一句話是什麼時候 講了什麼',
+      nowMs: NOW,
+      handlers: {},
+      skipRemotePlanner: true,
+    })
+    expect(firstMetTurnsOnly.ranTools).toEqual(['query_life_history'])
+    expect(firstMetTurnsOnly.sensoryNote).toContain('2026/12/10 09:15')
+    expect(firstMetTurnsOnly.sensoryNote).toContain('嗨 Aibo 我剛把你做出來')
   })
 })

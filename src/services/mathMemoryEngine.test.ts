@@ -223,4 +223,22 @@ describe('mathMemoryEngine: 100% LLM-free mathematical memory formation', () => 
     expect(beikang?.kind).toBe('episode')
     expect(beikang?.category).toBe('event')
   })
+
+  it('filters unpunctuated questions and ephemeral meta update chatter without breaking genuine update milestones', () => {
+    const noiseCases = [
+      '好厲害 那我對你說的第一句話是什麼時候 講了什麼',
+      '我又幫你更新了',
+      '哈哈 沒關係 這也是我要幫你更新的一部分啦',
+    ]
+    for (const msg of noiseCases) {
+      expect(
+        evaluateUtteranceSalience({
+          userText: msg,
+          turns: [],
+          memories: [],
+          nowMs: NOW,
+        })
+      ).toBeNull()
+    }
+  })
 })

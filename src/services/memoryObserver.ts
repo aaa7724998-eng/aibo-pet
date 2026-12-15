@@ -98,6 +98,12 @@ const INVALID_OWNER_NAMES = new Set([
   'aibo',
 ])
 
+const INVALID_OWNER_NAME_RE =
+  /^(?:什麼|啥|誰|哪|怎|幾|名字|叫什麼|叫啥|你|妳|他|她|我|不要|不是|不叫|沒|外送)|(?:什麼|啥|嗎|呢|哪位|哪個|誰|多少|怎麼|幾號|幾歲|在哪|來著)/
+
+const NAME_RECALL_QUESTION_RE =
+  /(?:記(?:不記)?得|知道|猜猜|猜一下|忘了|忘記|考考[你妳]|問[你妳])\s*(?:我叫|我的名字).{0,8}(?:什麼|啥|誰|哪|嗎|[？?])|(?:我叫|我的名字(?:是|叫)?)\s*(?:什麼|啥|誰|哪位)/
+
 const NAME_INTRO_PATTERNS = [
   /(?:我叫做|我叫|叫我|我的名字(?:是|叫)|你可以叫我|可以叫我|喊我)\s*([A-Za-z0-9_\u4e00-\u9fff·.-]{1,16})/,
 ]
@@ -111,6 +117,7 @@ export function sanitizeOwnerName(raw: unknown): string | undefined {
     .trim()
   if (!stripped || stripped.length > 16) return undefined
   if (INVALID_OWNER_NAMES.has(stripped.toLowerCase())) return undefined
+  if (INVALID_OWNER_NAME_RE.test(stripped)) return undefined
   return stripped
 }
 
@@ -122,6 +129,7 @@ export function sanitizeOwnerName(raw: unknown): string | undefined {
 export function extractLocalOwnerName(userText: string): string | undefined {
   const clean = userText.trim()
   if (!clean) return undefined
+  if (NAME_RECALL_QUESTION_RE.test(clean)) return undefined
   for (const re of NAME_INTRO_PATTERNS) {
     const m = clean.match(re)
     if (m?.[1]) {

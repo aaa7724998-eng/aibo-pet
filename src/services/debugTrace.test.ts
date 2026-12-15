@@ -343,4 +343,86 @@ describe('debugTrace & R&D _debug envelope', () => {
     expect(built.prompt.length).toBeLessThanOrEqual(960)
     expect(built.shed).toContain('woven')
   })
+
+  it('upgradeMemoriesForRuleVersion (v4) heals corrupted ownerName and prunes question/update-chatter auto noise while preserving manual/core', () => {
+    const now = 1_735_000_000_000
+    const state = createInitialPetState(now)
+    state.memoryRuleVersion = 3
+    state.pet.ownerName = '什麼嗎'
+    state.chatArchives = [
+      {
+        id: 'arch-1',
+        createdAt: now - 5 * 86_400_000,
+        fromTs: now - 8 * 86_400_000,
+        toTs: now - 6 * 86_400_000,
+        turnCount: 20,
+        topics: ['Cris', '早安'],
+        summary: '12/4～12/6 共 20 則對話，聊到了 Cris、早安',
+        starredQuotes: [],
+      },
+    ]
+    state.memories = [
+      {
+        id: 'm-q-noise',
+        subject: 'owner',
+        kind: 'episode',
+        category: 'event',
+        text: '好厲害 那我對你說的第一句話是什麼時候 講了什麼',
+        source: 'auto',
+        tier: 'archival',
+        createdAt: now - 3_600_000,
+      },
+      {
+        id: 'm-meta-noise',
+        subject: 'owner',
+        kind: 'profile',
+        category: 'goal',
+        text: '沒關係 這也是我要幫你更新的一部分',
+        source: 'auto',
+        tier: 'archival',
+        createdAt: now - 1_800_000,
+      },
+      {
+        id: 'm-manual-keep',
+        subject: 'owner',
+        kind: 'episode',
+        category: 'event',
+        text: '我對你說的第一句話是什麼',
+        source: 'manual',
+        tier: 'archival',
+        createdAt: now - 1_200_000,
+      },
+      {
+        id: 'm-core-keep',
+        subject: 'owner',
+        kind: 'profile',
+        category: 'goal',
+        text: '沒關係 這也是我要幫你更新的一部分',
+        source: 'auto',
+        tier: 'core',
+        createdAt: now - 900_000,
+      },
+    ]
+
+    const allTurns = [
+      { id: 'a1', role: 'assistant' as const, bubbles: ['早安啊 Cris。'], createdAt: now - 10_000 },
+      { id: 'a2', role: 'assistant' as const, bubbles: ['晚安啦 Cris'], createdAt: now - 5_000 },
+    ]
+
+    const healed = upgradeMemoriesForRuleVersion({ state, allTurns, nowMs: now })
+    expect(healed.didUpgrade).toBe(true)
+    expect(healed.detectedOwnerName).toBe('Cris')
+    expect(healed.memories.some((m) => m.id === 'm-q-noise')).toBe(false)
+    expect(healed.memories.some((m) => m.id === 'm-meta-noise')).toBe(false)
+    expect(healed.memories.some((m) => m.id === 'm-manual-keep')).toBe(true)
+    expect(healed.memories.some((m) => m.id === 'm-core-keep')).toBe(true)
+
+    // Falls back to empty string when no recoverable name exists so corrupted text never lingers
+    const emptyRecovery = upgradeMemoriesForRuleVersion({
+      state: { ...state, chatArchives: [] },
+      allTurns: [{ id: 'a3', role: 'assistant', bubbles: ['今天好冷喔'], createdAt: now - 2_000 }],
+      nowMs: now,
+    })
+    expect(emptyRecovery.detectedOwnerName).toBe('')
+  })
 })

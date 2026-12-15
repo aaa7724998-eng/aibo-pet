@@ -29,6 +29,51 @@ const ALREADY_HAS_PET_SUBJECT_RE = /^(?:你|妳|我們)/
 const PREDICATE_START_RE =
   /^(?:(?:突然|特別|超|好|有點|一直|最)?(?:不?喜歡|愛|想)|討厭|怕|不敢|過敏|習慣|常|每天|平常|偶爾|正在|已經|準備|打算|要|會|能|有|沒有|沒|是|住|在|剛|睡|早起|熬夜|失眠|加班|上班|工作|運動|跑步|減糖|減肥|答應|承諾|幫|給|買|吃|喝|看|去|玩|寫|做)/
 
+const EXPLICIT_MD_RE =
+  /(?<!\d)(\d{1,2})\/(\d{1,2})(?!\d)(?!\s*[（(](?:今天|明天|後天|昨天)[）)])/g
+const PRECEDED_BY_REL_LABEL_RE = /(?:今天|明天|後天|昨天)\s*[（(]?$/
+
+function annotateRelativeMdDates(text: string, now: Date): string {
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const baseYear = now.getFullYear()
+  return text.replace(
+    EXPLICIT_MD_RE,
+    (full, mStr: string, dStr: string, offset: number, src: string) => {
+      if (PRECEDED_BY_REL_LABEL_RE.test(src.slice(Math.max(0, offset - 8), offset))) {
+        return full
+      }
+      const month = Number(mStr)
+      const day = Number(dStr)
+      if (month < 1 || month > 12 || day < 1 || day > 31) return full
+
+      let bestDiff: number | null = null
+      let bestAbs = Infinity
+      for (const year of [baseYear - 1, baseYear, baseYear + 1]) {
+        const cand = new Date(year, month - 1, day)
+        if (cand.getMonth() !== month - 1 || cand.getDate() !== day) continue
+        const diff = Math.round((cand.getTime() - todayStart.getTime()) / 86_400_000)
+        const absDiff = Math.abs(diff)
+        if (absDiff < bestAbs) {
+          bestAbs = absDiff
+          bestDiff = diff
+        }
+      }
+
+      const label =
+        bestDiff === 0
+          ? '今天'
+          : bestDiff === 1
+            ? '明天'
+            : bestDiff === 2
+              ? '後天'
+              : bestDiff === -1
+                ? '昨天'
+                : null
+      return label ? `${full}（${label}）` : full
+    }
+  )
+}
+
 /**
  * Deterministically converts a stored memory into Aibo's 2nd-person system-prompt perspective
  * (where 「你」= Aibo, 「他／對方」= owner) so Aibo NEVER flips pronouns between herself and the user.
@@ -38,7 +83,7 @@ const PREDICATE_START_RE =
  */
 export function formatMemoryForPetPerspective(
   memory: Pick<MemoryNote, 'text' | 'subject'>,
-  opts?: { ownerName?: string }
+  opts?: { ownerName?: string; now?: Date }
 ): string {
   const subject = getMemorySubject(memory)
   const ownerName = opts?.ownerName?.trim() || ''
@@ -107,5 +152,5 @@ export function formatMemoryForPetPerspective(
     }
   }
 
-  return s
+  return opts?.now ? annotateRelativeMdDates(s, opts.now) : s
 }

@@ -151,7 +151,9 @@ export function usePetBackupAndHistory({
             ...nextState,
             memories: up.memories,
             memoryRuleVersion: CURRENT_MEMORY_RULE_VERSION,
-            ...(up.detectedOwnerName ? { pet: { ...nextState.pet, ownerName: up.detectedOwnerName } } : {}),
+            ...(up.detectedOwnerName !== undefined
+              ? { pet: { ...nextState.pet, ownerName: up.detectedOwnerName } }
+              : {}),
           }
         }
         await syncChatTurnsStoreAsync(cappedTurns)

@@ -3,7 +3,7 @@ import type { PetAppState } from '../../types/pet'
 
 export const LEGACY_LS_KEY = 'aibo_pet_state_v1'
 export const CURRENT_VERSION = 5
-export const CURRENT_MEMORY_RULE_VERSION = 3
+export const CURRENT_MEMORY_RULE_VERSION = 4
 
 export const MAX_STORED_TURNS = 2000
 export const INITIAL_LOADED_TURNS = 80

@@ -94,4 +94,52 @@ describe('memoryPerspective: two-block subject separation & zero pronoun inversi
     expect(prompt).toContain('你曾說過關於自己的事：\n- 你最喜歡吃草莓大福')
     expect(prompt.length).toBeLessThan(700)
   })
+
+  it('annotates explicit M/D memories with today/tomorrow/day-after-tomorrow/yesterday only when now is supplied', () => {
+    const dec15Night = new Date(2026, 11, 15, 23, 17, 0)
+    expect(
+      formatMemoryForPetPerspective(
+        { text: '要12/16才上班', subject: 'owner' },
+        { now: dec15Night }
+      )
+    ).toBe('他要12/16（明天）才上班')
+    expect(
+      formatMemoryForPetPerspective(
+        { text: '12/15晚上記得吃藥', subject: 'owner' },
+        { now: dec15Night }
+      )
+    ).toBe('他說：12/15（今天）晚上記得吃藥')
+    expect(
+      formatMemoryForPetPerspective(
+        { text: '12/17要去台北開會', subject: 'owner' },
+        { now: dec15Night }
+      )
+    ).toBe('他說：12/17（後天）要去台北開會')
+    expect(
+      formatMemoryForPetPerspective(
+        { text: '12/14去北港出勤', subject: 'owner' },
+        { now: dec15Night }
+      )
+    ).toBe('他說：12/14（昨天）去北港出勤')
+
+    // Year-boundary handling: 2026-12-31 + 1/1 -> 1/1（明天）
+    const dec31 = new Date(2026, 11, 31, 20, 0, 0)
+    expect(
+      formatMemoryForPetPerspective(
+        { text: '1/1要去喝早茶', subject: 'owner' },
+        { now: dec31 }
+      )
+    ).toBe('他說：1/1（明天）要去喝早茶')
+
+    // Never double-annotate or alter output when now is omitted
+    expect(
+      formatMemoryForPetPerspective(
+        { text: '12/16（明天）要早起', subject: 'owner' },
+        { now: dec15Night }
+      )
+    ).toBe('他說：12/16（明天）要早起')
+    expect(formatMemoryForPetPerspective({ text: '要12/16才上班', subject: 'owner' })).toBe(
+      '他要12/16才上班'
+    )
+  })
 })

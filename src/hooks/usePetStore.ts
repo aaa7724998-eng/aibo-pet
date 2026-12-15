@@ -90,7 +90,9 @@ export function usePetStore() {
           ...loaded,
           memories: up.memories,
           memoryRuleVersion: CURRENT_MEMORY_RULE_VERSION,
-          ...(up.detectedOwnerName ? { pet: { ...loaded.pet, ownerName: up.detectedOwnerName } } : {}),
+          ...(up.detectedOwnerName !== undefined
+            ? { pet: { ...loaded.pet, ownerName: up.detectedOwnerName } }
+            : {}),
         }
         void savePetStateAsync(finalState)
       }

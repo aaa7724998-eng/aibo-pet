@@ -158,7 +158,7 @@ export function buildPetSystemPromptDetailed(params: {
   const { ownerMemories: recalledOwner, petMemories: recalledPet } =
     partitionMemoriesBySubject(effectiveRecalled)
   const allPetSelfMemories = [...corePet, ...recalledPet].slice(0, 4)
-  const perspectiveOpts = { ownerName: pet.ownerName }
+  const perspectiveOpts = { ownerName: pet.ownerName, now }
 
   const touchLine = pet.pendingTouchHint ? `\n剛剛發生的小互動：${pet.pendingTouchHint}` : ''
   const subconsciousLine = subconsciousNote.trim()

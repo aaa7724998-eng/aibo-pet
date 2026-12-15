@@ -1,8 +1,13 @@
-import type { ChatTurn, MemoryNote, PetAppState } from '../types/pet'
+import type { ChatArchiveDigest, ChatTurn, MemoryNote, PetAppState } from '../types/pet'
 import { recordDebugEvent } from './debugTrace'
-import { TYPO_CORRECTION_RE } from './mathMemorySalience'
+import {
+  META_UPDATE_CHATTER_RE,
+  TYPO_CORRECTION_RE,
+  UNPUNCTUATED_QUESTION_RE,
+} from './mathMemorySalience'
 import { rebuildMemoriesFromTurnsMath } from './mathMemoryEngine'
 import { runLocalGraphConsolidation } from './memoryConsolidation'
+import { sanitizeOwnerName } from './memoryObserver'
 import { getMemorySubject } from './memoryPerspective'
 import { rebuildPetMemoriesFromTurnsMath } from './petSelfEngine'
 import { CURRENT_MEMORY_RULE_VERSION } from './storage/defaults'
@@ -11,6 +16,86 @@ const EXPLICIT_MD_DATE_RE = /(?<!\d)\d{1,2}\/\d{1,2}(?!\d)/
 const UPGRADE_IDENTITY_ROLE_RE =
   /消防隊|替代役|服役|當兵|分隊|備勤|工程師|學生|護理師|醫生|老師|設計師|業務|廚師/
 const UPGRADE_REMINDER_HABIT_RE = /以後.*(?:記得|告訴我|提醒我)|不想[再在]?偏頭痛/
+
+const ASSISTANT_ADDRESS_RE_1 =
+  /(?:早安|午安|晚安|嗨|嘿|欸|誒|你是|你不是|加油|拜拜|掰掰|哈囉)[啊呀啦喔哦,，\s]*([A-Za-z][A-Za-z0-9_-]{1,14})(?:[\s，,。！!？?嘛喔啊啦呀~～]|$)/g
+const ASSISTANT_ADDRESS_RE_2 =
+  /(?:^|[\s，,。！!？?])([A-Za-z][A-Za-z0-9_-]{1,14})[\s，,]*(?:早安|午安|晚安|你|妳|今天|明天|放假|加油|上班|辛苦|別|記得)/g
+
+const NON_NAME_ENGLISH_TOKENS = new Set([
+  'aibo',
+  'ok',
+  'okay',
+  'hi',
+  'hey',
+  'ai',
+  'app',
+  'bug',
+  'apk',
+  'pwa',
+  'llm',
+  'api',
+  'json',
+  'idb',
+  'live2d',
+  'ui',
+  'ux',
+  'ios',
+  'tts',
+])
+
+function recoverOwnerNameFromHistory(
+  allTurns: ChatTurn[],
+  chatArchives: ChatArchiveDigest[]
+): string {
+  const candidates = new Map<string, { display: string; count: number }>()
+  const addCandidate = (rawToken: string) => {
+    const clean = sanitizeOwnerName(rawToken)
+    if (!clean) return
+    const key = clean.toLowerCase()
+    if (NON_NAME_ENGLISH_TOKENS.has(key)) return
+    const existing = candidates.get(key)
+    if (existing) {
+      existing.count++
+    } else {
+      candidates.set(key, { display: clean, count: 1 })
+    }
+  }
+
+  for (const t of allTurns) {
+    if (t.role !== 'assistant' || t.isPending) continue
+    const text = t.bubbles.join(' ')
+    if (!text) continue
+    ASSISTANT_ADDRESS_RE_1.lastIndex = 0
+    for (const m of text.matchAll(ASSISTANT_ADDRESS_RE_1)) {
+      if (m[1]) addCandidate(m[1])
+    }
+    ASSISTANT_ADDRESS_RE_2.lastIndex = 0
+    for (const m of text.matchAll(ASSISTANT_ADDRESS_RE_2)) {
+      if (m[1]) addCandidate(m[1])
+    }
+  }
+
+  const archiveTopicKeys = new Set<string>()
+  for (const arch of chatArchives) {
+    for (const topic of arch.topics ?? []) {
+      archiveTopicKeys.add(topic.trim().toLowerCase())
+    }
+  }
+
+  let bestName = ''
+  let bestScore = 0
+  for (const [key, { display, count }] of candidates.entries()) {
+    const inArchiveTopics = archiveTopicKeys.has(key)
+    if (count < 2 && !(count >= 1 && inArchiveTopics)) continue
+    const score = count + (inArchiveTopics ? 3 : 0)
+    if (score > bestScore) {
+      bestScore = score
+      bestName = display
+    }
+  }
+  return bestName
+}
 
 export interface MemoryRuleUpgradeResult {
   memories: MemoryNote[]
@@ -44,6 +129,11 @@ export function upgradeMemoriesForRuleVersion(params: {
   }
 
   let workingMemories = state.memories
+  const rawOwnerName = state.pet.ownerName.trim()
+  const sanitizedCurrentOwner = sanitizeOwnerName(rawOwnerName)
+  const isCorruptedOwnerName = rawOwnerName.length > 0 && !sanitizedCurrentOwner
+  const baselineOwnerName = sanitizedCurrentOwner ?? ''
+
   let detectedOwnerName: string | undefined
   let addedCount = 0
   let reinforcedCount = 0
@@ -52,7 +142,7 @@ export function upgradeMemoriesForRuleVersion(params: {
     const ownerRes = rebuildMemoriesFromTurnsMath({
       turns: allTurns,
       existingMemories: workingMemories,
-      currentOwnerName: state.pet.ownerName,
+      currentOwnerName: baselineOwnerName,
     })
     workingMemories = ownerRes.memories
     addedCount += ownerRes.addedCount
@@ -69,6 +159,10 @@ export function upgradeMemoriesForRuleVersion(params: {
     reinforcedCount += petRes.reinforcedCount
   }
 
+  if (isCorruptedOwnerName && !detectedOwnerName) {
+    detectedOwnerName = recoverOwnerNameFromHistory(allTurns, state.chatArchives ?? [])
+  }
+
   let upgradedCount = 0
   const postUpgraded: MemoryNote[] = []
   for (const m of workingMemories) {
@@ -81,7 +175,12 @@ export function upgradeMemoriesForRuleVersion(params: {
       postUpgraded.push(m)
       continue
     }
-    if (TYPO_CORRECTION_RE.test(m.text.trim())) {
+    const trimmed = m.text.trim()
+    if (
+      TYPO_CORRECTION_RE.test(trimmed) ||
+      UNPUNCTUATED_QUESTION_RE.test(trimmed) ||
+      META_UPDATE_CHATTER_RE.test(trimmed)
+    ) {
       upgradedCount++
       continue
     }

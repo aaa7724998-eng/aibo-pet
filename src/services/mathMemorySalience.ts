@@ -19,6 +19,12 @@ const META_APP_CHATTER_RE =
 export const TYPO_CORRECTION_RE =
   /^(?:講錯了?|說錯了?|打錯了?|更正|拍謝|不好意思)[\s，,、]*(?:是|才對)?.{0,10}$/
 
+export const UNPUNCTUATED_QUESTION_RE =
+  /(?:嗎|呢|什麼|啥|哪裡|哪兒|哪個|幾點|什麼時候|幾號|幾歲|多久|多少|怎麼樣|怎樣|是誰)[？?啊呀啦喔\s]*$/
+
+export const META_UPDATE_CHATTER_RE =
+  /^(?:我)?(?:又|剛|剛剛)?幫[你妳]更新了?[啦啊呀喔]?$|(?:也是|就是)(?:我)?要幫[你妳]更新的(?:一部分|地方|東西|功能)/
+
 const EPHEMERAL_LOGISTICS_RE =
   /^(?:(?:就)?快要?睡覺了|準備睡覺了|還沒[\s，,]*再等等|這個時間該睡了|我先去睡|晚點聊|等一下再說|我還在慢慢感受|打字打錯|很早嗎|現在也不早了|又可以.*了嗎?|今天過一半了(?:[\s，,]*(?:明天要上班了?))?|一天(?:又)?快過完了|時間過好快|明天要上班了?|今天要上班[啦啊呀了]?|放兩天假而已[啊呀呢]?|已經放完了[啊呀呢]?|還沒[啊呀]?[\s，,]*上完今天的班才放|快上完班了(?:[\s，,]*終於[啊呀]?)?|明天再上一天就放假[啦啊呀]?|今天好多了[\s，,]*[在再]上.{1,3}天班就可以.*)$/
 
@@ -135,7 +141,7 @@ export function evaluateUtteranceSalience(params: {
   if (META_APP_CHATTER_RE.test(raw)) return null
   if (TYPO_CORRECTION_RE.test(raw)) return null
   if (EPHEMERAL_LOGISTICS_RE.test(raw)) return null
-  if (/(?:嗎|呢)[？?\s]*$/.test(raw)) return null
+  if (UNPUNCTUATED_QUESTION_RE.test(raw) || META_UPDATE_CHATTER_RE.test(raw)) return null
 
   if (/^(?:對了[\s，,]*)?(?:我叫做?|叫我|我的名字是)[\s：:]*[^\s，。！!？?]{1,10}[喔啊啦呀]?$/.test(raw)) {
     return null
@@ -147,7 +153,9 @@ export function evaluateUtteranceSalience(params: {
     PET_DIRECTED_Q_RE.test(cleaned) ||
     META_APP_CHATTER_RE.test(cleaned) ||
     TYPO_CORRECTION_RE.test(cleaned) ||
-    EPHEMERAL_LOGISTICS_RE.test(cleaned)
+    EPHEMERAL_LOGISTICS_RE.test(cleaned) ||
+    UNPUNCTUATED_QUESTION_RE.test(cleaned) ||
+    META_UPDATE_CHATTER_RE.test(cleaned)
   ) {
     return null
   }

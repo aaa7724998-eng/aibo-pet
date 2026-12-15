@@ -688,11 +688,17 @@ describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, Gomok
     const { extractLocalOwnerName, sanitizeOwnerName } = await import('./memoryObserver')
 
     expect(extractLocalOwnerName('對了 我叫做Cris')).toBe('Cris')
+    expect(extractLocalOwnerName('對了 你知道嗎 我叫Cris')).toBe('Cris')
     expect(extractLocalOwnerName('你可以叫我阿哲就好')).toBe('阿哲')
     expect(extractLocalOwnerName('我的名字是 Alex喔')).toBe('Alex')
     expect(extractLocalOwnerName('今天天氣不錯')).toBeUndefined()
+    expect(extractLocalOwnerName('我想想 你知道我叫什麼嗎')).toBeUndefined()
+    expect(extractLocalOwnerName('猜猜我叫啥')).toBeUndefined()
+    expect(extractLocalOwnerName('我叫你起床')).toBeUndefined()
 
     expect(sanitizeOwnerName('Cris（使用者）')).toBe('Cris')
+    expect(sanitizeOwnerName('什麼嗎')).toBeUndefined()
+    expect(sanitizeOwnerName('叫什麼')).toBeUndefined()
     expect(sanitizeOwnerName('null')).toBeUndefined()
     expect(sanitizeOwnerName('對方')).toBeUndefined()
 
