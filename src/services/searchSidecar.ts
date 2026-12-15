@@ -96,7 +96,7 @@ export async function runGeminiGroundedPromptDetailed(params: {
 
   const active = getActiveModelId(settings)
   const candidates = Array.from(
-    new Set([active, 'gemini-2.5-flash', 'gemini-2.5-flash-lite'])
+    new Set([active, 'gemini-2.5-flash', 'gemini-3.5-flash-lite'])
   ).filter((m) => !m.toLowerCase().includes('gemma'))
 
   let lastStatus: number | undefined

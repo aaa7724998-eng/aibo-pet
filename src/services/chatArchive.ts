@@ -3,6 +3,47 @@ import { uid } from '../utils/id'
 import { extractEntitiesLocal, integrateMemoryIntoGraph } from './memoryGraphOps'
 import { inferMemoryCategory, isDuplicateMemory } from './memoryObserver'
 
+const ARCHIVE_STOP_TOPICS = new Set([
+  '什麼',
+  '甚麼',
+  '早安',
+  '午安',
+  '晚安',
+  '一天',
+  '今天',
+  '昨天',
+  '明天',
+  '現在',
+  '時候',
+  '東西',
+  '事情',
+  '問題',
+  '感覺',
+  '這樣',
+  '那樣',
+  '一下',
+  '這個',
+  '那個',
+  '我們',
+  '你們',
+  '自己',
+  '真的',
+  '好像',
+  '應該',
+  '可能',
+  '剛剛',
+  '突然',
+  '一起',
+  '不一樣',
+])
+
+function isMeaningfulArchiveToken(token: string): boolean {
+  const trimmed = token.trim().toLowerCase()
+  if (!trimmed || ARCHIVE_STOP_TOPICS.has(trimmed)) return false
+  if (trimmed.length >= 2) return true
+  return /^[a-z0-9]{2,}$/i.test(trimmed)
+}
+
 export interface ArchiveOldTurnsResult {
   archivedCount: number
   remainingTurns: ChatTurn[]
@@ -91,6 +132,7 @@ export function archiveOlderTurns(params: {
     const txt = turnText(t)
     if (!txt) continue
     for (const ent of extractEntitiesLocal(txt, 4)) {
+      if (!isMeaningfulArchiveToken(ent)) continue
       topicFreq.set(ent, (topicFreq.get(ent) ?? 0) + 1)
     }
     if (t.role === 'user') {
@@ -172,14 +214,20 @@ export function findRelevantArchives(
   if (!archives || archives.length === 0 || limit <= 0) return []
   const queryEnts = queryText.trim() ? extractEntitiesLocal(queryText, 5) : []
   const wanted = Array.from(
-    new Set([...activeEntities, ...queryEnts].map((s) => s.trim().toLowerCase()).filter(Boolean))
+    new Set(
+      [...activeEntities, ...queryEnts]
+        .map((s) => s.trim().toLowerCase())
+        .filter((s) => isMeaningfulArchiveToken(s))
+    )
   )
 
   if (wanted.length > 0) {
     const scored = archives
       .map((a) => {
         let score = 0
-        const topicsLower = a.topics.map((t) => t.toLowerCase())
+        const topicsLower = a.topics
+          .map((t) => t.toLowerCase())
+          .filter((t) => isMeaningfulArchiveToken(t))
         const summaryLower = a.summary.toLowerCase()
         const quotesLower = a.starredQuotes.map((q) => q.toLowerCase())
         for (const w of wanted) {
@@ -198,7 +246,11 @@ export function findRelevantArchives(
     if (scored.length > 0) return scored
   }
 
-  if (/以前|之前|剛認識|過去|歸檔|早期/.test(queryText)) {
+  if (
+    /以前|之前|剛認識|過去|歸檔|早期|最早|第一天|第一句話|第一次(?:聊天|對話|認識|說話)/.test(
+      queryText
+    )
+  ) {
     return [...archives].sort((a, b) => b.toTs - a.toTs).slice(0, limit)
   }
   return []

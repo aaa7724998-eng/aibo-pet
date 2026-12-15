@@ -72,20 +72,20 @@ async function planViaGeminiFunctionCalling(params: {
 - 只有在意圖明確時才呼叫對應工具，最多呼叫 ${MAX_TOOLS_PER_TURN} 個。
 - 今天時間：${new Date(ctx.nowMs).toLocaleString('zh-TW')}；目前城市：${ctx.state.weather.current?.city || ctx.state.weather.manualCity || '未知'}${activeWishes ? `；未完成願望：${activeWishes}` : ''}`
 
-  const body = {
-    system_instruction: { parts: [{ text: systemInstruction }] },
-    contents: [{ role: 'user', parts: [{ text: ctx.userText.trim().slice(0, 360) }] }],
-    tools: [{ function_declarations: declarations }],
-    tool_config: { function_calling_config: { mode: 'AUTO' } },
-    generationConfig: {
-      temperature: 0.1,
-      maxOutputTokens: 220,
-      thinkingConfig: { thinkingBudget: 0 },
-    },
-  }
-
   for (let i = 0; i < chain.length; i++) {
     const model = chain[i]
+    const lowerModel = model.toLowerCase()
+    const body = {
+      system_instruction: { parts: [{ text: systemInstruction }] },
+      contents: [{ role: 'user', parts: [{ text: ctx.userText.trim().slice(0, 360) }] }],
+      tools: [{ function_declarations: declarations }],
+      tool_config: { function_calling_config: { mode: 'AUTO' } },
+      generationConfig: {
+        temperature: 0.1,
+        maxOutputTokens: 220,
+        ...(lowerModel.includes('gemini-2.5') ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+      },
+    }
     const controller = new AbortController()
     const timer = globalThis.setTimeout(() => controller.abort(), 6500)
     try {
@@ -99,6 +99,8 @@ async function planViaGeminiFunctionCalling(params: {
         }
       )
       const retryable =
+        res.status === 400 ||
+        res.status === 404 ||
         res.status === 429 ||
         res.status === 503 ||
         res.status === 500 ||

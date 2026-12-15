@@ -4,7 +4,7 @@ import { formatSleepDuration } from '../sleepService'
 import type { ToolExecutionContext, ToolExecutionResult } from './types'
 
 const FIRST_MET_QUERY_RE =
-  /第一句話|第一次(?:聊天|對話|認識|見面|說話|講話)|什麼時候認識|剛認識|最早/
+  /第一句話|第一天|第一次(?:聊天|對話|認識|見面|說話|講話)|(?:什麼時候|哪一?天).*(?:認識|開始聊|第一天|說話)|剛認識|最早/
 
 function formatLocalTimestamp(ts: number): string {
   const d = new Date(ts)

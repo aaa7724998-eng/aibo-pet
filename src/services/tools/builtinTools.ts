@@ -24,6 +24,9 @@ function parseHoursFromText(text: string): number {
   return 24
 }
 
+const ARCHIVE_HISTORY_QUERY_RE =
+  /(?:以前|之前|剛認識|過去).*(?:聊過什麼|聊天紀錄|對話紀錄|說過什麼)|(?:第一句話|第一天.*(?:說話|聊天|對話|認識|見面|講話|哪天)|第一次(?:聊天|對話|認識|見面|說話|講話)|最早.*(?:聊天|對話|記憶|紀錄|說話|認識|聊)|(?:什麼時候|哪一?天).*(?:認識|第一次|開始聊|第一天)|剛認識那天)/i
+
 const BUILTIN_TOOLS: PetToolDefinition[] = [
   findNearbyAndNavigateTool,
   webSearchTool,
@@ -240,9 +243,17 @@ const BUILTIN_TOOLS: PetToolDefinition[] = [
       '我們以前剛認識的時候聊過什麼',
       '我對你說的第一句話是什麼時候講了什麼',
       '我們什麼時候認識的',
+      '最早聊天的那段記憶',
+      '第一天說話是哪天',
     ],
-    lexicalTrigger:
-      /(?:我|今天|這週|最近).*(?:睡得怎麼樣|睡了多久|睡眠紀錄|喝了多少水|喝水進度|專注多久|幾顆番茄)|(?:之前|上次|昨天).*(?:手帳|日記|明信片|去哪裡散步|寫了什麼)|(?:以前|之前|剛認識|過去).*(?:聊過什麼|聊天紀錄|對話紀錄|說過什麼)|(?:第一句話|第一次(?:聊天|對話|認識|見面|說話|講話)|什麼時候認識|剛認識那天)/i,
+    lexicalTrigger: new RegExp(
+      `(?:(?:我|今天|這週|最近).*(?:睡得怎麼樣|睡了多久|睡眠紀錄|喝了多少水|喝水進度|專注多久|幾顆番茄))|(?:(?:之前|上次|昨天).*(?:手帳|日記|明信片|去哪裡散步|寫了什麼))|(?:${ARCHIVE_HISTORY_QUERY_RE.source})`,
+      'i'
+    ),
+    strongTrigger: new RegExp(
+      `(?:睡得怎麼樣|睡了多久|睡眠紀錄|喝了多少水|喝水進度|專注多久|幾顆番茄)|(?:(?:之前|上次|昨天|最近|寫了).*(?:手帳|日記)|(?:手帳|日記).*(?:之前|上次|昨天|最近|寫了))|(?:明信片|上次去哪|去過哪)|(?:${ARCHIVE_HISTORY_QUERY_RE.source})`,
+      'i'
+    ),
     permission: 'silent',
     parameters: {
       type: 'object',
@@ -259,11 +270,7 @@ const BUILTIN_TOOLS: PetToolDefinition[] = [
       if (/喝了多少水|喝水進度|專注多久|幾顆番茄/.test(text)) return { domain: 'care' }
       if (/手帳|日記/.test(text) && /之前|上次|昨天|最近|寫了/.test(text)) return { domain: 'diary' }
       if (/明信片|上次去哪|去過哪/.test(text)) return { domain: 'outing' }
-      if (
-        /(?:以前|之前|剛認識|過去).*(?:聊過什麼|聊天紀錄|對話紀錄|說過什麼)|(?:第一句話|第一次(?:聊天|對話|認識|見面|說話|講話)|什麼時候認識|剛認識那天)/.test(
-          text
-        )
-      ) {
+      if (ARCHIVE_HISTORY_QUERY_RE.test(text)) {
         return { domain: 'archive' }
       }
       return null

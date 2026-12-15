@@ -106,7 +106,11 @@ class PetBackgroundPlugin : Plugin() {
             .putString("bondStage", normalizedStage.wireId)
             .putInt("bondLevel", call.getInt("bondLevel", normalizedStage.level) ?: normalizedStage.level)
             .putString("provider", call.getString("provider", "gemini") ?: "gemini")
-            .putString("model", call.getString("model", "gemini-2.5-flash-lite") ?: "gemini-2.5-flash-lite")
+            .putString(
+                "model",
+                (call.getString("model", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite")
+                    .let { if (it == "gemini-2.5-flash-lite") "gemini-3.5-flash-lite" else it }
+            )
             .putString("baseUrl", call.getString("baseUrl", "https://generativelanguage.googleapis.com") ?: "https://generativelanguage.googleapis.com")
             .putString("weatherHint", call.getString("weatherHint", "") ?: "")
             .putString("sleepHint", call.getString("sleepHint", "") ?: "")

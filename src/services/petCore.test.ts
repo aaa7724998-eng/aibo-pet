@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { getGeminiFallbackChain } from '../config/models'
+import {
+  DEFAULT_SETTINGS,
+  getActiveModelId,
+  getGeminiFallbackChain,
+  normalizeGeminiModelId,
+} from '../config/models'
 import { buildConversationHistory, buildGeminiPayload } from './aiClient'
 import { getBondProgressPct, getBondStage, getSnackReaction, pickPetReaction } from './bondStages'
 import { addWaterIntake, getPomodoroPetReaction, getWaterPetReaction, recordPomodoroComplete } from './companionCare'
@@ -166,10 +171,14 @@ describe('Gemini 2.5 zero-thinking, Gemma compatibility, multimodal, and 429 fal
   it('builds 429 fallback chain starting from active model', () => {
     expect(getGeminiFallbackChain('gemini-2.5-flash', true)).toEqual([
       'gemini-2.5-flash',
-      'gemini-2.5-flash-lite',
+      'gemini-3.5-flash-lite',
       'gemma-4-26b-a4b-it',
     ])
     expect(getGeminiFallbackChain('gemini-2.5-flash', false)).toEqual(['gemini-2.5-flash'])
+    expect(normalizeGeminiModelId('gemini-2.5-flash-lite')).toBe('gemini-3.5-flash-lite')
+    expect(getActiveModelId({ ...DEFAULT_SETTINGS, geminiModel: 'gemini-2.5-flash-lite' })).toBe(
+      'gemini-3.5-flash-lite'
+    )
   })
 })
 
@@ -677,7 +686,7 @@ describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, Gomok
 
     // Background chain spares main gemini-2.5-flash 250 RPD quota by starting on flash-lite (500 RPD)
     expect(getGeminiBackgroundChain('gemini-2.5-flash', true)).toEqual([
-      'gemini-2.5-flash-lite',
+      'gemini-3.5-flash-lite',
       'gemma-4-26b-a4b-it',
       'gemini-2.5-flash',
     ])
@@ -704,7 +713,7 @@ describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, Gomok
 
     // JSON mode enabled on Gemini, omitted on Gemma
     const geminiJsonBody = buildGeminiPayload({
-      model: 'gemini-2.5-flash-lite',
+      model: 'gemini-3.5-flash-lite',
       systemPrompt: 'JSON only',
       history: [{ role: 'user', text: '對了 我叫做Cris' }],
       temperature: 0.1,

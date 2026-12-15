@@ -2,6 +2,15 @@ import type { ExpressionId, ModelOption, PetSettings, SnackId } from '../types/p
 
 export const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com'
 
+const DEPRECATED_GEMINI_MODELS: Record<string, string> = {
+  'gemini-2.5-flash-lite': 'gemini-3.5-flash-lite',
+}
+
+export function normalizeGeminiModelId(model: string): string {
+  const clean = model.trim()
+  return DEPRECATED_GEMINI_MODELS[clean] ?? clean
+}
+
 export const GEMINI_MODELS: ModelOption[] = [
   {
     id: 'gemini-2.5-flash',
@@ -11,8 +20,8 @@ export const GEMINI_MODELS: ModelOption[] = [
     recommended: true,
   },
   {
-    id: 'gemini-2.5-flash-lite',
-    label: 'Gemini 2.5 Flash-Lite',
+    id: 'gemini-3.5-flash-lite',
+    label: 'Gemini 3.5 Flash-Lite',
     note: '省額度高配額（500 次/日）・回應極快且支援看圖',
     freeRpd: 500,
   },
@@ -48,29 +57,31 @@ export const DEFAULT_SETTINGS: PetSettings = {
 
 export function getActiveModelId(settings: PetSettings): string {
   if (settings.provider === 'gemini') {
-    return settings.geminiCustomModel.trim() || settings.geminiModel
+    return normalizeGeminiModelId(settings.geminiCustomModel.trim() || settings.geminiModel)
   }
   return settings.compatModel.trim() || 'deepseek-chat'
 }
 
 export function getGeminiFallbackChain(primaryModel: string, allowFallback: boolean): string[] {
-  if (!allowFallback) return [primaryModel]
-  const order = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemma-4-26b-a4b-it']
-  return Array.from(new Set([primaryModel, ...order]))
+  const normalized = normalizeGeminiModelId(primaryModel)
+  if (!allowFallback) return [normalized]
+  const order = ['gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemma-4-26b-a4b-it']
+  return Array.from(new Set([normalized, ...order]))
 }
 
 /**
  * Fallback chain for silent background tasks (memory observer, auto-diary, outing captions).
- * When the user's primary model is `gemini-2.5-flash` (250 RPD), starts with `gemini-2.5-flash-lite`
+ * When the user's primary model is `gemini-2.5-flash` (250 RPD), starts with `gemini-3.5-flash-lite`
  * (500 RPD) so background tasks never cut the main chat's free-tier quota in half.
  */
 export function getGeminiBackgroundChain(primaryModel: string, allowFallback: boolean): string[] {
-  if (!allowFallback) return [primaryModel]
-  if (primaryModel === 'gemini-2.5-flash') {
-    return ['gemini-2.5-flash-lite', 'gemma-4-26b-a4b-it', 'gemini-2.5-flash']
+  const normalized = normalizeGeminiModelId(primaryModel)
+  if (!allowFallback) return [normalized]
+  if (normalized === 'gemini-2.5-flash') {
+    return ['gemini-3.5-flash-lite', 'gemma-4-26b-a4b-it', 'gemini-2.5-flash']
   }
-  const order = ['gemini-2.5-flash-lite', 'gemma-4-26b-a4b-it', 'gemini-2.5-flash']
-  return Array.from(new Set([primaryModel, ...order]))
+  const order = ['gemini-3.5-flash-lite', 'gemma-4-26b-a4b-it', 'gemini-2.5-flash']
+  return Array.from(new Set([normalized, ...order]))
 }
 
 export function hasConfiguredKey(settings: PetSettings): boolean {

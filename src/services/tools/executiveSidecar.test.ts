@@ -399,4 +399,92 @@ describe('Semantic Tool Router + Subconscious Executive Sidecar', () => {
     expect(firstMetTurnsOnly.sensoryNote).toContain('2026/12/10 09:15')
     expect(firstMetTurnsOnly.sensoryNote).toContain('嗨 Aibo 我剛把你做出來')
   })
+
+  it('deterministically routes natural first-day / earliest-chat questions with 0 LLM calls even when API key is configured', async () => {
+    const state = createInitialPetState(NOW)
+    state.settings.geminiApiKey = 'test-key'
+    state.pet.firstMetAt = new Date(2026, 11, 4, 7, 8, 0).getTime()
+    state.chatArchives = [
+      {
+        id: 'arch-first',
+        createdAt: NOW - 8 * 86_400_000,
+        fromTs: new Date(2026, 11, 4, 7, 9, 0).getTime(),
+        toTs: new Date(2026, 11, 6, 20, 0, 0).getTime(),
+        turnCount: 74,
+        topics: ['Cris', '早安', '什麼'],
+        summary: '12/4～12/6 共 74 則對話，聊到了 Cris、早安',
+        starredQuotes: [],
+      },
+    ]
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    try {
+      for (const q of [
+        '哈哈 現在想的起最早聊天的那段記憶嗎',
+        '真的不記得第一天說話是哪天了嗎',
+      ]) {
+        const res = await runExecutiveSidecar({
+          state,
+          userText: q,
+          nowMs: NOW,
+          handlers: {},
+          skipRemotePlanner: false,
+        })
+        expect(res.usedExecutiveLlm).toBe(false)
+        expect(res.ranTools).toEqual(['query_life_history'])
+        expect(res.sensoryNote).toContain('2026/12/4 07:08')
+        expect(res.sensoryNote).toContain('12/4～12/6')
+      }
+      expect(fetchSpy).not.toHaveBeenCalled()
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
+
+  it('falls back from 404 on gemini-3.5-flash-lite and omits thinkingConfig for non-2.5 models', async () => {
+    const state = createInitialPetState(NOW)
+    state.settings.geminiApiKey = 'test-key'
+    const fetchMock = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { message: 'not found' } }), { status: 404 })
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [{ functionCall: { name: 'complete_wish', args: { query: '台北' } } }],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      )
+    state.wishlist = [{ id: 'w1', text: '去台北吃拉麵', owner: 'user', createdAt: NOW - 1000, done: false }]
+    const onCompleteWish = vi.fn()
+
+    try {
+      const res = await runExecutiveSidecar({
+        state,
+        userText: '幫我把去台北願望打勾',
+        nowMs: NOW,
+        handlers: { onCompleteWish },
+        skipRemotePlanner: false,
+      })
+      expect(fetchMock).toHaveBeenCalledTimes(2)
+      const firstReqUrl = String(fetchMock.mock.calls[0]?.[0] ?? '')
+      const firstReqBody = JSON.parse(String((fetchMock.mock.calls[0]?.[1] as RequestInit)?.body ?? '{}')) as {
+        generationConfig?: Record<string, unknown>
+      }
+      expect(firstReqUrl).toContain('gemini-3.5-flash-lite')
+      expect(firstReqBody.generationConfig?.thinkingConfig).toBeUndefined()
+      expect(res.ranTools).toEqual(['complete_wish'])
+      expect(onCompleteWish).toHaveBeenCalledWith('w1')
+    } finally {
+      fetchMock.mockRestore()
+    }
+  })
 })

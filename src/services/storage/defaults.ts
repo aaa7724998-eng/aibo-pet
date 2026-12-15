@@ -1,4 +1,4 @@
-import { DEFAULT_SETTINGS } from '../../config/models'
+import { DEFAULT_SETTINGS, normalizeGeminiModelId } from '../../config/models'
 import type { PetAppState } from '../../types/pet'
 
 export const LEGACY_LS_KEY = 'aibo_pet_state_v1'
@@ -237,6 +237,10 @@ export function mergeWithDefaults(raw: Partial<PetAppState> | null | undefined):
     settings: {
       ...base.settings,
       ...(raw.settings ?? {}),
+      geminiModel: normalizeGeminiModelId(raw.settings?.geminiModel ?? base.settings.geminiModel),
+      geminiCustomModel: raw.settings?.geminiCustomModel?.trim()
+        ? normalizeGeminiModelId(raw.settings.geminiCustomModel)
+        : '',
     },
     pet: {
       ...base.pet,

@@ -112,4 +112,30 @@ describe('chatArchive: smart old-turn archiving & digest compression', () => {
     })
     expect(spread.crossModalHits[0]).toMatchObject({ kind: 'archive', id: 'arch-1' })
   })
+
+  it('findRelevantArchives ignores stop-word topics like 什麼/早安 on unrelated updates while matching earliest-chat queries', () => {
+    const noisyArchive: ChatArchiveDigest[] = [
+      {
+        id: 'arch-real',
+        createdAt: NOW - 8 * 86_400_000,
+        fromTs: NOW - 11 * 86_400_000,
+        toTs: NOW - 9 * 86_400_000,
+        turnCount: 74,
+        topics: ['Cris', '早安', '什麼', '放假', '一天'],
+        summary: '12/4～12/6 共 74 則對話，聊到了 Cris、早安、什麼、放假',
+        starredQuotes: [],
+      },
+    ]
+
+    expect(
+      findRelevantArchives(noisyArchive, '這是今天最後一次更新了 感覺有什麼不一樣嗎')
+    ).toEqual([])
+
+    const earliestHit = findRelevantArchives(
+      noisyArchive,
+      '哈哈 現在想的起最早聊天的那段記憶嗎'
+    )
+    expect(earliestHit).toHaveLength(1)
+    expect(earliestHit[0].id).toBe('arch-real')
+  })
 })

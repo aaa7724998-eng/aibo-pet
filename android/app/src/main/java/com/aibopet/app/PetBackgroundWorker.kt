@@ -46,7 +46,8 @@ class PetBackgroundWorker(
         val bondStage = PetStageRules.normalizeStage(prefs.getString("bondStage", "shy"))
         val provider = prefs.getString("provider", "gemini") ?: "gemini"
         val apiKey = PetSecretStore.loadApiKey(applicationContext)
-        val model = prefs.getString("model", "gemini-2.5-flash-lite") ?: "gemini-2.5-flash-lite"
+        val rawModel = prefs.getString("model", "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite"
+        val model = if (rawModel == "gemini-2.5-flash-lite") "gemini-3.5-flash-lite" else rawModel
         val baseUrl = prefs.getString("baseUrl", "https://generativelanguage.googleapis.com")
             ?: "https://generativelanguage.googleapis.com"
         val weatherHint = prefs.getString("weatherHint", "") ?: ""
