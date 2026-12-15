@@ -7,7 +7,8 @@ import {
 } from '../config/models'
 import type { ChatImage, ChatTurn, MemoryNote, PetProfile, PetSettings } from '../types/pet'
 import { getBondStage } from './bondStages'
-import { buildPetSystemPromptDetailed } from './promptBuilder'
+import { isStaleEpisode } from './hippocampus'
+import { buildPetSystemPromptDetailed, inferUserStyleHint } from './promptBuilder'
 import { recordDebugEvent } from './debugTrace'
 import { parsePetReply } from './replyParser'
 import { recordApiUsage, type TokenUsage } from './usageTracker'
@@ -634,11 +635,16 @@ export async function generateProactivePetOpener(params: {
     return { bubbles: [fallbackWhisper.trim() || stage.starterPrompts[0] || '欸，突然想到你'], modelUsed: 'demo' }
   }
 
-  const ownerCoreMemories = memories.filter((m) => !m.supersededById && m.subject !== 'pet').slice(0, 2)
-  const petCoreMemories = memories.filter((m) => !m.supersededById && m.subject === 'pet').slice(0, 2)
+  const nowMs = Date.now()
+  const ownerCoreMemories = memories
+    .filter((m) => !m.supersededById && m.subject !== 'pet' && !isStaleEpisode(m, nowMs))
+    .slice(0, 2)
+  const petCoreMemories = memories
+    .filter((m) => !m.supersededById && m.subject === 'pet' && !isStaleEpisode(m, nowMs))
+    .slice(0, 2)
   const built = buildPetSystemPromptDetailed({
     pet, memories, coreMemories: [...ownerCoreMemories, ...petCoreMemories],
-    likedVoicePairs, proactiveSeed: topicSeed,
+    likedVoicePairs, userStyleHint: inferUserStyleHint(recentTurns ?? []), proactiveSeed: topicSeed,
   })
 
   const recentContextLines = (recentTurns ?? [])

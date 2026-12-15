@@ -224,11 +224,31 @@ describe('debugTrace & R&D _debug envelope', () => {
         tier: 'core',
         createdAt: now - 15 * 86_400_000,
       },
+      {
+        id: 'm-noise-typo',
+        subject: 'owner',
+        kind: 'episode',
+        category: 'event',
+        text: '講錯了是奶茶',
+        source: 'auto',
+        tier: 'archival',
+        createdAt: now - 4 * 86_400_000,
+      },
+      {
+        id: 'm-manual-typo',
+        subject: 'owner',
+        kind: 'episode',
+        category: 'event',
+        text: '更正一下我喜歡無糖綠茶',
+        source: 'manual',
+        tier: 'archival',
+        createdAt: now - 4 * 86_400_000,
+      },
     ]
 
     const first = upgradeMemoriesForRuleVersion({ state, allTurns: [], nowMs: now })
     expect(first.didUpgrade).toBe(true)
-    expect(first.upgradedCount).toBe(3)
+    expect(first.upgradedCount).toBe(4)
 
     const byId = new Map(first.memories.map((m) => [m.id, m]))
     expect(byId.get('m-fire')?.kind).toBe('profile')
@@ -238,6 +258,8 @@ describe('debugTrace & R&D _debug envelope', () => {
     expect(byId.get('m-dated')?.kind).toBe('episode')
     expect(byId.get('m-manual')?.kind).toBe('episode')
     expect(byId.get('m-manual')?.tier).toBe('core')
+    expect(byId.get('m-noise-typo')).toBeUndefined()
+    expect(byId.get('m-manual-typo')?.text).toBe('更正一下我喜歡無糖綠茶')
 
     const migrationEvent = loadDebugTrace().events.find((e) => e.kind === 'memory_migration')
     expect(migrationEvent).toMatchObject({
@@ -245,7 +267,7 @@ describe('debugTrace & R&D _debug envelope', () => {
       trigger: 'auto_upgrade',
       fromRuleVersion: 0,
       toRuleVersion: CURRENT_MEMORY_RULE_VERSION,
-      upgradedCount: 3,
+      upgradedCount: 4,
     })
 
     const second = upgradeMemoriesForRuleVersion({

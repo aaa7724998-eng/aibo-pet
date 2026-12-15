@@ -9,7 +9,7 @@ import {
 } from './hippocampusLexical'
 import { bigramCosineSimilarity, computeMemoryRetention } from './mathMemoryEngine'
 import { getMemorySubject } from './memoryPerspective'
-import { canEmbedWithGemini, cosineSimilarity, embedTextForMemory } from './vectorMemory'
+import { buildVectorCalibration, canEmbedWithGemini, computeSemanticSimilarity, embedTextForMemory } from './vectorMemory'
 
 export {
   computeLexicalScore,
@@ -260,14 +260,11 @@ export async function selectMemoriesForTurn(params: {
       if (res) queryVec = res.vector
     }
 
+    const vecCal = buildVectorCalibration(archival.map((m) => m.embedding))
     const scored = archival
       .map((m) => {
         const lexical = computeLexicalScore(cleanQuery, m.text)
-        let semantic = 0
-        if (queryVec && m.embedding && m.embedding.length === queryVec.length) {
-          const rawCos = cosineSimilarity(queryVec, m.embedding)
-          semantic = Math.max(0, Math.min(1, (rawCos - 0.62) / 0.24))
-        }
+        const semantic = queryVec ? computeSemanticSimilarity(queryVec, m.embedding, vecCal) : 0
         const score = Math.max(lexical, semantic)
         return { m, score, lexical, semantic }
       })
@@ -297,6 +294,7 @@ export async function selectMemoriesForTurn(params: {
     if (res) queryVec = res.vector
   }
 
+  const vecCal = buildVectorCalibration(memories.map((m) => m.embedding))
   const seedScores = new Map<string, number>()
   const cooledIds = new Set<string>()
   const staleEpisodeIds = new Set<string>()
@@ -309,12 +307,7 @@ export async function selectMemoriesForTurn(params: {
     if (staleEpisode) staleEpisodeIds.add(m.id)
 
     const lexical = cleanQuery.length >= 2 ? computeLexicalScore(cleanQuery, m.text) : 0
-    let semantic = 0
-    if (queryVec && m.embedding && m.embedding.length === queryVec.length) {
-      const rawCos = cosineSimilarity(queryVec, m.embedding)
-      // Calibrated for gemini-embedding-001 (unrelated pairs hover ~0.50-0.58)
-      semantic = Math.max(0, Math.min(1, (rawCos - 0.62) / 0.24))
-    }
+    const semantic = queryVec ? computeSemanticSimilarity(queryVec, m.embedding, vecCal) : 0
     const baseScore = Math.max(lexical, semantic)
     const timeAffinity = computeTimeAffinityBonus(m.text, nowDate)
     const timeBonus = baseScore > 0 ? timeAffinity : 0

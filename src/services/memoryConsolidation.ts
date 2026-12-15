@@ -7,7 +7,7 @@ import {
   getMemoryEntities,
 } from './associativeMemory'
 import { getMemorySubject } from './memoryPerspective'
-import { cosineSimilarity } from './vectorMemory'
+import { buildVectorCalibration, computeSemanticSimilarity } from './vectorMemory'
 
 export const CONSOLIDATION_COOLDOWN_MS = 18 * 3_600_000
 const EXPIRED_OPEN_LOOP_MS = 72 * 3_600_000
@@ -84,6 +84,7 @@ export function runLocalGraphConsolidation(
     const entities = m.entities && m.entities.length > 0 ? m.entities : extractEntitiesLocal(m.text, 5)
     const subj = getMemorySubject(m)
     const cleanLinks = (m.links ?? []).filter((l) => {
+      if (l.relation !== 'causal' && l.relation !== 'supersedes') return false
       const target = byId.get(l.targetId)
       return Boolean(target && target.id !== m.id && getMemorySubject(target) === subj)
     })
@@ -112,6 +113,7 @@ export function runLocalGraphConsolidation(
     }
   })
 
+  const vecCal = buildVectorCalibration(cloned.map((m) => m.embedding))
   for (let i = 0; i < cloned.length; i++) {
     const a = cloned[i]
     if (a.supersededById) continue
@@ -129,11 +131,7 @@ export function runLocalGraphConsolidation(
             (eb.length >= 2 && ea.toLowerCase().includes(eb.toLowerCase()))
         )
       )
-      let semSim = 0
-      if (a.embedding && b.embedding && a.embedding.length === b.embedding.length) {
-        const rawCos = cosineSimilarity(a.embedding, b.embedding)
-        semSim = Math.max(0, Math.min(1, (rawCos - 0.64) / 0.24))
-      }
+      const semSim = computeSemanticSimilarity(a.embedding, b.embedding, vecCal)
       const entityScore = shared.length >= 2 ? 0.82 : shared.length === 1 ? 0.62 : 0
       const weight = Math.max(entityScore, semSim >= 0.45 ? Number(semSim.toFixed(2)) : 0)
       if (weight >= 0.54) {

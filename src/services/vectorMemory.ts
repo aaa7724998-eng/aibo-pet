@@ -34,6 +34,70 @@ export function cosineSimilarity(a: number[], b: number[]): number {
   return denom > 0 ? dot / denom : 0
 }
 
+export interface VectorCorpusCalibration {
+  mean: number[]
+  meanNorm: number
+  isAnisotropic: boolean
+  count: number
+}
+
+export function buildVectorCalibration(
+  vectors: Array<number[] | undefined | null>
+): VectorCorpusCalibration | null {
+  let dim = 0
+  const aligned: number[][] = []
+  for (const v of vectors) {
+    if (!Array.isArray(v) || v.length === 0) continue
+    if (dim === 0) dim = v.length
+    if (v.length === dim) aligned.push(v)
+  }
+  if (aligned.length === 0 || dim === 0) return null
+
+  const mean = new Array<number>(dim).fill(0)
+  for (const v of aligned) {
+    for (let i = 0; i < dim; i++) mean[i] += v[i] / aligned.length
+  }
+  let normSq = 0
+  for (let i = 0; i < dim; i++) normSq += mean[i] * mean[i]
+  const meanNorm = Math.sqrt(normSq)
+
+  return {
+    mean,
+    meanNorm,
+    isAnisotropic: aligned.length >= 4 && dim >= 32 && meanNorm >= 0.65,
+    count: aligned.length,
+  }
+}
+
+export function computeSemanticSimilarity(
+  a: number[] | undefined | null,
+  b: number[] | undefined | null,
+  calibration?: VectorCorpusCalibration | null
+): number {
+  if (!a || !b || a.length === 0 || a.length !== b.length) return 0
+  const rawCos = cosineSimilarity(a, b)
+
+  if (calibration?.isAnisotropic && a.length === calibration.mean.length) {
+    if (rawCos >= 0.96) return 1
+    if (rawCos < 0.72) return 0
+    const ca = new Array<number>(a.length)
+    const cb = new Array<number>(b.length)
+    for (let i = 0; i < a.length; i++) {
+      const mu = calibration.mean[i]
+      ca[i] = a[i] - mu
+      cb[i] = b[i] - mu
+    }
+    const centeredCos = cosineSimilarity(ca, cb)
+    return Math.max(0, Math.min(1, (centeredCos - 0.26) / 0.42))
+  }
+
+  if (a.length >= 32) {
+    return Math.max(0, Math.min(1, (rawCos - 0.86) / 0.1))
+  }
+
+  return Math.max(0, Math.min(1, (rawCos - 0.62) / 0.24))
+}
+
 export function canEmbedWithGemini(settings: PetSettings): boolean {
   return settings.geminiApiKey.trim().length > 0
 }

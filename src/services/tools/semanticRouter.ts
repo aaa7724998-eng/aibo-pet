@@ -1,10 +1,15 @@
 import type { PetSettings } from '../../types/pet'
-import { canEmbedWithGemini, cosineSimilarity, embedTextForMemory } from '../vectorMemory'
+import {
+  buildVectorCalibration,
+  canEmbedWithGemini,
+  computeSemanticSimilarity,
+  embedTextForMemory,
+} from '../vectorMemory'
 import { listRegisteredTools } from './builtinTools'
 import type { PetToolDefinition, RoutedToolCandidate } from './types'
 
 const PROTO_CACHE_KEY = 'aibo_pet_tool_proto_vec_v1'
-const SEMANTIC_ROUTE_THRESHOLD = 0.48
+const SEMANTIC_ROUTE_THRESHOLD = 0.52
 const COMBINED_ROUTE_THRESHOLD = 0.45
 
 // In-memory cache of tool prototype 256-dim vectors (signature -> vector)
@@ -108,6 +113,10 @@ export function routeToolsForTurn(params: {
   const clean = userText.trim()
   if (clean.length < 2) return []
 
+  const protoCal =
+    queryVector && queryVector.length > 0
+      ? buildVectorCalibration(Array.from(protoVectors.values()))
+      : null
   const scored: RoutedToolCandidate[] = []
 
   for (const tool of tools) {
@@ -120,15 +129,10 @@ export function routeToolsForTurn(params: {
       lexicalScore = 0.68
     }
 
-    let semanticScore = 0
-    if (queryVector && queryVector.length > 0) {
-      const protoVec = protoVectors.get(toolSignature(tool))
-      if (protoVec && protoVec.length === queryVector.length) {
-        const rawCos = cosineSimilarity(queryVector, protoVec)
-        // Calibrated for gemini-embedding-001 (unrelated hovers ~0.52-0.58)
-        semanticScore = Math.max(0, Math.min(1, (rawCos - 0.63) / 0.23))
-      }
-    }
+    const semanticScore =
+      queryVector && queryVector.length > 0
+        ? computeSemanticSimilarity(queryVector, protoVectors.get(toolSignature(tool)), protoCal)
+        : 0
 
     const baseScore =
       lexicalScore > 0 && semanticScore > 0

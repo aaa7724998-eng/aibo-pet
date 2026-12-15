@@ -14,7 +14,10 @@ const PET_DIRECTED_Q_RE =
   /^(?:那)?(?:你|妳|Aibo|小寵物).{0,26}(?:嗎|呢|什麼|怎麼|哪裡|哪個|誰|幾點|怎樣|願望|指指看|功能)[啊呀呢嗎啦誒欸？?\s]*$|^(?:那|然後|所以)?(?:你|妳|Aibo|小寵物).{0,22}(?:還是|有沒有|會不會|想不想|喜不喜歡|愛不愛|是不是|記不記得|要不要|可不可以)|^(?:那)?(?:你|妳|幫我)?(?:查查|查一下|幫我查|上網查|搜尋|找一下)|(?:感覺|覺得)怎麼樣[啊呀呢嗎？?\s]*$|^(?:又|剛)?(?:給你|幫你|讓你)(?:大?更新|許個願望|看|吃|升級)|(?:要不要|可以|幫我)(?:看看|查查|試試|找找).{0,18}$|^我(?:又|剛)?(?:幫你|給你)?更新了(?:你的(?:自我回憶|記憶|搜尋|功能)|.*(?:查得到|能力))|(?:外面|今天|現在)(?:感覺|天氣|做了)?(?:怎麼樣|什麼|好不好)[啊呀呢嗎？?\s]*$|^(?:在哪裡|怎麼去|帶我去|幫我導航|導航去|導航到)|模型出問題|連不上|當機|報錯|503|429/i
 
 const META_APP_CHATTER_RE =
-  /(?:把|讓|幫|給|將)?(?:你|妳|Aibo)的(?:程式|代碼|程式碼|記憶功能|記憶系統|搜尋功能|自我回憶|功能|系統|設定|模型|版本|bug)|(?:搞壞|弄壞|玩壞|改壞|修好|修復|重寫)(?:了)?(?:你|妳)?的?(?:程式|功能|系統|記憶)?/i
+  /(?:把|讓|幫|給|將)?(?:你|妳|Aibo)的(?:程式|代碼|程式碼|記憶功能|記憶系統|搜尋功能|自我回憶|功能|系統|設定|模型|版本|bug)|(?:搞壞|弄壞|玩壞|改壞|修好|修復|重寫)(?:了)?(?:你|妳)?的?(?:程式|功能|系統|記憶)?|(?:讓|調|改|修|優化).{0,6}(?:你|妳|Aibo)的記憶|累積對話記[錄録]/i
+
+export const TYPO_CORRECTION_RE =
+  /^(?:講錯了?|說錯了?|打錯了?|更正|拍謝|不好意思)[\s，,、]*(?:是|才對)?.{0,10}$/
 
 const EPHEMERAL_LOGISTICS_RE =
   /^(?:(?:就)?快要?睡覺了|準備睡覺了|還沒[\s，,]*再等等|這個時間該睡了|我先去睡|晚點聊|等一下再說|我還在慢慢感受|打字打錯|很早嗎|現在也不早了|又可以.*了嗎?|今天過一半了(?:[\s，,]*(?:明天要上班了?))?|一天(?:又)?快過完了|時間過好快|明天要上班了?|今天要上班[啦啊呀了]?|放兩天假而已[啊呀呢]?|已經放完了[啊呀呢]?|還沒[啊呀]?[\s，,]*上完今天的班才放|快上完班了(?:[\s，,]*終於[啊呀]?)?|明天再上一天就放假[啦啊呀]?|今天好多了[\s，,]*[在再]上.{1,3}天班就可以.*)$/
@@ -70,6 +73,7 @@ export function cleanUtteranceForMemory(raw: string): string {
   let s = raw
     .replace(/\s+/g, ' ')
     .replace(/^[^，,。\s]{1,12}是[你妳]說的[啊呀啦喔]?[\s，,、]+/, '')
+    .replace(/^(?:早安|午安|晚安)[啊呀喔啦]?[\s，,、！!]+/, '')
     .replace(
       /^(?:沒有啊|沒啊|沒有啦|對了|其實|然後|那個|欸|誒|嗯+|哈哈+|喔+|是啊|好啦|就是|好怪喔?|好誇張喔?|真假|真的假的|太扯了?|不會吧|我也不知道[誒欸啊]?|不知道[誒欸啊]?)[\s，,、。！!]+/g,
       ''
@@ -129,6 +133,7 @@ export function evaluateUtteranceSalience(params: {
   if (!raw || TRIVIAL_UTTERANCE_RE.test(raw)) return null
   if (PET_DIRECTED_Q_RE.test(raw)) return null
   if (META_APP_CHATTER_RE.test(raw)) return null
+  if (TYPO_CORRECTION_RE.test(raw)) return null
   if (EPHEMERAL_LOGISTICS_RE.test(raw)) return null
   if (/(?:嗎|呢)[？?\s]*$/.test(raw)) return null
 
@@ -138,7 +143,12 @@ export function evaluateUtteranceSalience(params: {
 
   let cleaned = cleanUtteranceForMemory(raw)
   if (!cleaned || TRIVIAL_UTTERANCE_RE.test(cleaned)) return null
-  if (PET_DIRECTED_Q_RE.test(cleaned) || META_APP_CHATTER_RE.test(cleaned) || EPHEMERAL_LOGISTICS_RE.test(cleaned)) {
+  if (
+    PET_DIRECTED_Q_RE.test(cleaned) ||
+    META_APP_CHATTER_RE.test(cleaned) ||
+    TYPO_CORRECTION_RE.test(cleaned) ||
+    EPHEMERAL_LOGISTICS_RE.test(cleaned)
+  ) {
     return null
   }
   if (isTruncatedFragment(cleaned)) return null

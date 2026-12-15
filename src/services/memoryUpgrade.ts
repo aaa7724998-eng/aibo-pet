@@ -1,5 +1,6 @@
 import type { ChatTurn, MemoryNote, PetAppState } from '../types/pet'
 import { recordDebugEvent } from './debugTrace'
+import { TYPO_CORRECTION_RE } from './mathMemorySalience'
 import { rebuildMemoriesFromTurnsMath } from './mathMemoryEngine'
 import { runLocalGraphConsolidation } from './memoryConsolidation'
 import { getMemorySubject } from './memoryPerspective'
@@ -69,33 +70,51 @@ export function upgradeMemoriesForRuleVersion(params: {
   }
 
   let upgradedCount = 0
-  const postUpgraded = workingMemories.map((m) => {
-    if (m.supersededById || m.source === 'manual' || m.tier === 'core' || getMemorySubject(m) !== 'owner') {
-      return m
+  const postUpgraded: MemoryNote[] = []
+  for (const m of workingMemories) {
+    const isProtected =
+      Boolean(m.supersededById) ||
+      m.source === 'manual' ||
+      m.tier === 'core' ||
+      getMemorySubject(m) !== 'owner'
+    if (isProtected) {
+      postUpgraded.push(m)
+      continue
+    }
+    if (TYPO_CORRECTION_RE.test(m.text.trim())) {
+      upgradedCount++
+      continue
     }
     const hasExplicitDate = EXPLICIT_MD_DATE_RE.test(m.text)
     if (hasExplicitDate) {
       if (m.kind !== 'episode') {
         upgradedCount++
-        return { ...m, kind: 'episode' as const }
+        postUpgraded.push({ ...m, kind: 'episode' as const })
+      } else {
+        postUpgraded.push(m)
       }
-      return m
+      continue
     }
     if (UPGRADE_IDENTITY_ROLE_RE.test(m.text)) {
       if (m.kind !== 'profile' || m.category !== 'identity') {
         upgradedCount++
-        return { ...m, kind: 'profile' as const, category: 'identity' as const }
+        postUpgraded.push({ ...m, kind: 'profile' as const, category: 'identity' as const })
+      } else {
+        postUpgraded.push(m)
       }
-      return m
+      continue
     }
     if (UPGRADE_REMINDER_HABIT_RE.test(m.text)) {
       if (m.kind !== 'profile' || m.category !== 'habit') {
         upgradedCount++
-        return { ...m, kind: 'profile' as const, category: 'habit' as const }
+        postUpgraded.push({ ...m, kind: 'profile' as const, category: 'habit' as const })
+      } else {
+        postUpgraded.push(m)
       }
+      continue
     }
-    return m
-  })
+    postUpgraded.push(m)
+  }
 
   const consolidated = runLocalGraphConsolidation(postUpgraded, nowMs)
 

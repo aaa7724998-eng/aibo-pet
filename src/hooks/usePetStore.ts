@@ -12,6 +12,7 @@ import {
 } from '../services/storage'
 import { upgradeMemoriesForRuleVersion } from '../services/memoryUpgrade'
 import { warmUpToolPrototypes } from '../services/tools/semanticRouter'
+import { canEmbedWithGemini, embedTextForMemory } from '../services/vectorMemory'
 import type { ChatTurn, PetAppState, PetSettings } from '../types/pet'
 import { usePetBackupAndHistory } from './usePetBackupAndHistory'
 import { usePetMemoryActions } from './usePetMemoryActions'
@@ -198,10 +199,33 @@ export function usePetStore() {
 
   useEffect(() => {
     if (!hydratedFromIdb) return
+    let cancelled = false
     const timer = window.setTimeout(() => {
-      void warmUpToolPrototypes(stateRef.current.settings)
+      const settings = stateRef.current.settings
+      void warmUpToolPrototypes(settings)
+      if (!canEmbedWithGemini(settings)) return
+      const missing = stateRef.current.memories
+        .filter((m) => !m.supersededById && (!m.embedding || m.embedding.length === 0))
+        .slice(0, 6)
+      if (missing.length === 0) return
+      void (async () => {
+        for (const mem of missing) {
+          if (cancelled) return
+          const res = await embedTextForMemory(mem.text, settings, 'document')
+          if (!res || cancelled) continue
+          setState((prev) => ({
+            ...prev,
+            memories: prev.memories.map((m) =>
+              m.id === mem.id ? { ...m, embedding: res.vector, embeddingModel: res.model } : m
+            ),
+          }))
+        }
+      })()
     }, 2500)
-    return () => window.clearTimeout(timer)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
   }, [hydratedFromIdb, state.settings.geminiApiKey])
 
   const memoryActions = usePetMemoryActions({

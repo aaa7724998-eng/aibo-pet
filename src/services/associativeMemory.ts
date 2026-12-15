@@ -7,7 +7,7 @@ import type {
   WishItem,
 } from '../types/pet'
 import { formatMemoryForPetPerspective, getMemorySubject } from './memoryPerspective'
-import { cosineSimilarity } from './vectorMemory'
+import { buildVectorCalibration, computeSemanticSimilarity } from './vectorMemory'
 
 export interface CrossModalSources {
   wishlist?: WishItem[]
@@ -251,6 +251,7 @@ export function integrateMemoryIntoGraph(params: {
   const newEntities = enrichedNew.entities ?? []
   const newSubject = getMemorySubject(enrichedNew)
   const updatedExisting = existing.map((m) => ({ ...m, links: m.links ? [...m.links] : undefined }))
+  const vecCal = buildVectorCalibration([enrichedNew.embedding, ...updatedExisting.map((m) => m.embedding)])
 
   for (let i = 0; i < updatedExisting.length; i++) {
     const other = updatedExisting[i]
@@ -259,17 +260,7 @@ export function integrateMemoryIntoGraph(params: {
 
     const otherEntities = getMemoryEntities(other)
     const shared = shareEntityOverlap(newEntities, otherEntities)
-
-    let semSim = 0
-    if (
-      enrichedNew.embedding &&
-      other.embedding &&
-      enrichedNew.embedding.length === other.embedding.length
-    ) {
-      const rawCos = cosineSimilarity(enrichedNew.embedding, other.embedding)
-      // Calibrated for 256-dim gemini-embedding-001
-      semSim = Math.max(0, Math.min(1, (rawCos - 0.64) / 0.24))
-    }
+    const semSim = computeSemanticSimilarity(enrichedNew.embedding, other.embedding, vecCal)
 
     // Check explicit supersedes match
     const matchesSupersedes = Boolean(
@@ -496,6 +487,7 @@ export function runAssociativeSpread(params: {
     }
     for (const d of (crossModal.diary ?? []).slice(0, 10)) {
       if (nowMs - d.createdAt > CROSS_MODAL_DIARY_WINDOW_MS) continue
+      if (d.generatedBy === 'fallback' || /^今天跟他聊到「/.test(d.content)) continue
       const shared = shareEntityOverlap(activeEntities, extractEntitiesLocal(d.content, 5))
       if (shared.length > 0) {
         const snippet = d.content.replace(/\s+/g, ' ').slice(0, 26)
@@ -576,7 +568,8 @@ function weaveAssociativeHints(params: {
       ? `從「${viaText}」${relWord}：${primaryText}`
       : `順著聊到這裡，你剛好聯想到：${primaryText}`
     const extra = crossModalHits[0] ? `（而且${crossModalHits[0].label}）` : ''
-    hints.push(`${base}${extra}`.slice(0, 88))
+    const combined = `${base}${extra}`
+    hints.push(combined.length <= 88 ? combined : base.slice(0, 88))
   } else if (crossModalHits.length > 0) {
     hints.push(`聊到這個，你剛好想到${crossModalHits[0].label}`.slice(0, 72))
   }

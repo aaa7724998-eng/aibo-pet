@@ -14,7 +14,7 @@ import {
 } from './mathMemorySalience'
 import { getMemorySubject } from './memoryPerspective'
 import { bigramCosineSimilarity, clamp, computeStabilityDays } from './textSimilarity'
-import { cosineSimilarity } from './vectorMemory'
+import { buildVectorCalibration, computeSemanticSimilarity } from './vectorMemory'
 
 export {
   anchorRelativeDateInMemory,
@@ -48,6 +48,7 @@ export function linkMathMemoryGraph(memories: MemoryNote[], nowMs = Date.now()):
         }
   )
 
+  const vecCal = buildVectorCalibration(cloned.map((m) => m.embedding))
   for (let i = 0; i < cloned.length; i++) {
     const a = cloned[i]
     if (a.supersededById || getMemorySubject(a) !== 'owner') continue
@@ -60,13 +61,10 @@ export function linkMathMemoryGraph(memories: MemoryNote[], nowMs = Date.now()):
       const entsB = b.entities ?? []
       const tB = b.lastSeenAt ?? b.createdAt
 
-      let vecSim = 0
-      if (a.embedding && b.embedding && a.embedding.length === b.embedding.length) {
-        const rawCos = cosineSimilarity(a.embedding, b.embedding)
-        vecSim = clamp((rawCos - 0.62) / 0.26, 0, 1)
-      } else {
-        vecSim = bigramCosineSimilarity(a.text, b.text)
-      }
+      const vecSim =
+        a.embedding?.length && b.embedding?.length
+          ? computeSemanticSimilarity(a.embedding, b.embedding, vecCal)
+          : bigramCosineSimilarity(a.text, b.text)
 
       const shared = entsA.filter((ea) =>
         entsB.some(
@@ -92,7 +90,7 @@ export function linkMathMemoryGraph(memories: MemoryNote[], nowMs = Date.now()):
           0.95
         ).toFixed(2)
       )
-      const hasSemanticBridge = vecSim >= 0.25 || shared.length > 0
+      const hasSemanticBridge = vecSim >= 0.42 || shared.length > 0
       const hasSessionBridge = dt <= 45 * 60_000 || (sameCategory && dt <= 24 * 3_600_000)
       if (weight >= 0.4 && (hasSemanticBridge || hasSessionBridge)) {
         const note = shared[0]
@@ -165,6 +163,7 @@ export function ingestTurnMathMemory(params: {
   let bestVecSim = 0
 
   const candHasDate = DATED_MEMORY_RE.test(cand.text)
+  const vecCal = queryVector ? buildVectorCalibration(existingMemories.map((m) => m.embedding)) : null
 
   for (let i = 0; i < existingMemories.length; i++) {
     const m = existingMemories[i]
@@ -190,11 +189,7 @@ export function ingestTurnMathMemory(params: {
             ? 0.2
             : 0
 
-    let vecSim = 0
-    if (queryVector && m.embedding && m.embedding.length === queryVector.length) {
-      const rawCos = cosineSimilarity(queryVector, m.embedding)
-      vecSim = clamp((rawCos - 0.6) / 0.28, 0, 1)
-    }
+    const vecSim = queryVector ? computeSemanticSimilarity(queryVector, m.embedding, vecCal) : 0
 
     if (crossTemporalMismatch && bgSim < 0.48 && vecSim < 0.78) continue
     const effectiveEntBoost = crossTemporalMismatch ? 0 : entBoost
@@ -257,7 +252,10 @@ export function ingestTurnMathMemory(params: {
       stabilityDays: nextStability,
       lastSeenAt: nowMs,
       salience: Math.max(target.salience ?? 0.6, cand.salience),
-      embedding: updateCentroid(target.embedding, queryVector, target.reinforcements ?? 1),
+      embedding:
+        target.embedding?.length && bestVecSim < 0.72
+          ? target.embedding
+          : updateCentroid(target.embedding, queryVector, target.reinforcements ?? 1),
       embeddingModel: target.embeddingModel ?? embeddingModel,
       openLoopDueAt: cand.openLoopDueAt ?? target.openLoopDueAt,
     }

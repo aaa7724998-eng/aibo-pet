@@ -108,6 +108,15 @@ const FILLER_BIGRAMS = new Set([
   '下次',
   '每次',
   '起去',
+  '早安',
+  '午安',
+  '晚安',
+  '哈囉',
+  '謝謝',
+  '掰掰',
+  '拜拜',
+  '沒事',
+  '沒關係',
 ])
 
 const BOUNDARY_NOISE_CHAR_RE =

@@ -1,5 +1,5 @@
 import type { DiaryEntry, MemoryCategory, MemoryNote } from '../types/pet'
-import { cosineSimilarity } from './vectorMemory'
+import { buildVectorCalibration, computeSemanticSimilarity } from './vectorMemory'
 
 export const MEMORY_CATEGORY_META: Record<
   MemoryCategory,
@@ -139,15 +139,11 @@ export function isDuplicateMemory(
 ): boolean {
   const norm = candidate.replace(/\s+/g, '').toLowerCase()
   if (norm.length < 3) return true
+  const vecCal = candidateEmbedding ? buildVectorCalibration(existing.map((m) => m.embedding)) : null
   return existing.some((m) => {
     const old = m.text.replace(/\s+/g, '').toLowerCase()
     if (old === norm || old.includes(norm) || norm.includes(old)) return true
-    if (
-      candidateEmbedding &&
-      m.embedding &&
-      m.embedding.length === candidateEmbedding.length &&
-      cosineSimilarity(candidateEmbedding, m.embedding) >= 0.86
-    ) {
+    if (candidateEmbedding && computeSemanticSimilarity(candidateEmbedding, m.embedding, vecCal) >= 0.82) {
       return true
     }
     return false

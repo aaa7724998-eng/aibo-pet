@@ -19,7 +19,7 @@ import {
   type TurnResonanceResult,
 } from './resonanceEncoding'
 import { clamp } from './textSimilarity'
-import { cosineSimilarity } from './vectorMemory'
+import { buildVectorCalibration, computeSemanticSimilarity } from './vectorMemory'
 
 export {
   ATOM_REFRACTORY_MS,
@@ -215,15 +215,12 @@ export function resonateWithTurn(params: {
   const instantForm = encodeTextDynamicForm(userText, nowMs)
   const turnForm = blendEmaForm(state.resonance?.emaForm, instantForm, 0.65)
   const atoms = buildResonanceField(state, nowMs)
+  const vecCal = buildVectorCalibration(atoms.map((a) => a.embedding))
 
   const scored: ScoredResonanceAtom[] = atoms.map((atom) => {
     const rawFormCos = computeFormCosine(turnForm, atom.form)
     const formScore = Math.max(0, rawFormCos)
-    let semanticScore = 0
-    if (queryVector && atom.embedding && atom.embedding.length === queryVector.length) {
-      const rawCos = cosineSimilarity(queryVector, atom.embedding)
-      semanticScore = Math.max(0, Math.min(1, (rawCos - 0.62) / 0.24))
-    }
+    const semanticScore = queryVector ? computeSemanticSimilarity(queryVector, atom.embedding, vecCal) : 0
     const noveltyFactor = atom.inRefractory ? 0.35 : 1
     const combined =
       (semanticScore > 0
