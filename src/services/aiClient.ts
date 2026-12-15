@@ -29,6 +29,7 @@ export interface GeneratePetReplyOptions {
   searchFact?: string
   turns: ChatTurn[]
   signal?: AbortSignal
+  timeoutMs?: number
 }
 
 export interface GeneratePetReplyResult {
@@ -48,6 +49,7 @@ export interface SimpleTextCallOptions {
   isBackground?: boolean
   responseMimeType?: 'application/json'
   signal?: AbortSignal
+  timeoutMs?: number
 }
 
 export interface TurnMessage {
@@ -61,6 +63,43 @@ class HttpStatusError extends Error {
   constructor(status: number, message: string) {
     super(message)
     this.status = status
+  }
+}
+
+export const DEFAULT_CHAT_TIMEOUT_MS = 18_000
+export const DEFAULT_LIGHTWEIGHT_TIMEOUT_MS = 15_000
+
+export class RequestTimeoutError extends Error {
+  readonly timeoutMs: number
+  constructor(timeoutMs: number) {
+    super('回覆逾時了，剛剛連線好像卡住，再傳一次看看喔。')
+    this.name = 'RequestTimeoutError'
+    this.timeoutMs = timeoutMs
+  }
+}
+
+function createTimedSignal(
+  timeoutMs: number,
+  externalSignal?: AbortSignal
+): { signal: AbortSignal; didTimeout: () => boolean; cleanup: () => void } {
+  const ctrl = new AbortController()
+  let timedOut = false
+  const timer = globalThis.setTimeout(() => {
+    timedOut = true
+    ctrl.abort()
+  }, timeoutMs)
+  const onExtAbort = () => ctrl.abort()
+  if (externalSignal) {
+    if (externalSignal.aborted) ctrl.abort()
+    else externalSignal.addEventListener('abort', onExtAbort, { once: true })
+  }
+  return {
+    signal: ctrl.signal,
+    didTimeout: () => timedOut,
+    cleanup: () => {
+      globalThis.clearTimeout(timer)
+      externalSignal?.removeEventListener('abort', onExtAbort)
+    },
   }
 }
 
@@ -279,10 +318,13 @@ async function callGeminiSingle(params: {
   responseMimeType?: 'application/json'
   isBackground?: boolean
   signal?: AbortSignal
+  timeoutMs?: number
 }): Promise<string> {
   const endpoint = `${GEMINI_BASE_URL}/v1beta/models/${encodeURIComponent(
     params.model
   )}:generateContent?key=${encodeURIComponent(params.apiKey.trim())}`
+  const effectiveMs = params.timeoutMs ?? DEFAULT_CHAT_TIMEOUT_MS
+  const timed = createTimedSignal(effectiveMs, params.signal)
 
   const doPost = (forceInlineSystem: boolean, disableThinkingConfig: boolean) =>
     fetch(endpoint, {
@@ -300,24 +342,28 @@ async function callGeminiSingle(params: {
           disableThinkingConfig,
         })
       ),
-      signal: params.signal,
+      signal: timed.signal,
     })
 
-  let res = await doPost(false, false)
-
-  // Graceful retry if a custom/older model rejects thinkingConfig or systemInstruction
-  if (!res.ok && res.status === 400) {
-    res = await doPost(false, true)
+  let json: {
+    candidates?: Array<{ content?: { parts?: Array<Record<string, unknown>> } }>
+    usageMetadata?: Record<string, unknown>
   }
-  if (!res.ok && res.status === 400 && !params.model.toLowerCase().includes('gemma')) {
-    res = await doPost(true, true)
+  try {
+    let res = await doPost(false, false)
+    if (!res.ok && res.status === 400) res = await doPost(false, true)
+    if (!res.ok && res.status === 400 && !params.model.toLowerCase().includes('gemma')) {
+      res = await doPost(true, true)
+    }
+    if (!res.ok) throw new HttpStatusError(res.status, await parseHttpError(res))
+    json = (await res.json()) as typeof json
+  } catch (err) {
+    if (timed.didTimeout()) throw new RequestTimeoutError(effectiveMs)
+    throw err
+  } finally {
+    timed.cleanup()
   }
 
-  if (!res.ok) {
-    throw new HttpStatusError(res.status, await parseHttpError(res))
-  }
-
-  const json = await res.json()
   const um = json?.usageMetadata
   const usage: TokenUsage | null =
     um && typeof um === 'object'
@@ -331,19 +377,13 @@ async function callGeminiSingle(params: {
         }
       : null
 
-  recordApiUsage({
-    provider: 'gemini',
-    model: params.model,
-    usage,
-    isBackground: params.isBackground,
-  })
+  recordApiUsage({ provider: 'gemini', model: params.model, usage, isBackground: params.isBackground })
 
   const parts = json?.candidates?.[0]?.content?.parts
   if (!Array.isArray(parts)) return ''
-
   return parts
-    .filter((p: Record<string, unknown>) => typeof p?.text === 'string' && p.thought !== true)
-    .map((p: Record<string, unknown>) => String(p.text))
+    .filter((p) => typeof p?.text === 'string' && p.thought !== true)
+    .map((p) => String(p.text))
     .join('')
     .trim()
 }
@@ -358,9 +398,12 @@ async function callOpenAiCompatible(params: {
   maxOutputTokens: number
   isBackground?: boolean
   signal?: AbortSignal
+  timeoutMs?: number
 }): Promise<string> {
   const cleanBase = params.baseUrl.trim().replace(/\/+$/, '') || 'https://api.deepseek.com/v1'
   const endpoint = `${cleanBase}/chat/completions`
+  const effectiveMs = params.timeoutMs ?? DEFAULT_CHAT_TIMEOUT_MS
+  const timed = createTimedSignal(effectiveMs, params.signal)
 
   const messages: Array<Record<string, unknown>> = []
   if (params.systemPrompt.trim()) {
@@ -382,26 +425,34 @@ async function callOpenAiCompatible(params: {
     }
   }
 
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${params.apiKey.trim()}`,
-    },
-    body: JSON.stringify({
-      model: params.model,
-      messages,
-      temperature: params.temperature,
-      max_tokens: params.maxOutputTokens,
-    }),
-    signal: params.signal,
-  })
-
-  if (!res.ok) {
-    throw new HttpStatusError(res.status, await parseHttpError(res))
+  let json: {
+    choices?: Array<{ message?: { content?: string } }>
+    usage?: Record<string, unknown>
+  }
+  try {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${params.apiKey.trim()}`,
+      },
+      body: JSON.stringify({
+        model: params.model,
+        messages,
+        temperature: params.temperature,
+        max_tokens: params.maxOutputTokens,
+      }),
+      signal: timed.signal,
+    })
+    if (!res.ok) throw new HttpStatusError(res.status, await parseHttpError(res))
+    json = (await res.json()) as typeof json
+  } catch (err) {
+    if (timed.didTimeout()) throw new RequestTimeoutError(effectiveMs)
+    throw err
+  } finally {
+    timed.cleanup()
   }
 
-  const json = await res.json()
   const u = json?.usage
   recordApiUsage({
     provider: 'openai_compat',
@@ -475,14 +526,13 @@ function generateDemoPetReply(pet: PetProfile, turns: ChatTurn[]): string[] {
 export async function generatePetReply(options: GeneratePetReplyOptions): Promise<GeneratePetReplyResult> {
   const {
     settings, pet, memories, coreMemories, recalledMemories, wovenMemoryHints, likedVoicePairs,
-    userStyleHint, weatherHint, sleepHint, extraContext, subconsciousNote, searchFact, turns, signal,
+    userStyleHint, weatherHint, sleepHint, extraContext, subconsciousNote, searchFact, turns,
+    signal, timeoutMs = DEFAULT_CHAT_TIMEOUT_MS,
   } = options
 
   if (!hasConfiguredKey(settings)) {
     await new Promise((r) => setTimeout(r, 420))
-    if (subconsciousNote?.trim()) {
-      return { bubbles: ['好喔，幫你處理好了', '有需要再叫我'], modelUsed: 'demo' }
-    }
+    if (subconsciousNote?.trim()) return { bubbles: ['好喔，幫你處理好了', '有需要再叫我'], modelUsed: 'demo' }
     return { bubbles: generateDemoPetReply(pet, turns), modelUsed: 'demo' }
   }
 
@@ -499,13 +549,12 @@ export async function generatePetReply(options: GeneratePetReplyOptions): Promis
   if (settings.provider === 'gemini') {
     const chain = getGeminiFallbackChain(primaryModel, settings.autoFallbackOn429)
     let lastError: unknown = null
-
     for (let i = 0; i < chain.length; i++) {
       const candidateModel = chain[i]
       try {
         const raw = await callGeminiSingle({
           apiKey: settings.geminiApiKey, model: candidateModel, systemPrompt: built.prompt,
-          history, temperature: settings.temperature, maxOutputTokens: 320, signal,
+          history, temperature: settings.temperature, maxOutputTokens: 320, signal, timeoutMs,
         })
         const bubbles = parsePetReply(raw)
         return {
@@ -518,16 +567,13 @@ export async function generatePetReply(options: GeneratePetReplyOptions): Promis
       } catch (err) {
         lastError = err
         const isRetryable =
-          err instanceof HttpStatusError &&
-          (err.status === 429 || err.status === 503 || err.status === 500 || err.status === 502 || err.status === 504)
+          err instanceof RequestTimeoutError ||
+          (err instanceof HttpStatusError && [429, 503, 500, 502, 504].includes(err.status))
         recordDebugEvent({
-          kind: 'llm_fallback',
-          at: Date.now(),
-          scope: 'chat',
-          fromModel: candidateModel,
+          kind: 'llm_fallback', at: Date.now(), scope: 'chat', fromModel: candidateModel,
           toModel: isRetryable && i < chain.length - 1 ? chain[i + 1] : undefined,
           status: err instanceof HttpStatusError ? err.status : undefined,
-          error: err instanceof Error ? err.message : String(err),
+          error: err instanceof RequestTimeoutError ? `timeout_${err.timeoutMs}ms` : err instanceof Error ? err.message : String(err),
         })
         if (!isRetryable || i === chain.length - 1) throw err
       }
@@ -537,15 +583,10 @@ export async function generatePetReply(options: GeneratePetReplyOptions): Promis
 
   const raw = await callOpenAiCompatible({
     baseUrl: settings.compatBaseUrl, apiKey: settings.compatApiKey, model: primaryModel,
-    systemPrompt: built.prompt, history, temperature: settings.temperature, maxOutputTokens: 320, signal,
+    systemPrompt: built.prompt, history, temperature: settings.temperature, maxOutputTokens: 320, signal, timeoutMs,
   })
   const bubbles = parsePetReply(raw)
-  return {
-    bubbles: bubbles.length > 0 ? bubbles : ['……嗯？'],
-    modelUsed: primaryModel,
-    systemPromptUsed: built.prompt,
-    promptShed: built.shed,
-  }
+  return { bubbles: bubbles.length > 0 ? bubbles : ['……嗯？'], modelUsed: primaryModel, systemPromptUsed: built.prompt, promptShed: built.shed }
 }
 
 export async function callLightweightText(
@@ -554,6 +595,7 @@ export async function callLightweightText(
   const {
     settings, systemPrompt, userPrompt, temperature = 0.2, maxOutputTokens = 220,
     isBackground = true, responseMimeType, usePrimaryModel = false, signal,
+    timeoutMs = DEFAULT_LIGHTWEIGHT_TIMEOUT_MS,
   } = options
   if (!hasConfiguredKey(settings)) return ''
 
@@ -564,26 +606,23 @@ export async function callLightweightText(
     const chain = usePrimaryModel
       ? getGeminiFallbackChain(primaryModel, settings.autoFallbackOn429)
       : getGeminiBackgroundChain(primaryModel, settings.autoFallbackOn429)
-
     let lastError: unknown = null
     for (let i = 0; i < chain.length; i++) {
       try {
         return await callGeminiSingle({
           apiKey: settings.geminiApiKey, model: chain[i], systemPrompt, history,
-          temperature, maxOutputTokens, responseMimeType, isBackground, signal,
+          temperature, maxOutputTokens, responseMimeType, isBackground, signal, timeoutMs,
         })
       } catch (err) {
         lastError = err
         const isRetryable =
-          err instanceof HttpStatusError && [429, 503, 500, 502, 504, 404, 400].includes(err.status)
+          err instanceof RequestTimeoutError ||
+          (err instanceof HttpStatusError && [429, 503, 500, 502, 504, 404, 400].includes(err.status))
         recordDebugEvent({
-          kind: 'llm_fallback',
-          at: Date.now(),
-          scope: 'lightweight',
-          fromModel: chain[i],
+          kind: 'llm_fallback', at: Date.now(), scope: 'lightweight', fromModel: chain[i],
           toModel: isRetryable && i < chain.length - 1 ? chain[i + 1] : undefined,
           status: err instanceof HttpStatusError ? err.status : undefined,
-          error: err instanceof Error ? err.message : String(err),
+          error: err instanceof RequestTimeoutError ? `timeout_${err.timeoutMs}ms` : err instanceof Error ? err.message : String(err),
         })
         if (!isRetryable || i === chain.length - 1) throw err
       }
@@ -592,7 +631,7 @@ export async function callLightweightText(
   }
   return callOpenAiCompatible({
     baseUrl: settings.compatBaseUrl, apiKey: settings.compatApiKey, model: primaryModel,
-    systemPrompt, history, temperature, maxOutputTokens, isBackground, signal,
+    systemPrompt, history, temperature, maxOutputTokens, isBackground, signal, timeoutMs,
   })
 }
 
