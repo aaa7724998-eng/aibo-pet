@@ -1,8 +1,8 @@
 import type { ChatTurn } from '../../types/pet'
 import { uid } from '../../utils/id'
 import { extractSearchSubject, runSearchSidecarDetailed } from '../searchSidecar'
-import { formatSleepDuration } from '../sleepService'
 import { fetchLiveWeather } from '../weatherService'
+import { executeLifeHistoryQuery } from './lifeHistoryHelper'
 import {
   DIRECT_NAV_RE,
   findNearbyAndNavigateTool,
@@ -357,23 +357,24 @@ const BUILTIN_TOOLS: PetToolDefinition[] = [
     id: 'query_life_history',
     title: '回顧生活與手帳紀錄',
     description:
-      '查詢使用者的睡眠趨勢、今日喝水與專注進度、過去的小手帳日記或外出明信片紀錄。',
+      '查詢使用者的睡眠趨勢、今日喝水與專注進度、過去的小手帳日記、外出明信片或早期歸檔對話紀錄。',
     triggerPhrases: [
       '我這週睡得怎麼樣',
       '我今天喝了多少水專注多久',
       '你之前手帳寫了什麼',
       '我們上次去哪裡散步拍明信片',
+      '我們以前剛認識的時候聊過什麼',
     ],
     lexicalTrigger:
-      /(?:我|今天|這週|最近).*(?:睡得怎麼樣|睡了多久|睡眠紀錄|喝了多少水|喝水進度|專注多久|幾顆番茄)|(?:之前|上次|昨天).*(?:手帳|日記|明信片|去哪裡散步|寫了什麼)/i,
+      /(?:我|今天|這週|最近).*(?:睡得怎麼樣|睡了多久|睡眠紀錄|喝了多少水|喝水進度|專注多久|幾顆番茄)|(?:之前|上次|昨天).*(?:手帳|日記|明信片|去哪裡散步|寫了什麼)|(?:以前|之前|剛認識|過去).*(?:聊過什麼|聊天紀錄|對話紀錄|說過什麼)/i,
     permission: 'silent',
     parameters: {
       type: 'object',
       properties: {
         domain: {
           type: 'string',
-          description: '查詢範圍：sleep / care / diary / outing / all',
-          enum: ['sleep', 'care', 'diary', 'outing', 'all'],
+          description: '查詢範圍：sleep / care / diary / outing / archive / all',
+          enum: ['sleep', 'care', 'diary', 'outing', 'archive', 'all'],
         },
       },
     },
@@ -382,63 +383,12 @@ const BUILTIN_TOOLS: PetToolDefinition[] = [
       if (/喝了多少水|喝水進度|專注多久|幾顆番茄/.test(text)) return { domain: 'care' }
       if (/手帳|日記/.test(text) && /之前|上次|昨天|最近|寫了/.test(text)) return { domain: 'diary' }
       if (/明信片|上次去哪|去過哪/.test(text)) return { domain: 'outing' }
+      if (/(?:以前|之前|剛認識|過去).*(?:聊過什麼|聊天紀錄|對話紀錄|說過什麼)/.test(text)) {
+        return { domain: 'archive' }
+      }
       return null
     },
-    execute: async (args, ctx): Promise<ToolExecutionResult> => {
-      const domain = typeof args.domain === 'string' ? args.domain : 'all'
-      const parts: string[] = []
-
-      if (domain === 'sleep' || domain === 'all') {
-        const recent = ctx.state.sleep.sessions.slice(0, 5)
-        if (recent.length > 0) {
-          const avgMin = Math.round(
-            recent.reduce((s, r) => s + r.durationMin, 0) / recent.length
-          )
-          const last = recent[0]
-          parts.push(
-            `最近 ${recent.length} 晚平均睡 ${formatSleepDuration(avgMin)}，上次睡了 ${formatSleepDuration(last.durationMin)}（${last.score}分）`
-          )
-        } else {
-          parts.push('目前還沒有記錄到睡眠紀錄')
-        }
-      }
-
-      if (domain === 'care' || domain === 'all') {
-        parts.push(
-          `今天喝了 ${ctx.state.hydration.todayMl}/${ctx.state.hydration.goalMl}ml，專注了 ${ctx.state.pomodoro.todaySessions} 次共 ${ctx.state.pomodoro.todayMinutes} 分鐘`
-        )
-      }
-
-      if (domain === 'diary' || domain === 'all') {
-        const latest = ctx.state.diary[0]
-        if (latest) {
-          parts.push(
-            `最近一篇手帳（${latest.dateKey ?? '前幾天'}）寫了：${latest.content.slice(0, 48)}`
-          )
-        }
-      }
-
-      if (domain === 'outing' || domain === 'all') {
-        const cards = ctx.state.outing.postcards.slice(0, 3)
-        if (cards.length > 0) {
-          parts.push(`最近去過：${cards.map((c) => c.placeLabel).join('、')}`)
-        }
-      }
-
-      const joined = parts.join('；').slice(0, 120)
-      if (!joined) return { ok: false, sensorySnippet: '' }
-      return {
-        ok: true,
-        sensorySnippet: `你剛翻了一下小本本想起：${joined.slice(0, 72)}`,
-        chip: {
-          id: uid('chip'),
-          toolId: 'query_life_history',
-          icon: '📔',
-          label: '翻了翻小本本紀錄',
-          detail: joined,
-        },
-      }
-    },
+    execute: async (args, ctx) => executeLifeHistoryQuery(args, ctx),
   },
   {
     id: 'set_reminder_loop',

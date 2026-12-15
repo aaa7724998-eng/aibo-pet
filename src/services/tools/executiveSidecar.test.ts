@@ -306,4 +306,32 @@ describe('Semantic Tool Router + Subconscious Executive Sidecar', () => {
     expect(casualWeather.ranTools).toEqual([])
     expect(routeToolsForTurn({ userText: '今天天氣真好' })).toEqual([])
   })
+
+  it('routes past chat queries to query_life_history archive domain and surfaces chatArchives digest', async () => {
+    const state = createInitialPetState(NOW)
+    state.chatArchives = [
+      {
+        id: 'arch-past',
+        createdAt: NOW - 7 * 86_400_000,
+        fromTs: NOW - 14 * 86_400_000,
+        toTs: NOW - 8 * 86_400_000,
+        turnCount: 42,
+        topics: ['黑巧克力', '北港', '備勤'],
+        summary: '12/1～12/7 共 42 則對話，聊到了 黑巧克力、北港、備勤',
+        starredQuotes: ['你要黑巧克力的，越苦越好'],
+      },
+    ]
+
+    const res = await runExecutiveSidecar({
+      state,
+      userText: '我們剛認識的時候以前聊過什麼',
+      nowMs: NOW,
+      handlers: {},
+      skipRemotePlanner: true,
+    })
+
+    expect(res.ranTools).toEqual(['query_life_history'])
+    expect(res.sensoryNote).toContain('12/1～12/7')
+    expect(res.chips[0]?.label).toContain('以前聊過的紀錄')
+  })
 })

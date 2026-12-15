@@ -162,3 +162,44 @@ export function archiveOlderTurns(params: {
     extractedMemoriesCount,
   }
 }
+
+export function findRelevantArchives(
+  archives: ChatArchiveDigest[] | undefined,
+  queryText: string,
+  activeEntities: string[] = [],
+  limit = 2
+): ChatArchiveDigest[] {
+  if (!archives || archives.length === 0 || limit <= 0) return []
+  const queryEnts = queryText.trim() ? extractEntitiesLocal(queryText, 5) : []
+  const wanted = Array.from(
+    new Set([...activeEntities, ...queryEnts].map((s) => s.trim().toLowerCase()).filter(Boolean))
+  )
+
+  if (wanted.length > 0) {
+    const scored = archives
+      .map((a) => {
+        let score = 0
+        const topicsLower = a.topics.map((t) => t.toLowerCase())
+        const summaryLower = a.summary.toLowerCase()
+        const quotesLower = a.starredQuotes.map((q) => q.toLowerCase())
+        for (const w of wanted) {
+          if (topicsLower.some((t) => t === w || t.includes(w) || (w.length >= 2 && w.includes(t)))) {
+            score += 2
+          } else if (summaryLower.includes(w) || quotesLower.some((q) => q.includes(w))) {
+            score += 1
+          }
+        }
+        return { a, score }
+      })
+      .filter((x) => x.score > 0)
+      .sort((x, y) => y.score - x.score || y.a.toTs - x.a.toTs)
+      .slice(0, limit)
+      .map((x) => x.a)
+    if (scored.length > 0) return scored
+  }
+
+  if (/以前|之前|剛認識|過去|歸檔|早期/.test(queryText)) {
+    return [...archives].sort((a, b) => b.toTs - a.toTs).slice(0, limit)
+  }
+  return []
+}

@@ -1,11 +1,7 @@
 import type {
-  DiaryEntry,
-  MemoryLink,
-  MemoryNote,
-  MemoryRelationKind,
-  PostcardItem,
-  WishItem,
+  ChatArchiveDigest, DiaryEntry, MemoryLink, MemoryNote, MemoryRelationKind, PostcardItem, WishItem,
 } from '../types/pet'
+import { findRelevantArchives } from './chatArchive'
 import { formatMemoryForPetPerspective, getMemorySubject } from './memoryPerspective'
 import { buildVectorCalibration, computeSemanticSimilarity } from './vectorMemory'
 
@@ -13,10 +9,11 @@ export interface CrossModalSources {
   wishlist?: WishItem[]
   diary?: DiaryEntry[]
   postcards?: PostcardItem[]
+  archives?: ChatArchiveDigest[]
 }
 
 export interface CrossModalHit {
-  kind: 'wish' | 'diary' | 'postcard'
+  kind: 'wish' | 'diary' | 'postcard' | 'archive'
   id: string
   label: string
   score: number
@@ -510,6 +507,9 @@ export function runAssociativeSpread(params: {
           score: 0.44 + shared.length * 0.14,
         })
       }
+    }
+    for (const a of findRelevantArchives(crossModal.archives, '', activeEntities, 1)) {
+      crossModalHits.push({ kind: 'archive', id: a.id, label: `以前聊過的紀錄「${a.summary.slice(0, 32)}…」`, score: 0.4 })
     }
   }
   crossModalHits.sort((a, b) => b.score - a.score)

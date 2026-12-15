@@ -54,7 +54,7 @@ export async function prepareTurnContext(params: {
     crossModal: {
       wishlist: snap.wishlist,
       diary: snap.diary,
-      postcards: snap.outing.postcards,
+      postcards: snap.outing.postcards, archives: snap.chatArchives,
     },
     nowMs: now,
     coreLimit: 3,
