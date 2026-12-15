@@ -10,7 +10,7 @@ import { exportBackupNativeOrWeb } from '../services/backgroundBridge'
 import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
 import { recordDebugEvent } from '../services/debugTrace'
 import { rebuildMemoriesFromTurnsMath } from '../services/mathMemoryEngine'
-import { runSleepConsolidation } from '../services/memoryConsolidation'
+import { runSleepConsolidation, shouldRunSleepConsolidation } from '../services/memoryConsolidation'
 import { inferMemoryCategory, isDuplicateMemory } from '../services/memoryObserver'
 import { hapticLight, hapticSuccess } from '../services/nativeBridge'
 import { rebuildPetMemoriesFromTurnsMath } from '../services/petSelfEngine'
@@ -115,14 +115,15 @@ export function usePetMemoryActions({
   )
 
   const handleConsolidateMemories = useCallback(
-    async (force = false) => {
+    async (
+      force = false,
+      trigger: 'auto_daily' | 'sleep' | 'manual' = force ? 'manual' : 'sleep'
+    ) => {
       if (isConsolidatingMemories) return
+      if (!force && !shouldRunSleepConsolidation(stateRef.current)) return
       setIsConsolidatingMemories(true)
       try {
-        const res = await runSleepConsolidation({
-          state: stateRef.current,
-          force,
-        })
+        const res = await runSleepConsolidation({ state: stateRef.current, force, trigger })
         setState((prev) => ({
           ...prev,
           memories: res.memories,
@@ -130,14 +131,11 @@ export function usePetMemoryActions({
         }))
         if (force) {
           const bits: string[] = []
+          if (res.refinedCount > 0) bits.push(`精煉 ${res.refinedCount} 條記憶`)
           if (res.newLinksAdded > 0) bits.push(`新增 ${res.newLinksAdded} 條聯想連結`)
           if (res.supersededCount > 0) bits.push(`歸檔 ${res.supersededCount} 條舊狀態`)
           if (res.resolvedExpiredLoops > 0) bits.push(`結案 ${res.resolvedExpiredLoops} 個過期懸念`)
-          showToast(
-            bits.length > 0
-              ? `🕸️ 海馬迴整理完成：${bits.join('、')}`
-              : '🕸️ 海馬迴連結都已經是最整齊的狀態囉！'
-          )
+          showToast(bits.length > 0 ? `🕸️ 海馬迴整理完成：${bits.join('、')}` : '🕸️ 海馬迴連結都已經是最整齊的狀態囉！')
         }
       } finally {
         setIsConsolidatingMemories(false)
@@ -389,7 +387,8 @@ export function usePetMemoryActions({
           pet: { ...currentSnap.pet, ownerName: detectedOwnerName },
         },
         force: true,
-        skipRemoteLlm: true,
+        skipRemoteLlm: false,
+        trigger: 'manual',
       })
 
       setState((prev) => ({
@@ -407,6 +406,7 @@ export function usePetMemoryActions({
 
       const bits: string[] = []
       if (addedCount > 0) bits.push(`補記了 ${addedCount} 件小事`)
+      if (consRes.refinedCount > 0) bits.push(`精煉了 ${consRes.refinedCount} 條記憶`)
       if (consRes.supersededCount > 0) bits.push(`收好了 ${consRes.supersededCount} 條舊紀錄`)
       if (consRes.resolvedExpiredLoops > 0) bits.push(`劃掉了 ${consRes.resolvedExpiredLoops} 件過期提醒`)
       if (bits.length === 0 && consRes.newLinksAdded > 0) {

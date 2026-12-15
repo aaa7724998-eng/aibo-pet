@@ -90,6 +90,17 @@ export type DebugEvent =
       upgradedCount: number
       totalAfter: number
     }
+  | {
+      kind: 'memory_consolidation'
+      at: number
+      trigger: 'auto_daily' | 'sleep' | 'manual'
+      usedLlm: boolean
+      refinedCount: number
+      newLinksAdded: number
+      supersededCount: number
+      resolvedExpiredLoops: number
+      error?: string
+    }
 
 export interface BackupDebugEnvelope {
   meta: {

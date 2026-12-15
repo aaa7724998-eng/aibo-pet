@@ -10,6 +10,7 @@ import {
   loadPetStateWithMetaAsync,
   savePetStateAsync,
 } from '../services/storage'
+import { shouldRunSleepConsolidation } from '../services/memoryConsolidation'
 import { upgradeMemoriesForRuleVersion } from '../services/memoryUpgrade'
 import { warmUpToolPrototypes } from '../services/tools/semanticRouter'
 import { canEmbedWithGemini, embedTextForMemory } from '../services/vectorMemory'
@@ -197,6 +198,15 @@ export function usePetStore() {
     setState((prev) => ({ ...prev, settings: { ...prev.settings, ...patch } }))
   }, [])
 
+  const attemptedEmbedKeysRef = useRef<Set<string>>(new Set())
+  const lastAutoDailyAttemptRef = useRef(0)
+  const missingVecCount = useMemo(
+    () =>
+      state.memories.filter((m) => !m.supersededById && (!m.embedding || m.embedding.length === 0))
+        .length,
+    [state.memories]
+  )
+
   useEffect(() => {
     if (!hydratedFromIdb) return
     let cancelled = false
@@ -204,13 +214,20 @@ export function usePetStore() {
       const settings = stateRef.current.settings
       void warmUpToolPrototypes(settings)
       if (!canEmbedWithGemini(settings)) return
+      const keyTag = settings.geminiApiKey.trim().slice(-6)
       const missing = stateRef.current.memories
-        .filter((m) => !m.supersededById && (!m.embedding || m.embedding.length === 0))
+        .filter(
+          (m) =>
+            !m.supersededById &&
+            (!m.embedding || m.embedding.length === 0) &&
+            !attemptedEmbedKeysRef.current.has(`${keyTag}:${m.id}`)
+        )
         .slice(0, 6)
       if (missing.length === 0) return
       void (async () => {
         for (const mem of missing) {
           if (cancelled) return
+          attemptedEmbedKeysRef.current.add(`${keyTag}:${mem.id}`)
           const res = await embedTextForMemory(mem.text, settings, 'document')
           if (!res || cancelled) continue
           setState((prev) => ({
@@ -226,7 +243,7 @@ export function usePetStore() {
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [hydratedFromIdb, state.settings.geminiApiKey])
+  }, [hydratedFromIdb, state.settings.geminiApiKey, missingVecCount])
 
   const memoryActions = usePetMemoryActions({
     stateRef,
@@ -234,6 +251,29 @@ export function usePetStore() {
     showToast,
     showWhisper,
   })
+
+  const { handleConsolidateMemories } = memoryActions
+  useEffect(() => {
+    if (!hydratedFromIdb) return
+    const maybeRunDaily = () => {
+      const now = Date.now()
+      if (now - lastAutoDailyAttemptRef.current < 10 * 60_000) return
+      if (stateRef.current.memories.length < 4 || !shouldRunSleepConsolidation(stateRef.current, now)) {
+        return
+      }
+      lastAutoDailyAttemptRef.current = now
+      void handleConsolidateMemories(false, 'auto_daily')
+    }
+    const timer = window.setTimeout(maybeRunDaily, 4500)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') maybeRunDaily()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [hydratedFromIdb, handleConsolidateMemories])
 
   const backupAndHistory = usePetBackupAndHistory({
     stateRef,

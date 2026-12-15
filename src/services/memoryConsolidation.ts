@@ -6,6 +6,7 @@ import {
   extractEntitiesLocal,
   getMemoryEntities,
 } from './associativeMemory'
+import { recordDebugEvent } from './debugTrace'
 import { getMemorySubject } from './memoryPerspective'
 import { buildVectorCalibration, computeSemanticSimilarity } from './vectorMemory'
 
@@ -17,6 +18,8 @@ export interface SleepConsolidationResult {
   newLinksAdded: number
   supersededCount: number
   resolvedExpiredLoops: number
+  refinedCount: number
+  refinedIds: string[]
   usedLlm: boolean
   consolidatedAt: number
 }
@@ -162,25 +165,49 @@ export function runLocalGraphConsolidation(
   }
 }
 
+const MD_DATE_GLOBAL_RE = /(?<!\d)\d{1,2}\/\d{1,2}(?!\d)/g
+const PERSPECTIVE_FLIP_WORDS = ['對方', '主人', 'Aibo']
+
+function isValidMemoryRefinement(origText: string, nextText: string): boolean {
+  if (nextText.length < 4 || nextText.length > 34 || nextText === origText) return false
+  const origDates = origText.match(MD_DATE_GLOBAL_RE) ?? []
+  for (const d of origDates) {
+    if (!nextText.includes(d)) return false
+  }
+  for (const w of PERSPECTIVE_FLIP_WORDS) {
+    if (nextText.includes(w) && !origText.includes(w)) return false
+  }
+  return true
+}
+
 /**
- * Full Sleep Consolidation (mirrors biological hippocampal consolidation during sleep):
+ * Full Sleep & Daily Consolidation (mirrors biological hippocampal consolidation):
  * Runs local entity/vector graph cleanup first, then (if API key configured and >= 4 active memories)
- * makes at most 1 lightweight flash-lite call per day to discover cross-day causal edges and
- * resolve outdated/superseded facts.
+ * makes at most 1 lightweight call per day to discover causal/superseded edges and distill verbose
+ * auto-captured quotes into clean first-person statements.
  */
 export async function runSleepConsolidation(params: {
   state: PetAppState
   nowMs?: number
   force?: boolean
   skipRemoteLlm?: boolean
+  trigger?: 'auto_daily' | 'sleep' | 'manual'
 }): Promise<SleepConsolidationResult> {
-  const { state, nowMs = Date.now(), force = false, skipRemoteLlm = false } = params
+  const {
+    state,
+    nowMs = Date.now(),
+    force = false,
+    skipRemoteLlm = false,
+    trigger = 'sleep',
+  } = params
   if (!force && !shouldRunSleepConsolidation(state, nowMs)) {
     return {
       memories: state.memories,
       newLinksAdded: 0,
       supersededCount: 0,
       resolvedExpiredLoops: 0,
+      refinedCount: 0,
+      refinedIds: [],
       usedLlm: false,
       consolidatedAt: state.sleep.lastConsolidatedAt ?? nowMs,
     }
@@ -190,14 +217,17 @@ export async function runSleepConsolidation(params: {
   const working = localPass.memories
   let supersededCount = 0
   let llmLinksAdded = 0
+  let refinedCount = 0
+  const refinedIds: string[] = []
   let usedLlm = false
+  let llmError: string | undefined
 
   const active = working.filter((m) => !m.supersededById).slice(0, 24)
   if (!skipRemoteLlm && active.length >= 4 && hasConfiguredKey(state.settings)) {
     const indexed = active
       .map(
         (m, idx) =>
-          `[${idx}] (${getMemorySubject(m) === 'pet' ? 'Aibo自己' : '主人'} / ${m.category ?? 'event'}) ${m.text}`
+          `[${idx}] (${getMemorySubject(m) === 'pet' ? 'Aibo自己' : '主人'} / ${m.category ?? 'event'} / ${m.source === 'manual' || m.tier === 'core' ? 'pinned' : 'auto'}) ${m.text}`
       )
       .join('\n')
     const recentWishes = state.wishlist
@@ -206,20 +236,18 @@ export async function runSleepConsolidation(params: {
       .map((w) => w.text)
       .join('、')
 
-    const prompt = `你是 Aibo 的夜間海馬迴整理員。請檢視以下記憶清單，找出「跨事件的因果／情緒關聯」以及「新記憶已取代舊記憶」的情況。
+    const prompt = `你是 Aibo 的背景海馬迴整理員。請檢視記憶清單，找出「跨事件因果／情緒關聯」、「新記憶已取代舊記憶」，以及可選擇精煉的「冗長口語 auto 記憶」。
 只輸出合法 JSON：
 {
-  "causalLinks": [
-    { "from": 0, "to": 3, "note": "8字內關聯原因，例如：熬夜常隔天頭痛" }
-  ],
-  "supersedes": [
-    { "newer": 0, "older": 5 }
-  ]
+  "causalLinks": [{ "from": 0, "to": 3, "note": "8字內關聯原因，例如：熬夜常隔天頭痛" }],
+  "supersedes": [{ "newer": 0, "older": 5 }],
+  "refinements": [{ "idx": 2, "text": "精煉後的自然第一人稱短句（8-26字）" }]
 }
 規則：
 - 嚴格只填有明確根據的編號，沒有就填空陣列 []。
 - 「主人」與「Aibo自己」屬於不同主體，絕對不可互相關聯或互相取代。
-- causalLinks 最多 3 組；supersedes 最多 2 組（newer 必須是較新狀態、older 是已過時狀態）。
+- causalLinks 最多 3 組；supersedes 最多 2 組（不可取代 pinned 記憶）；refinements 最多 4 筆。
+- refinements 只能修改標記為 auto 的雜亂口語原句（去掉無關語氣詞與前後廢話），必須保留原本人稱（「我」）與任何明確日期（如 12/16），不可把事件改成「對方/主人/Aibo」，已經很清楚的就不要改。
 
 【記憶清單（由新到舊）】
 ${indexed}
@@ -228,10 +256,10 @@ ${recentWishes ? `\n【參考：未完成願望】${recentWishes}` : ''}`
     try {
       const raw = await callLightweightText({
         settings: state.settings,
-        systemPrompt: '你是精準的海馬迴圖譜整理器，只輸出合法 JSON。',
+        systemPrompt: '你是精準的海馬迴圖譜與記憶精煉整理器，只輸出合法 JSON。',
         userPrompt: prompt,
         temperature: 0.1,
-        maxOutputTokens: 280,
+        maxOutputTokens: 340,
         responseMimeType: 'application/json',
         isBackground: true,
       })
@@ -250,20 +278,8 @@ ${recentWishes ? `\n【參考：未完成願望】${recentWishes}` : ''}`
           const mA = byId.get(active[fromIdx].id)
           const mB = byId.get(active[toIdx].id)
           if (!mA || !mB || getMemorySubject(mA) !== getMemorySubject(mB)) continue
-          mA.links = upsertEdge(mA.links, {
-            targetId: mB.id,
-            relation: 'causal',
-            weight: 0.88,
-            note,
-            updatedAt: nowMs,
-          })
-          mB.links = upsertEdge(mB.links, {
-            targetId: mA.id,
-            relation: 'causal',
-            weight: 0.85,
-            note,
-            updatedAt: nowMs,
-          })
+          mA.links = upsertEdge(mA.links, { targetId: mB.id, relation: 'causal', weight: 0.88, note, updatedAt: nowMs })
+          mB.links = upsertEdge(mB.links, { targetId: mA.id, relation: 'causal', weight: 0.85, note, updatedAt: nowMs })
           llmLinksAdded++
         }
 
@@ -277,28 +293,56 @@ ${recentWishes ? `\n【參考：未完成願望】${recentWishes}` : ''}`
           const newer = byId.get(active[newerIdx].id)
           const older = byId.get(active[olderIdx].id)
           if (!newer || !older || older.supersededById) continue
+          if (older.source === 'manual' || older.tier === 'core') continue
           if (getMemorySubject(newer) !== getMemorySubject(older)) continue
           older.supersededById = newer.id
-          newer.links = upsertEdge(newer.links, {
-            targetId: older.id,
-            relation: 'supersedes',
-            weight: 0.9,
-            note: '狀態更新',
-            updatedAt: nowMs,
-          })
+          newer.links = upsertEdge(newer.links, { targetId: older.id, relation: 'supersedes', weight: 0.9, note: '狀態更新', updatedAt: nowMs })
           supersededCount++
         }
+
+        const refArr = Array.isArray(parsed.refinements) ? parsed.refinements : []
+        for (const item of refArr.slice(0, 4)) {
+          if (!item || typeof item !== 'object') continue
+          const rec = item as Record<string, unknown>
+          const idx = typeof rec.idx === 'number' ? rec.idx : -1
+          if (!active[idx] || typeof rec.text !== 'string') continue
+          const target = byId.get(active[idx].id)
+          if (!target || target.supersededById || target.source !== 'auto' || target.tier === 'core') continue
+          const nextText = rec.text.trim()
+          if (!isValidMemoryRefinement(target.text, nextText)) continue
+          target.text = nextText
+          target.entities = extractEntitiesLocal(nextText, 5)
+          target.embedding = undefined
+          target.embeddingModel = undefined
+          refinedCount++
+          refinedIds.push(target.id)
+        }
       }
-    } catch {
-      // Non-fatal: local graph pass still succeeded
+    } catch (err) {
+      llmError = err instanceof Error ? err.message : String(err)
     }
   }
 
-  return {
-    memories: working,
-    newLinksAdded: localPass.newLinksAdded + llmLinksAdded,
+  const newLinksAdded = localPass.newLinksAdded + llmLinksAdded
+  recordDebugEvent({
+    kind: 'memory_consolidation',
+    at: nowMs,
+    trigger,
+    usedLlm,
+    refinedCount,
+    newLinksAdded,
     supersededCount,
     resolvedExpiredLoops: localPass.resolvedExpiredLoops,
+    ...(llmError ? { error: llmError } : {}),
+  })
+
+  return {
+    memories: working,
+    newLinksAdded,
+    supersededCount,
+    resolvedExpiredLoops: localPass.resolvedExpiredLoops,
+    refinedCount,
+    refinedIds,
     usedLlm,
     consolidatedAt: nowMs,
   }
