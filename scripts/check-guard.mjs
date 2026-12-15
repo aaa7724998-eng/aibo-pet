@@ -14,10 +14,7 @@ const DEFAULT_MAX_TS_LINES = 450
  * Phase 3 will split the heaviest services/hooks and remove them from this list.
  */
 const LINE_LIMIT_ALLOWLIST = {
-  'src/services/aiClient.ts': 722,
   'src/components/ChatRoom.tsx': 693,
-  'src/services/tools/builtinTools.ts': 613,
-  'src/services/associativeMemory.ts': 604,
   'src/services/outingSpots.ts': 602,
   'src/components/notebook/MemoryTab.tsx': 596,
   'src/services/diaryService.ts': 535,

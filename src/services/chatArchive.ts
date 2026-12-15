@@ -1,6 +1,6 @@
 import type { ChatArchiveDigest, ChatTurn, MemoryNote } from '../types/pet'
 import { uid } from '../utils/id'
-import { extractEntitiesLocal, integrateMemoryIntoGraph } from './associativeMemory'
+import { extractEntitiesLocal, integrateMemoryIntoGraph } from './memoryGraphOps'
 import { inferMemoryCategory, isDuplicateMemory } from './memoryObserver'
 
 export interface ArchiveOldTurnsResult {
