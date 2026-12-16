@@ -132,6 +132,7 @@ export function usePetMemoryActions({
         if (force) {
           const bits: string[] = []
           if (res.refinedCount > 0) bits.push(`精煉 ${res.refinedCount} 條記憶`)
+          if (res.droppedCount > 0) bits.push(`清掉 ${res.droppedCount} 條雜訊`)
           if (res.newLinksAdded > 0) bits.push(`新增 ${res.newLinksAdded} 條聯想連結`)
           if (res.supersededCount > 0) bits.push(`歸檔 ${res.supersededCount} 條舊狀態`)
           if (res.resolvedExpiredLoops > 0) bits.push(`結案 ${res.resolvedExpiredLoops} 個過期懸念`)
@@ -407,6 +408,7 @@ export function usePetMemoryActions({
       const bits: string[] = []
       if (addedCount > 0) bits.push(`補記了 ${addedCount} 件小事`)
       if (consRes.refinedCount > 0) bits.push(`精煉了 ${consRes.refinedCount} 條記憶`)
+      if (consRes.droppedCount > 0) bits.push(`清掉 ${consRes.droppedCount} 條雜訊`)
       if (consRes.supersededCount > 0) bits.push(`收好了 ${consRes.supersededCount} 條舊紀錄`)
       if (consRes.resolvedExpiredLoops > 0) bits.push(`劃掉了 ${consRes.resolvedExpiredLoops} 件過期提醒`)
       if (bits.length === 0 && consRes.newLinksAdded > 0) {

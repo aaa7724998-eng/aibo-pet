@@ -26,18 +26,24 @@ export const META_UPDATE_CHATTER_RE =
   /^(?:我)?(?:又|剛|剛剛)?幫[你妳]更新了?[啦啊呀喔]?$|(?:也是|就是)(?:我)?要幫[你妳]更新的(?:一部分|地方|東西|功能)/
 
 const EPHEMERAL_LOGISTICS_RE =
-  /^(?:(?:就)?快要?睡覺了|準備睡覺了|還沒[\s，,]*再等等|這個時間該睡了|我先去睡|晚點聊|等一下再說|我還在慢慢感受|打字打錯|很早嗎|現在也不早了|又可以.*了嗎?|今天過一半了(?:[\s，,]*(?:明天要上班了?))?|一天(?:又)?快過完了|時間過好快|明天要上班了?|今天要上班[啦啊呀了]?|放兩天假而已[啊呀呢]?|已經放完了[啊呀呢]?|還沒[啊呀]?[\s，,]*上完今天的班才放|快上完班了(?:[\s，,]*終於[啊呀]?)?|明天再上一天就放假[啦啊呀]?|今天好多了[\s，,]*[在再]上.{1,3}天班就可以.*)$/
+  /^(?:(?:就)?(?:快要?|準備|該)睡覺?了[嗎呢呀啊啦]?|我先去睡(?:覺了)?|還沒[\s，,]*再等等|晚點聊|等一下再說|我還在慢慢感受|打字打錯|很早嗎|現在也?不早了|又可以.*了嗎?|(?:今天|一天)(?:又)?(?:過一半|快過完)了.*|時間過好快|(?:今天|明天)要上班[啦啊呀了]?|快上完班了(?:[\s，,]*終於[啊呀]?)?|還沒[啊呀]?[\s，,]*上完今天的班才放|明天再上一天就放假[啦啊呀]?|(?:放兩天假而已|已經放完了)[啊呀呢]?|今天好多了[\s，,]*[在再]上.{1,3}天班就可以.*)$/
 
 const DATED_PLAN_RE = /(?:大後天|後天|明天|明早|今晚|這一次|這次)/
 
 const IDENTITY_ROLE_RE = /消防隊|替代役|服役|當兵|分隊|備勤|工程師|學生|護理師|醫生|老師|設計師|業務|廚師/
 const DURABLE_REMINDER_RE = /以後.*(?:記得|告訴我|提醒我)|不想[再在]?偏頭痛/
 
-const STRONG_DISCLOSURE_RE =
-  /喜歡|最愛|愛喝|愛吃|常吃|討厭|不喜歡|不吃|吃不了|喝不了|不喝|不甜|太苦|過敏|體質|忌口|戒掉|不敢|怕|習慣|早起|熬夜|失眠|睡不著|點睡|晚睡|早睡|睡很晚|不熬夜|點起床|放假|耍廢|懶散|鄉下|住在|工作|上班|加班|消防隊|替代役|服役|當兵|備勤|分隊|值班|輪班|護理師|醫生|老師|設計師|業務|廚師|工程師|學生|寫程式|開發|更新|意識|貓|狗|養了|寵物|家人|朋友|目標|想學|在學|正在學|興趣|嗜好|減糖|減肥|運動|跑步|游泳|爬山|瑜珈|重訓|露營|攝影|烘焙|追劇|吉他|鋼琴|畫畫|咖啡|茶|拉麵|火鍋|巧克力|甜點|香菜|芋頭|榴槤|海鮮|素食|生日|星座|頭痛|偏頭痛|胃痛|感冒|面試|簡報|考試|出國|旅行|以後.*(?:記得|告訴我|提醒我)/
+const DURABLE_TRAIT_RE =
+  /喜歡|最愛|愛喝|愛吃|常吃|討厭|不喜歡|不吃|吃不了|喝不了|不喝|不甜|太苦|過敏|體質|忌口|戒掉|怕|習慣|早起|點睡|晚睡|早睡|睡很晚|不熬夜|點起床|放假|耍廢|懶散|鄉下|住在|工作|值班|輪班|開發|更新|意識|貓|狗|養了|寵物|家人|朋友|目標|想學|在學|正在學|興趣|嗜好|減糖|減肥|運動|跑步|游泳|爬山|瑜珈|重訓|露營|攝影|烘焙|追劇|吉他|鋼琴|畫畫|巧克力|甜點|香菜|芋頭|榴槤|海鮮|素食|生日|星座|偏頭痛/
 
-const DURABLE_PROFILE_RE =
-  /喜歡|最愛|愛喝|愛吃|常吃|討厭|不喜歡|不吃|吃不了|喝不了|不喝|不甜|太苦|過敏|體質|忌口|戒掉|怕|習慣|早起|點睡|晚睡|早睡|睡很晚|不熬夜|點起床|放假|耍廢|懶散|鄉下|住在|工作|消防隊|替代役|服役|當兵|備勤|分隊|值班|輪班|護理師|醫生|老師|設計師|業務|廚師|工程師|學生|開發|更新|意識|貓|狗|養了|寵物|家人|目標|想學|在學|正在學|興趣|嗜好|減糖|運動|游泳|爬山|瑜珈|重訓|露營|攝影|烘焙|追劇|吉他|鋼琴|畫畫|巧克力|甜點|香菜|芋頭|榴槤|海鮮|素食|生日|星座|偏頭痛|以後.*(?:記得|告訴我|提醒我)/
+const EPISODIC_DISCLOSURE_RE =
+  /熬夜|失眠|睡不著|上班|加班|寫程式|不敢|咖啡|茶|拉麵|火鍋|頭痛|胃痛|感冒|面試|簡報|考試|出國|旅行/
+
+const isDurableProfileText = (s: string): boolean =>
+  IDENTITY_ROLE_RE.test(s) || DURABLE_TRAIT_RE.test(s) || DURABLE_REMINDER_RE.test(s)
+
+const hasStrongDisclosureSignal = (s: string): boolean =>
+  isDurableProfileText(s) || EPISODIC_DISCLOSURE_RE.test(s)
 
 const CONCEPT_ANCHOR_RE =
   /早起|熬夜|失眠|睡不著|點睡|晚睡|早睡|放假|週末|耍廢|懶散|鄉下|樹跟田|更新|開發|意識|額度|咖啡|拿鐵|珍奶|拉麵|火鍋|香菜|海鮮|素食|運動|跑步|游泳|爬山|瑜珈|重訓|減糖|減肥|工作|加班|面試|簡報|考試|旅行|出國|看海|露營|攝影|烘焙|追劇|吉他|鋼琴|頭痛|胃痛|感冒|貓|狗|生日|星座|畫畫|音樂|遊戲|寫程式/g
@@ -194,7 +200,7 @@ export function evaluateUtteranceSalience(params: {
     }
   }
 
-  if (/[？?]$/.test(raw) && !STRONG_DISCLOSURE_RE.test(cleaned)) return null
+  if (/[？?]$/.test(raw) && !hasStrongDisclosureSignal(cleaned)) return null
   if (/^(?:那|然後|所以)?(?:你|妳)/.test(cleaned) && !/(?:幫你|讓你|陪你|帶你|給你|更新你)/.test(cleaned)) {
     return null
   }
@@ -208,7 +214,7 @@ export function evaluateUtteranceSalience(params: {
   const maxPossibleIdf = Math.log(totalDocs + 1) + 1
   const idfNorm = clamp(avgIdf / Math.max(1.8, maxPossibleIdf), 0, 1)
 
-  const hasStrongDisclosure = STRONG_DISCLOSURE_RE.test(cleaned)
+  const hasStrongDisclosure = hasStrongDisclosureSignal(cleaned)
   const hasSelfPronoun = /(?:我|這裡|家|自己|每天|平常|最近|放假|明天|後天|這週|下週)/.test(cleaned)
   const anchors = extractConceptAnchors(cleaned)
   const entities = Array.from(new Set([...anchors, ...extractEntitiesLocal(cleaned, 5)])).slice(0, 5)
@@ -252,7 +258,7 @@ export function evaluateUtteranceSalience(params: {
     ? 'profile'
     : isDatedPlan || openLoopDueAt || /睡不著|失眠|這兩天/.test(cleaned)
       ? 'episode'
-      : DURABLE_PROFILE_RE.test(cleaned)
+      : isDurableProfileText(cleaned)
         ? 'profile'
         : 'episode'
 

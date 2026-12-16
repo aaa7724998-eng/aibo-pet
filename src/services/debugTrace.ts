@@ -96,6 +96,7 @@ export type DebugEvent =
       trigger: 'auto_daily' | 'sleep' | 'manual'
       usedLlm: boolean
       refinedCount: number
+      droppedCount?: number
       newLinksAdded: number
       supersededCount: number
       resolvedExpiredLoops: number

@@ -21,6 +21,8 @@ export interface SleepConsolidationResult {
   resolvedExpiredLoops: number
   refinedCount: number
   refinedIds: string[]
+  droppedCount: number
+  droppedIds: string[]
   usedLlm: boolean
   consolidatedAt: number
 }
@@ -161,11 +163,29 @@ function isValidMemoryRefinement(origText: string, nextText: string): boolean {
   return true
 }
 
+function sanitizeLlmEntities(raw: unknown, fallbackText: string): string[] {
+  const clean: string[] = []
+  const seen = new Set<string>()
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item !== 'string') continue
+      const token = item.trim()
+      if (token.length < 2 || token.length > 10) continue
+      const lower = token.toLowerCase()
+      if (seen.has(lower)) continue
+      seen.add(lower)
+      clean.push(token)
+      if (clean.length >= 5) break
+    }
+  }
+  return clean.length > 0 ? clean : extractEntitiesLocal(fallbackText, 5)
+}
+
 /**
  * Full Sleep & Daily Consolidation (mirrors biological hippocampal consolidation):
  * Runs local entity/vector graph cleanup first, then (if API key configured and >= 4 active memories)
- * makes at most 1 lightweight call per day to discover causal/superseded edges and distill verbose
- * auto-captured quotes into clean first-person statements.
+ * makes at most 1 lightweight call per day to discover causal/superseded edges, prune pure noise
+ * fragments (`dropIds`), and distill verbose auto-captured quotes into clean statements + entities.
  */
 export async function runSleepConsolidation(params: {
   state: PetAppState
@@ -189,17 +209,20 @@ export async function runSleepConsolidation(params: {
       resolvedExpiredLoops: 0,
       refinedCount: 0,
       refinedIds: [],
+      droppedCount: 0,
+      droppedIds: [],
       usedLlm: false,
       consolidatedAt: state.sleep.lastConsolidatedAt ?? nowMs,
     }
   }
 
   const localPass = runLocalGraphConsolidation(state.memories, nowMs)
-  const working = localPass.memories
+  let working = localPass.memories
   let supersededCount = 0
   let llmLinksAdded = 0
   let refinedCount = 0
   const refinedIds: string[] = []
+  const droppedIds: string[] = []
   let usedLlm = false
   let llmError: string | undefined
 
@@ -209,7 +232,8 @@ export async function runSleepConsolidation(params: {
       .map((m, idx) => {
         const d = new Date(m.createdAt)
         const md = `${d.getMonth() + 1}/${d.getDate()}`
-        return `[${idx}] (${md} / ${getMemorySubject(m) === 'pet' ? 'Aibo自己' : '主人'} / ${m.category ?? 'event'} / ${m.source === 'manual' || m.tier === 'core' ? 'pinned' : 'auto'}) ${m.text}`
+        const tag = m.source === 'manual' || m.tier === 'core' ? 'pinned' : (m.reinforcements ?? 1) >= 2 ? `auto×${m.reinforcements}` : 'auto'
+        return `[${idx}] (${md} / ${getMemorySubject(m) === 'pet' ? 'Aibo自己' : '主人'} / ${m.category ?? 'event'} / ${tag}) ${m.text}`
       })
       .join('\n')
     const recentWishes = state.wishlist
@@ -218,18 +242,20 @@ export async function runSleepConsolidation(params: {
       .map((w) => w.text)
       .join('、')
 
-    const prompt = `你是 Aibo 的背景海馬迴整理員。請檢視記憶清單，找出「跨事件因果／情緒關聯」、「新記憶已取代舊記憶」，以及可選擇精煉的「冗長口語 auto 記憶」。
+    const prompt = `你是 Aibo 的背景海馬迴整理員。請檢視記憶清單，找出「跨事件因果／情緒關聯」、「新記憶已取代舊記憶」、可精煉的「冗長口語 auto 記憶」，以及極少數誤記的「純測試/打錯字/無意義雜訊句」。
 只輸出合法 JSON：
 {
   "causalLinks": [{ "from": 0, "to": 3, "note": "8字內關聯原因，例如：熬夜常隔天頭痛" }],
   "supersedes": [{ "newer": 0, "older": 5 }],
-  "refinements": [{ "idx": 2, "text": "精煉後的自然第一人稱短句（8-26字）" }]
+  "refinements": [{ "idx": 2, "text": "精煉後的自然第一人稱短句（8-26字）", "entities": ["關鍵詞1", "關鍵詞2"] }],
+  "dropIds": [4]
 }
 規則：
 - 嚴格只填有明確根據的編號，沒有就填空陣列 []。
 - 「主人」與「Aibo自己」屬於不同主體，絕對不可互相關聯或互相取代。
-- causalLinks 最多 3 組；supersedes 最多 2 組（不可取代 pinned 記憶，newer 的日期必須晚於或等於 older，且兩者必須明確矛盾或過時；互補細節不可互相取代）；refinements 最多 4 筆。
-- refinements 只能修改標記為 auto 的雜亂口語原句（去掉無關語氣詞與前後廢話），必須保留原本人稱（「我」）與任何明確日期（如 12/16），不可把事件改成「對方/主人/Aibo」，已經很清楚的就不要改。
+- causalLinks 最多 3 組；supersedes 最多 2 組（不可取代 pinned 記憶，newer 的日期必須晚於或等於 older，且兩者必須明確矛盾或過時）；refinements 最多 4 筆（entities 填 2-4 個精準語意關鍵詞）。
+- refinements 只能修改標記為 auto 的雜亂口語原句（去掉無關語氣詞與前後廢話），必須保留原本人稱（「我」）與任何明確日期（如 12/16），不可把事件改成「對方/主人/Aibo」。
+- dropIds 最多 4 個編號，只限未強化過的 auto 雜訊/測試句（例如測試功能、誤觸問句、打錯字無實質內容）；絕不可刪任何 pinned、auto×N 或真實喜好/習慣/身分/事件。
 
 【記憶清單（由新到舊）】
 ${indexed}
@@ -241,7 +267,7 @@ ${recentWishes ? `\n【參考：未完成願望】${recentWishes}` : ''}`
         systemPrompt: '你是精準的海馬迴圖譜與記憶精煉整理器，只輸出合法 JSON。',
         userPrompt: prompt,
         temperature: 0.1,
-        maxOutputTokens: 340,
+        maxOutputTokens: 420,
         responseMimeType: 'application/json',
         isBackground: true,
       })
@@ -249,6 +275,21 @@ ${recentWishes ? `\n【參考：未完成願望】${recentWishes}` : ''}`
       if (parsed) {
         usedLlm = true
         const byId = new Map(working.map((m) => [m.id, m]))
+        const droppedSet = new Set<string>()
+
+        const dropArr = Array.isArray(parsed.dropIds) ? parsed.dropIds : []
+        for (const rawIdx of dropArr.slice(0, 4)) {
+          const idx = typeof rawIdx === 'number' ? rawIdx : -1
+          if (!active[idx]) continue
+          const target = byId.get(active[idx].id)
+          if (!target || target.supersededById) continue
+          if (target.source !== 'auto' || target.tier === 'core') continue
+          if ((target.reinforcements ?? 1) > 1) continue
+          if (droppedSet.has(target.id)) continue
+          droppedSet.add(target.id)
+          droppedIds.push(target.id)
+        }
+
         const causalArr = Array.isArray(parsed.causalLinks) ? parsed.causalLinks : []
         for (const item of causalArr.slice(0, 3)) {
           if (!item || typeof item !== 'object') continue
@@ -256,10 +297,11 @@ ${recentWishes ? `\n【參考：未完成願望】${recentWishes}` : ''}`
           const fromIdx = typeof rec.from === 'number' ? rec.from : -1
           const toIdx = typeof rec.to === 'number' ? rec.to : -1
           if (fromIdx === toIdx || !active[fromIdx] || !active[toIdx]) continue
-          const note = typeof rec.note === 'string' ? rec.note.trim().slice(0, 16) : undefined
           const mA = byId.get(active[fromIdx].id)
           const mB = byId.get(active[toIdx].id)
-          if (!mA || !mB || getMemorySubject(mA) !== getMemorySubject(mB)) continue
+          if (!mA || !mB || droppedSet.has(mA.id) || droppedSet.has(mB.id)) continue
+          if (getMemorySubject(mA) !== getMemorySubject(mB)) continue
+          const note = typeof rec.note === 'string' ? rec.note.trim().slice(0, 16) : undefined
           mA.links = upsertMemoryEdge(mA.links, { targetId: mB.id, relation: 'causal', weight: 0.88, note, updatedAt: nowMs })
           mB.links = upsertMemoryEdge(mB.links, { targetId: mA.id, relation: 'causal', weight: 0.85, note, updatedAt: nowMs })
           llmLinksAdded++
@@ -274,7 +316,8 @@ ${recentWishes ? `\n【參考：未完成願望】${recentWishes}` : ''}`
           if (newerIdx === olderIdx || !active[newerIdx] || !active[olderIdx]) continue
           const newer = byId.get(active[newerIdx].id)
           const older = byId.get(active[olderIdx].id)
-          if (!newer || !older || older.supersededById || newer.supersededById) continue
+          if (!newer || !older || droppedSet.has(newer.id) || droppedSet.has(older.id)) continue
+          if (older.supersededById || newer.supersededById) continue
           if (newer.createdAt < older.createdAt) continue
           if (older.source === 'manual' || older.tier === 'core') continue
           if (getMemorySubject(newer) !== getMemorySubject(older)) continue
@@ -290,15 +333,31 @@ ${recentWishes ? `\n【參考：未完成願望】${recentWishes}` : ''}`
           const idx = typeof rec.idx === 'number' ? rec.idx : -1
           if (!active[idx] || typeof rec.text !== 'string') continue
           const target = byId.get(active[idx].id)
-          if (!target || target.supersededById || target.source !== 'auto' || target.tier === 'core') continue
+          if (!target || droppedSet.has(target.id)) continue
+          if (target.supersededById || target.source !== 'auto' || target.tier === 'core') continue
           const nextText = rec.text.trim()
           if (!isValidMemoryRefinement(target.text, nextText)) continue
           target.text = nextText
-          target.entities = extractEntitiesLocal(nextText, 5)
+          target.entities = sanitizeLlmEntities(rec.entities, nextText)
           target.embedding = undefined
           target.embeddingModel = undefined
           refinedCount++
           refinedIds.push(target.id)
+        }
+
+        if (droppedSet.size > 0) {
+          working = working
+            .filter((m) => !droppedSet.has(m.id))
+            .map((m) => {
+              const hasDeadSup = Boolean(m.supersededById && droppedSet.has(m.supersededById))
+              const hasDeadLink = m.links?.some((l) => droppedSet.has(l.targetId))
+              if (!hasDeadSup && !hasDeadLink) return m
+              return {
+                ...m,
+                ...(hasDeadSup ? { supersededById: undefined } : {}),
+                ...(hasDeadLink ? { links: m.links!.filter((l) => !droppedSet.has(l.targetId)) } : {}),
+              }
+            })
         }
       }
     } catch (err) {
@@ -306,6 +365,7 @@ ${recentWishes ? `\n【參考：未完成願望】${recentWishes}` : ''}`
     }
   }
 
+  const droppedCount = droppedIds.length
   const newLinksAdded = localPass.newLinksAdded + llmLinksAdded
   recordDebugEvent({
     kind: 'memory_consolidation',
@@ -313,6 +373,7 @@ ${recentWishes ? `\n【參考：未完成願望】${recentWishes}` : ''}`
     trigger,
     usedLlm,
     refinedCount,
+    droppedCount,
     newLinksAdded,
     supersededCount,
     resolvedExpiredLoops: localPass.resolvedExpiredLoops,
@@ -326,6 +387,8 @@ ${recentWishes ? `\n【參考：未完成願望】${recentWishes}` : ''}`
     resolvedExpiredLoops: localPass.resolvedExpiredLoops,
     refinedCount,
     refinedIds,
+    droppedCount,
+    droppedIds,
     usedLlm,
     consolidatedAt: nowMs,
   }

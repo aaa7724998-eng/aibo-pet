@@ -241,5 +241,88 @@ describe('memoryConsolidation LLM distillation & safety guards', () => {
     expect(healedNewer.supersededById).toBeUndefined()
     expect(healedOlder.links?.some((l) => l.relation === 'supersedes')).toBe(false)
   })
+
+  it('drops unreinforced auto archival noise via dropIds while protecting manual/core/reinforced memories and pruning dangling edges', async () => {
+    const now = 1_735_000_000_000
+    const state = createInitialPetState(now)
+    state.settings.geminiApiKey = 'AIzaSyTestConsolidation123'
+    state.sleep.lastConsolidatedAt = now - 30 * 3_600_000
+
+    const testNoise: MemoryNote = {
+      id: 'm-noise',
+      subject: 'owner',
+      kind: 'episode',
+      category: 'event',
+      text: '只是測試一下這句會不會被存下來',
+      source: 'auto',
+      tier: 'archival',
+      createdAt: now - 3_600_000,
+    }
+    const reinforcedAuto: MemoryNote = {
+      id: 'm-reinforced',
+      subject: 'owner',
+      kind: 'profile',
+      category: 'habit',
+      text: '平常大概十二點左右睡覺',
+      source: 'auto',
+      tier: 'archival',
+      reinforcements: 2,
+      createdAt: now - 2 * 3_600_000,
+      links: [{ targetId: 'm-noise', relation: 'related', weight: 0.6 }],
+    }
+    const manualMem: MemoryNote = {
+      id: 'm-manual-keep',
+      subject: 'owner',
+      kind: 'profile',
+      category: 'identity',
+      text: '住在台南安平附近',
+      source: 'manual',
+      tier: 'core',
+      createdAt: now - 3 * 3_600_000,
+    }
+    const verbosePref: MemoryNote = {
+      id: 'm-verbose-pref',
+      subject: 'owner',
+      kind: 'profile',
+      category: 'preference',
+      text: '其實我週末早起偶爾會想喝無糖熱拿鐵哈哈',
+      source: 'auto',
+      tier: 'archival',
+      createdAt: now - 4 * 3_600_000,
+    }
+
+    state.memories = [testNoise, reinforcedAuto, manualMem, verbosePref]
+
+    vi.spyOn(aiClient, 'callLightweightText').mockResolvedValue(
+      JSON.stringify({
+        causalLinks: [],
+        supersedes: [],
+        refinements: [
+          { idx: 3, text: '週末早起喜歡喝無糖熱拿鐵', entities: ['週末', '無糖熱拿鐵', '早起', '啊'] },
+        ],
+        dropIds: [0, 1, 2],
+      })
+    )
+
+    const res = await runSleepConsolidation({
+      state,
+      nowMs: now,
+      trigger: 'auto_daily',
+    })
+
+    expect(res.droppedCount).toBe(1)
+    expect(res.droppedIds).toEqual(['m-noise'])
+    expect(res.memories.some((m) => m.id === 'm-noise')).toBe(false)
+    expect(res.memories.some((m) => m.id === 'm-reinforced')).toBe(true)
+    expect(res.memories.some((m) => m.id === 'm-manual-keep')).toBe(true)
+    expect(res.memories.find((m) => m.id === 'm-reinforced')?.links ?? []).toHaveLength(0)
+
+    const refined = res.memories.find((m) => m.id === 'm-verbose-pref')!
+    expect(refined.text).toBe('週末早起喜歡喝無糖熱拿鐵')
+    expect(refined.entities).toEqual(['週末', '無糖熱拿鐵', '早起'])
+
+    const ev = loadDebugTrace().events.find((e) => e.kind === 'memory_consolidation')
+    expect(ev).toMatchObject({ kind: 'memory_consolidation', droppedCount: 1, refinedCount: 1 })
+  })
 })
 
