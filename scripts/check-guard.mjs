@@ -16,12 +16,9 @@ const DEFAULT_MAX_CSS_LINES = 450
  */
 const LINE_LIMIT_ALLOWLIST = {
   'src/components/ChatRoom.tsx': 693,
-  'src/services/outingSpots.ts': 602,
   'src/components/notebook/MemoryTab.tsx': 596,
   'src/services/diaryService.ts': 535,
-  'src/services/gpsRoamingService.ts': 527,
   'src/App.tsx': 514,
-  'src/services/navigationService.ts': 473,
 }
 
 const BANNED_PROMPT_META_PHRASES = [
