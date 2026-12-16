@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createInitialPetState } from '../services/storage'
 import type { ChatTurn } from '../types/pet'
@@ -163,5 +163,58 @@ describe('ChatRoom', () => {
     const errorProps = renderRoom([turns[0], { ...turns[1], isError: true }])
     fireEvent.doubleClick(screen.getByText('辛苦了'))
     expect(errorProps.onToggleLikeTurn).not.toHaveBeenCalled()
+  })
+
+  it('populates and sends message via single-tap voice input when Web Speech API is supported', () => {
+    interface MockRec {
+      lang: string
+      continuous: boolean
+      interimResults: boolean
+      onstart: (() => void) | null
+      onresult: ((ev: unknown) => void) | null
+      onend: (() => void) | null
+      onerror: ((ev: unknown) => void) | null
+      start: () => void
+      stop: () => void
+      abort: () => void
+    }
+    const instances: MockRec[] = []
+    function MockRecFactory() {
+      const rec: MockRec = {
+        lang: '',
+        continuous: false,
+        interimResults: false,
+        onstart: null,
+        onresult: null,
+        onend: null,
+        onerror: null,
+        start() {
+          rec.onstart?.()
+        },
+        stop() {
+          rec.onend?.()
+        },
+        abort() {},
+      }
+      instances.push(rec)
+      return rec
+    }
+    const w = window as Window & { webkitSpeechRecognition?: unknown }
+    w.webkitSpeechRecognition = MockRecFactory
+    try {
+      const props = renderRoom(turns)
+      fireEvent.click(screen.getByLabelText('語音輸入'))
+      expect(screen.getByText(/正在聽你說話/)).toBeTruthy()
+      act(() => {
+        instances[0]?.onresult?.({
+          resultIndex: 0,
+          results: { length: 1, 0: { isFinal: true, length: 1, 0: { transcript: '今天好想吃拉麵' } } },
+        })
+      })
+      fireEvent.click(screen.getByLabelText('傳送訊息'))
+      expect(props.onSend).toHaveBeenCalledWith('今天好想吃拉麵', [], false)
+    } finally {
+      delete w.webkitSpeechRecognition
+    }
   })
 })

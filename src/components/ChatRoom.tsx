@@ -350,6 +350,7 @@ export const ChatRoom = memo(function ChatRoom({
         onRemovePendingImage={handleRemovePendingImage}
         onSubmitMessage={handleSubmitMessage}
         onFocusChange={setComposerFocused}
+        onShowToast={onShowToast}
         onQuickWater={onQuickWater}
         onQuickSleep={onQuickSleep}
         onOpenOuting={onOpenOuting}

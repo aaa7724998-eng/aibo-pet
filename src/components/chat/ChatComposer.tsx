@@ -1,5 +1,6 @@
-import { BookOpen, Compass, Droplets, ImagePlus, Moon, Plus, Search, SendHorizontal, X } from 'lucide-react'
-import { memo, type RefObject, useRef, useState } from 'react'
+import { BookOpen, Compass, Droplets, ImagePlus, Mic, MicOff, Moon, Plus, Search, SendHorizontal, X } from 'lucide-react'
+import { memo, type RefObject, useCallback, useRef, useState } from 'react'
+import { useSpeechInput } from '../../hooks/useSpeechInput'
 import { hapticLight } from '../../services/nativeBridge'
 import type { ChatImage } from '../../types/pet'
 import { compressImageFile } from '../../utils/image'
@@ -13,6 +14,7 @@ interface ChatComposerProps {
   onRemovePendingImage: (id: string) => void
   onSubmitMessage: (text: string, searchMode: boolean) => void
   onFocusChange: (focused: boolean) => void
+  onShowToast?: (message: string) => void
   onQuickWater: () => void
   onQuickSleep: () => void
   onOpenOuting: () => void
@@ -28,6 +30,7 @@ export const ChatComposer = memo(function ChatComposer({
   onRemovePendingImage,
   onSubmitMessage,
   onFocusChange,
+  onShowToast,
   onQuickWater,
   onQuickSleep,
   onOpenOuting,
@@ -38,6 +41,23 @@ export const ChatComposer = memo(function ChatComposer({
   const [quickDockOpen, setQuickDockOpen] = useState(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+
+  const appendSpokenText = useCallback((spoken: string) => {
+    const cleanSpoken = spoken.trim()
+    if (!cleanSpoken) return
+    setInput((prev) => (prev.trimEnd() ? `${prev.trimEnd()} ${cleanSpoken}` : cleanSpoken))
+    requestAnimationFrame(() => {
+      if (textareaRef.current) {
+        textareaRef.current.style.height = 'auto'
+        textareaRef.current.style.height = `${Math.min(110, textareaRef.current.scrollHeight)}px`
+      }
+    })
+  }, [])
+
+  const speech = useSpeechInput({
+    onFinalText: appendSpokenText,
+    onError: onShowToast,
+  })
 
   const handlePickFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return
@@ -54,6 +74,7 @@ export const ChatComposer = memo(function ChatComposer({
     const clean = input.trim()
     if ((!clean && pendingImages.length === 0) || isReplying) return
     void hapticLight()
+    speech.stopListening()
     const currentSearch = searchMode
     setInput('')
     setSearchMode(false)
@@ -109,6 +130,13 @@ export const ChatComposer = memo(function ChatComposer({
           >
             <BookOpen size={13} /> 小手帳
           </button>
+        </div>
+      )}
+
+      {speech.isListening && (
+        <div className="voice-listening-strip" role="status" aria-live="polite">
+          <span className="voice-listening-dot" aria-hidden="true" />
+          <span>🎙️ {speech.interimText || '正在聽你說話…'}</span>
         </div>
       )}
 
@@ -178,6 +206,22 @@ export const ChatComposer = memo(function ChatComposer({
         >
           <Search size={17} />
         </button>
+
+        {speech.isSupported && (
+          <button
+            type="button"
+            className={`composer-tool-btn ${speech.isListening ? 'active mic-listening' : ''}`}
+            onClick={() => {
+              void hapticLight()
+              speech.toggleListening()
+            }}
+            disabled={isReplying}
+            title={speech.isListening ? '停止語音輸入' : '單鍵語音輸入'}
+            aria-label={speech.isListening ? '停止語音輸入' : '語音輸入'}
+          >
+            {speech.isListening ? <MicOff size={17} /> : <Mic size={17} />}
+          </button>
+        )}
 
         <textarea
           ref={textareaRef}
