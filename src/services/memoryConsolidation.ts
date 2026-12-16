@@ -89,13 +89,16 @@ export function runLocalGraphConsolidation(
     const cleanLinks = (m.links ?? []).filter((l) => {
       if (l.relation !== 'causal' && l.relation !== 'supersedes') return false
       const target = byId.get(l.targetId)
-      return Boolean(target && target.id !== m.id && getMemorySubject(target) === subj)
+      if (!target || target.id === m.id || getMemorySubject(target) !== subj) return false
+      if (l.relation === 'supersedes' && target.createdAt > m.createdAt) return false
+      return true
     })
     const supersededTarget = m.supersededById ? byId.get(m.supersededById) : undefined
     const cleanSupersededById =
       supersededTarget &&
       supersededTarget.id !== m.id &&
-      getMemorySubject(supersededTarget) === subj
+      getMemorySubject(supersededTarget) === subj &&
+      supersededTarget.createdAt >= m.createdAt
         ? m.supersededById
         : undefined
     let openLoopResolvedAt = m.openLoopResolvedAt
@@ -225,10 +228,11 @@ export async function runSleepConsolidation(params: {
   const active = working.filter((m) => !m.supersededById).slice(0, 24)
   if (!skipRemoteLlm && active.length >= 4 && hasConfiguredKey(state.settings)) {
     const indexed = active
-      .map(
-        (m, idx) =>
-          `[${idx}] (${getMemorySubject(m) === 'pet' ? 'Aibo自己' : '主人'} / ${m.category ?? 'event'} / ${m.source === 'manual' || m.tier === 'core' ? 'pinned' : 'auto'}) ${m.text}`
-      )
+      .map((m, idx) => {
+        const d = new Date(m.createdAt)
+        const md = `${d.getMonth() + 1}/${d.getDate()}`
+        return `[${idx}] (${md} / ${getMemorySubject(m) === 'pet' ? 'Aibo自己' : '主人'} / ${m.category ?? 'event'} / ${m.source === 'manual' || m.tier === 'core' ? 'pinned' : 'auto'}) ${m.text}`
+      })
       .join('\n')
     const recentWishes = state.wishlist
       .filter((w) => !w.done)
@@ -246,7 +250,7 @@ export async function runSleepConsolidation(params: {
 規則：
 - 嚴格只填有明確根據的編號，沒有就填空陣列 []。
 - 「主人」與「Aibo自己」屬於不同主體，絕對不可互相關聯或互相取代。
-- causalLinks 最多 3 組；supersedes 最多 2 組（不可取代 pinned 記憶）；refinements 最多 4 筆。
+- causalLinks 最多 3 組；supersedes 最多 2 組（不可取代 pinned 記憶，newer 的日期必須晚於或等於 older，且兩者必須明確矛盾或過時；互補細節不可互相取代）；refinements 最多 4 筆。
 - refinements 只能修改標記為 auto 的雜亂口語原句（去掉無關語氣詞與前後廢話），必須保留原本人稱（「我」）與任何明確日期（如 12/16），不可把事件改成「對方/主人/Aibo」，已經很清楚的就不要改。
 
 【記憶清單（由新到舊）】
@@ -292,7 +296,8 @@ ${recentWishes ? `\n【參考：未完成願望】${recentWishes}` : ''}`
           if (newerIdx === olderIdx || !active[newerIdx] || !active[olderIdx]) continue
           const newer = byId.get(active[newerIdx].id)
           const older = byId.get(active[olderIdx].id)
-          if (!newer || !older || older.supersededById) continue
+          if (!newer || !older || older.supersededById || newer.supersededById) continue
+          if (newer.createdAt < older.createdAt) continue
           if (older.source === 'manual' || older.tier === 'core') continue
           if (getMemorySubject(newer) !== getMemorySubject(older)) continue
           older.supersededById = newer.id

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MemoryNote } from '../types/pet'
 import * as aiClient from './aiClient'
 import { loadDebugTrace, resetDebugTraceForTests } from './debugTrace'
-import { runSleepConsolidation } from './memoryConsolidation'
+import { runLocalGraphConsolidation, runSleepConsolidation } from './memoryConsolidation'
 import { createInitialPetState } from './storage'
 
 afterEach(() => {
@@ -136,4 +136,110 @@ describe('memoryConsolidation LLM distillation & safety guards', () => {
       supersededCount: 1,
     })
   })
+
+  it('rejects reverse-chronological supersedes where an older memory attempts to supersede a newer one', async () => {
+    const now = new Date('2026-12-16T06:40:00').getTime()
+    const state = createInitialPetState(now)
+    state.settings.geminiApiKey = 'AIzaSyTestConsolidation123'
+    state.sleep.lastConsolidatedAt = now - 30 * 3_600_000
+
+    const newerEightAm: MemoryNote = {
+      id: 'mem-new-8am',
+      subject: 'owner',
+      kind: 'episode',
+      category: 'event',
+      text: '八點才開始上班',
+      source: 'auto',
+      tier: 'archival',
+      createdAt: new Date('2026-12-16T06:39:00').getTime(),
+    }
+    const olderDec16Work: MemoryNote = {
+      id: 'mem-old-dec16',
+      subject: 'owner',
+      kind: 'episode',
+      category: 'event',
+      text: '12/16才上班',
+      source: 'auto',
+      tier: 'archival',
+      createdAt: new Date('2026-12-14T23:09:00').getTime(),
+    }
+    const filler1: MemoryNote = {
+      id: 'mem-filler-1',
+      subject: 'owner',
+      kind: 'profile',
+      category: 'preference',
+      text: '喜歡吃飯 麵只吃泡麵',
+      source: 'auto',
+      tier: 'archival',
+      createdAt: new Date('2026-12-08T21:48:00').getTime(),
+    }
+    const filler2: MemoryNote = {
+      id: 'mem-filler-2',
+      subject: 'owner',
+      kind: 'profile',
+      category: 'preference',
+      text: '我喜歡甜的',
+      source: 'auto',
+      tier: 'archival',
+      createdAt: new Date('2026-12-08T21:43:00').getTime(),
+    }
+
+    state.memories = [newerEightAm, olderDec16Work, filler1, filler2]
+
+    vi.spyOn(aiClient, 'callLightweightText').mockResolvedValue(
+      JSON.stringify({
+        causalLinks: [],
+        supersedes: [{ newer: 1, older: 0 }], // inverted: 12/14 tries to supersede 12/16
+        refinements: [],
+      })
+    )
+
+    const res = await runSleepConsolidation({
+      state,
+      nowMs: now,
+      trigger: 'auto_daily',
+    })
+
+    expect(res.supersededCount).toBe(0)
+    const newerAfter = res.memories.find((m) => m.id === 'mem-new-8am')!
+    const olderAfter = res.memories.find((m) => m.id === 'mem-old-dec16')!
+    expect(newerAfter.supersededById).toBeUndefined()
+    expect(olderAfter.links?.some((l) => l.relation === 'supersedes')).toBe(false)
+  })
+
+  it('heals legacy reverse-chronological supersededById and supersedes edges in runLocalGraphConsolidation', () => {
+    const olderCreatedAt = new Date('2026-12-14T23:09:00').getTime()
+    const newerCreatedAt = new Date('2026-12-16T06:39:00').getTime()
+    const corrupted: MemoryNote[] = [
+      {
+        id: 'mem-new-8am',
+        subject: 'owner',
+        kind: 'episode',
+        category: 'event',
+        text: '八點才開始上班',
+        source: 'auto',
+        tier: 'archival',
+        createdAt: newerCreatedAt,
+        supersededById: 'mem-old-dec16',
+      },
+      {
+        id: 'mem-old-dec16',
+        subject: 'owner',
+        kind: 'episode',
+        category: 'event',
+        text: '12/16才上班',
+        source: 'auto',
+        tier: 'archival',
+        createdAt: olderCreatedAt,
+        links: [{ targetId: 'mem-new-8am', relation: 'supersedes', weight: 0.9, note: '狀態更新' }],
+      },
+    ]
+
+    const healed = runLocalGraphConsolidation(corrupted, newerCreatedAt + 60_000)
+    const healedNewer = healed.memories.find((m) => m.id === 'mem-new-8am')!
+    const healedOlder = healed.memories.find((m) => m.id === 'mem-old-dec16')!
+    expect(healedNewer.supersededById).toBeUndefined()
+    expect(healedOlder.links?.some((l) => l.relation === 'supersedes')).toBe(false)
+  })
 })
+
