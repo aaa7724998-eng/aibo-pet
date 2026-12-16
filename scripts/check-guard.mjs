@@ -17,7 +17,6 @@ const DEFAULT_MAX_CSS_LINES = 450
 const LINE_LIMIT_ALLOWLIST = {
   'src/components/ChatRoom.tsx': 693,
   'src/components/notebook/MemoryTab.tsx': 596,
-  'src/services/diaryService.ts': 535,
   'src/App.tsx': 514,
 }
 
