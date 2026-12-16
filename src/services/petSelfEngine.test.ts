@@ -428,4 +428,17 @@ describe('petSelfEngine — Inner Agency & Desires + Context/Resonance wiring', 
     const desire = computePetInnerDesire(state, nightMs)
     expect(desire.activityUrge.title).not.toContain('夕陽')
   })
+
+  it('uses dedicated morning activity vibes for 05:00-09:59 instead of falling through to evening pool', () => {
+    const morningMs = new Date(2026, 11, 16, 6, 38, 0).getTime()
+    const state = createInitialPetState(morningMs)
+    state.wishlist = []
+    state.memories = []
+
+    const desire = computePetInnerDesire(state, morningMs)
+    expect(desire.activityUrge.id).toMatch(/^sensory_act_morning_/)
+    expect(desire.activityUrge.id).not.toBe('sensory_act_daily_share')
+    expect(desire.activityUrge.id).not.toBe('sensory_act_playful_spark')
+  })
 })
+

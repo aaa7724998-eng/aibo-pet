@@ -108,6 +108,11 @@ const EVENING_ACTIVITY_VIBES: SensoryAxisSeed[] = [
   { id: 'daily_share', emoji: '💬', vibe: '有點好奇你今天遇到什麼怪事，想邊聽你講邊一起亂聊', reason: '晚上最想聽你的生活碎片', entities: ['聊天', '日常'] },
 ]
 
+const MORNING_ACTIVITY_VIBES: SensoryAxisSeed[] = [
+  { id: 'morning_stretch', emoji: '🌅', vibe: '剛醒來還帶點懶洋洋的感覺，想慢慢伸個懶腰陪你一起開機', reason: '剛睡醒適合輕鬆暖機的節奏', entities: ['剛醒來', '慢慢來'] },
+  { id: 'morning_check', emoji: '☀️', vibe: '早上腦袋剛清亮起來，有點好奇你今天接下來打算怎麼過', reason: '一早精神剛回來想聊今天安排', entities: ['早上', '今天安排'] },
+]
+
 function stableHash(seed: string): number {
   let h = 2166136261
   for (let i = 0; i < seed.length; i++) {
@@ -278,9 +283,11 @@ export function computePetInnerDesire(
       ? RAINY_ACTIVITY_VIBES
       : hour >= 22 || hour < 5
         ? NIGHT_ACTIVITY_VIBES
-        : hour >= 10 && hour < 17
-          ? DAYTIME_ACTIVITY_VIBES
-          : EVENING_ACTIVITY_VIBES
+        : hour >= 5 && hour < 10
+          ? MORNING_ACTIVITY_VIBES
+          : hour >= 10 && hour < 17
+            ? DAYTIME_ACTIVITY_VIBES
+            : EVENING_ACTIVITY_VIBES
     const u = pickBySeed(vibePool, petSeed >>> 1)
     activityUrge = {
       id: `sensory_act_${u.id}`,
