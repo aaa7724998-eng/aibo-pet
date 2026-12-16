@@ -1,0 +1,266 @@
+/* Illustrated Japanese Cozy Room (Home Tab) & Dark Mode Parity */
+.home-room-view {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  user-select: none;
+}
+
+.cozy-room-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+  --room-wall: #f9f2e7;
+  --room-wall-shade: #f1e6d6;
+  --room-wainscot: #e8d8c3;
+  --room-wainscot-line: rgba(128, 96, 68, 0.14);
+  --room-floor-top: #dfc8ac;
+  --room-floor-bot: #cfa982;
+  --room-wood-casing: #b88a62;
+  --room-wood-sill: #a67850;
+  --room-rug-outer: #f5ecdf;
+  --room-rug-inner: #eadbc6;
+  --room-rug-border: rgba(166, 120, 80, 0.22);
+}
+
+/* Freeze all room SVG/CSS animations when hidden */
+.cozy-room-backdrop.is-paused,
+.cozy-room-backdrop.is-paused * {
+  animation-play-state: paused !important;
+}
+
+.cozy-room-backdrop.is-dusk {
+  --room-wall: #f6e7dc;
+  --room-wall-shade: #ebd4c5;
+  --room-wainscot: #dfcab8;
+  --room-floor-top: #d6b697;
+  --room-floor-bot: #c19773;
+}
+
+.cozy-room-backdrop.is-rain {
+  --room-wall: #edf0f1;
+  --room-wall-shade: #dfe5e8;
+  --room-wainscot: #d6dcd9;
+  --room-floor-top: #cfc4b6;
+  --room-floor-bot: #b9ab9a;
+}
+
+.cozy-room-backdrop.is-night {
+  --room-wall: #242126;
+  --room-wall-shade: #1c1a20;
+  --room-wainscot: #2f2824;
+  --room-wainscot-line: rgba(255, 240, 224, 0.06);
+  --room-floor-top: #342922;
+  --room-floor-bot: #241c17;
+  --room-wood-casing: #543e2e;
+  --room-wood-sill: #463325;
+  --room-rug-outer: #3a3029;
+  --room-rug-inner: #463a31;
+  --room-rug-border: rgba(255, 238, 218, 0.12);
+}
+
+/* Upper Plaster Wall */
+.room-wall-upper {
+  position: absolute;
+  inset: 0 0 36% 0;
+  background:
+    radial-gradient(circle at 50% 24%, rgba(255, 255, 255, 0.35), transparent 62%),
+    linear-gradient(180deg, var(--room-wall) 0%, var(--room-wall-shade) 100%);
+}
+
+/* Japanese Wooden Wainscoting */
+.room-wall-wainscot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 56%;
+  height: 15%;
+  background:
+    repeating-linear-gradient(
+      90deg,
+      transparent 0px,
+      transparent 34px,
+      var(--room-wainscot-line) 34px,
+      var(--room-wainscot-line) 35px
+    ),
+    linear-gradient(180deg, var(--room-wainscot) 0%, color-mix(in srgb, var(--room-wainscot) 85%, #8a6444) 100%);
+  border-top: 4px solid color-mix(in srgb, var(--room-wood-sill) 45%, var(--room-wainscot));
+  border-bottom: 3px solid rgba(90, 62, 38, 0.16);
+}
+
+/* Warm Oak Wood Floor */
+.room-floor-wood {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 71%;
+  bottom: 0;
+  background:
+    repeating-linear-gradient(
+      180deg,
+      transparent 0px,
+      transparent 28px,
+      rgba(90, 60, 34, 0.08) 28px,
+      rgba(90, 60, 34, 0.08) 29px
+    ),
+    linear-gradient(180deg, var(--room-floor-top) 0%, var(--room-floor-bot) 100%);
+}
+
+/* Centered Arched Japanese Window */
+.room-window-frame {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 74px);
+  left: 50%;
+  transform: translate3d(-50%, 0, 0);
+  width: min(74vw, 310px);
+  aspect-ratio: 260 / 220;
+}
+
+.room-window-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.win-casing {
+  fill: var(--room-wood-casing);
+}
+
+.win-mullion {
+  stroke: var(--room-wood-casing);
+}
+
+.win-sill {
+  fill: var(--room-wood-sill);
+}
+
+.win-clouds {
+  animation: windowCloudDrift 22s ease-in-out infinite alternate;
+}
+
+@keyframes windowCloudDrift {
+  from { transform: translateX(-6px); }
+  to { transform: translateX(8px); }
+}
+
+.win-star {
+  animation: windowStarTwinkle 3.2s ease-in-out infinite alternate;
+}
+.win-star.s2 { animation-delay: 0.9s; }
+.win-star.s3 { animation-delay: 1.8s; }
+
+@keyframes windowStarTwinkle {
+  from { opacity: 0.35; }
+  to { opacity: 1; }
+}
+
+.win-rain-group {
+  animation: windowRainFall 1.15s linear infinite;
+}
+
+@keyframes windowRainFall {
+  from { transform: translate(6px, -16px); opacity: 0.85; }
+  to { transform: translate(-10px, 28px); opacity: 0.25; }
+}
+
+.mug-steam {
+  animation: mugSteamRise 3s ease-in-out infinite;
+}
+.mug-steam.s2 {
+  animation-delay: 1.2s;
+}
+
+@keyframes mugSteamRise {
+  0% { transform: translateY(2px); opacity: 0; }
+  45% { opacity: 0.72; }
+  100% { transform: translateY(-5px); opacity: 0; }
+}
+
+/* Pure GPU-Friendly Diagonal Warm Sunbeams (zero mix-blend-mode software readback) */
+.room-sunbeams {
+  position: absolute;
+  top: 26%;
+  left: -14%;
+  width: 128%;
+  height: 185%;
+  background: linear-gradient(
+    158deg,
+    rgba(255, 246, 220, 0.26) 0%,
+    rgba(255, 242, 208, 0.11) 44%,
+    rgba(255, 242, 208, 0) 76%
+  );
+  clip-path: polygon(16% 0%, 84% 0%, 100% 100%, 0% 100%);
+  animation: sunbeamBreathe 7.5s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+
+.cozy-room-backdrop.is-dusk .room-sunbeams {
+  background: linear-gradient(
+    158deg,
+    rgba(255, 200, 152, 0.28) 0%,
+    rgba(255, 182, 130, 0.1) 48%,
+    rgba(255, 182, 130, 0) 78%
+  );
+}
+
+@keyframes sunbeamBreathe {
+  from { opacity: 0.68; }
+  to { opacity: 1; }
+}
+
+/* Woven Circular Floor Rug beneath Aibo */
+.room-woven-rug {
+  position: absolute;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 92px);
+  transform: translate3d(-50%, 0, 0);
+  width: min(82vw, 350px);
+  height: 92px;
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse at center,
+    var(--room-rug-inner) 0%,
+    var(--room-rug-inner) 56%,
+    var(--room-rug-outer) 57%,
+    var(--room-rug-outer) 100%
+  );
+  border: 2px dashed var(--room-rug-border);
+  box-shadow: 0 8px 20px rgba(56, 38, 22, 0.11);
+}
+
+/* Dark Mode Parity for Cozy Room Architectural Elements */
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='system'] .cozy-room-backdrop:not(.is-night) {
+    --room-wall: #27211d;
+    --room-wall-shade: #1e1916;
+    --room-wainscot: #312822;
+    --room-wainscot-line: rgba(255, 240, 224, 0.06);
+    --room-floor-top: #382c24;
+    --room-floor-bot: #271f19;
+    --room-wood-casing: #6e523c;
+    --room-wood-sill: #5c4330;
+    --room-rug-outer: #3c322b;
+    --room-rug-inner: #493d34;
+    --room-rug-border: rgba(255, 238, 218, 0.14);
+  }
+}
+
+:root[data-theme='dark'] .cozy-room-backdrop:not(.is-night) {
+  --room-wall: #27211d;
+  --room-wall-shade: #1e1916;
+  --room-wainscot: #312822;
+  --room-wainscot-line: rgba(255, 240, 224, 0.06);
+  --room-floor-top: #382c24;
+  --room-floor-bot: #271f19;
+  --room-wood-casing: #6e523c;
+  --room-wood-sill: #5c4330;
+  --room-rug-outer: #3c322b;
+  --room-rug-inner: #493d34;
+  --room-rug-border: rgba(255, 238, 218, 0.14);
+}

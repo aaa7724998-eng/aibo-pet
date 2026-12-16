@@ -1,0 +1,373 @@
+/* Minimal Floating Top HUD (Ceramic Translucent — 0 GPU Blur Over WebGL!) */
+.room-floating-hud {
+  position: relative;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) 14px 4px;
+  flex-shrink: 0;
+}
+
+.room-identity-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 12px 5px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-card) 93%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border-strong) 80%, rgba(255, 255, 255, 0.6));
+  box-shadow: var(--shadow-sm), var(--highlight-inner);
+  min-width: 0;
+}
+
+.room-id-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2px solid var(--bg-card);
+  background: var(--accent-soft);
+  flex-shrink: 0;
+}
+
+.room-id-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.room-id-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.room-id-name {
+  font-family: var(--font-display);
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--ink-primary);
+  line-height: 1.1;
+}
+
+.room-bond-mini-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.room-id-sub {
+  font-size: 10.5px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.room-hud-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.room-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 80%, rgba(255, 255, 255, 0.6));
+  background: color-mix(in srgb, var(--bg-card) 93%, transparent);
+  color: var(--ink-primary);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  box-shadow: var(--shadow-sm), var(--highlight-inner);
+  transition: transform 0.18s var(--spring-bouncy);
+}
+
+.room-status-pill.live {
+  background: color-mix(in srgb, var(--accent-soft) 94%, var(--bg-card));
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  color: var(--accent);
+}
+
+.room-status-pill:active {
+  transform: scale(0.94);
+}
+
+.room-icon-orb {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 80%, rgba(255, 255, 255, 0.6));
+  background: color-mix(in srgb, var(--bg-card) 93%, transparent);
+  color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--shadow-sm), var(--highlight-inner);
+  flex-shrink: 0;
+  transition: transform 0.2s var(--spring-bouncy), color 0.16s ease, background 0.16s ease;
+}
+
+.room-icon-orb:hover {
+  color: var(--ink-primary);
+  transform: translateY(-1px);
+}
+
+.room-icon-orb:active {
+  transform: scale(0.92);
+}
+
+.room-icon-orb.attention {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+/* Main Full-Bleed Interactive Pet Canvas & Floating Side Orbs */
+.home-pet-stage {
+  position: relative;
+  z-index: 4;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-bottom: 120px;
+  cursor: pointer;
+  outline: none;
+}
+
+.home-pet-stage .live2d-mount {
+  width: 100%;
+  height: 100%;
+  max-width: 520px;
+  position: relative;
+  z-index: 4;
+}
+
+.home-pet-stage .pet-ground-shadow {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 126px);
+  width: 160px;
+  height: 22px;
+}
+
+.room-whisper-cloud {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translate3d(-50%, 0, 0);
+  z-index: 15;
+  max-width: min(82vw, 310px);
+  padding: 9px 15px;
+  border-radius: 20px;
+  background: color-mix(in srgb, var(--bg-card) 96%, transparent);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-md), var(--highlight-inner);
+  color: var(--ink-primary);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: center;
+  line-height: 1.45;
+  animation: whisperPop 0.3s var(--spring-bouncy);
+  pointer-events: none;
+}
+
+.room-accessory-tag {
+  position: absolute;
+  top: 14px;
+  left: 16px;
+  z-index: 8;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-secondary);
+  background: color-mix(in srgb, var(--bg-card) 90%, transparent);
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-soft);
+}
+
+/* Right-Edge Thumb-Friendly Action Orbs (Ceramic Translucent — 0 GPU Blur Over WebGL!) */
+.room-side-orbs {
+  position: absolute;
+  right: 14px;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 148px);
+  z-index: 14;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.room-action-orb {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 82%, rgba(255, 255, 255, 0.6));
+  background: color-mix(in srgb, var(--bg-card) 93%, transparent);
+  color: var(--ink-primary);
+  box-shadow: var(--shadow-md), var(--highlight-inner);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  transition: transform 0.22s var(--spring-bouncy), background 0.16s ease, color 0.16s ease;
+}
+
+.room-action-orb span {
+  font-family: var(--font-display);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.room-action-orb:hover:not(:disabled) {
+  transform: scale(1.06);
+}
+
+.room-action-orb:active:not(:disabled) {
+  transform: scale(0.91);
+}
+
+.room-action-orb:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.room-action-orb.active,
+.room-action-orb.accent {
+  background: linear-gradient(145deg, #ec8e76 0%, var(--accent) 100%);
+  border-color: rgba(255, 255, 255, 0.3);
+  color: var(--ink-on-accent);
+  box-shadow: var(--shadow-float), inset 0 1px 0 rgba(255, 255, 255, 0.34);
+}
+
+.room-snack-cluster {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.room-snack-popout {
+  position: absolute;
+  right: 60px;
+  top: 50%;
+  transform: translate3d(0, -50%, 0);
+  display: flex;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-card) 96%, transparent);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg), var(--highlight-inner);
+  animation: snackSlideIn 0.24s var(--spring-bouncy);
+  white-space: nowrap;
+}
+
+@keyframes snackSlideIn {
+  from {
+    opacity: 0;
+    transform: translate3d(14px, -50%, 0) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, -50%, 0) scale(1);
+  }
+}
+
+.room-snack-pill {
+  border: 1px solid var(--border-soft);
+  background: var(--bg-soft);
+  color: var(--ink-primary);
+  border-radius: 999px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: transform 0.18s var(--spring-bouncy), background 0.15s ease;
+}
+
+.room-snack-pill:hover {
+  background: var(--accent-soft);
+}
+
+.room-snack-pill:active {
+  transform: scale(0.92);
+}
+
+/* Floating Quick-Chat Bar above Bottom Dock */
+.room-bottom-chat-bar {
+  position: absolute;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 80px);
+  transform: translate3d(-50%, 0, 0);
+  z-index: 14;
+  width: min(calc(100vw - 28px), 406px);
+}
+
+.room-chat-launcher {
+  width: 100%;
+  border: 1px solid color-mix(in srgb, var(--border-strong) 82%, rgba(255, 255, 255, 0.6));
+  background: color-mix(in srgb, var(--bg-card) 94%, transparent);
+  border-radius: 999px;
+  padding: 8px 8px 8px 12px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  box-shadow: var(--shadow-md), var(--highlight-inner);
+  transition: transform 0.2s var(--spring-bouncy), box-shadow 0.18s ease;
+}
+
+.room-chat-launcher:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-lg), var(--highlight-inner);
+}
+
+.room-chat-launcher:active {
+  transform: scale(0.97);
+}
+
+.room-chat-launcher-icon {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.room-chat-launcher-text {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  font-size: 13px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.room-chat-launcher-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: linear-gradient(145deg, #ec8e76 0%, var(--accent) 100%);
+  color: var(--ink-on-accent);
+  font-size: 12px;
+  font-weight: 700;
+  flex-shrink: 0;
+}

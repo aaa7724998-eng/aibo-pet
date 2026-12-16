@@ -1,0 +1,172 @@
+/* Desktop & Tablet Landscape Adaptation (> 860px):
+   Left Floating Glass Navigation Rail + Wide Framed Canvas
+   -------------------------------------------------------------------------- */
+@media (min-width: 861px) {
+  .app-shell-v2 {
+    flex-direction: row;
+    padding: 16px 18px 16px 104px;
+    background:
+      radial-gradient(circle at 12% 14%, color-mix(in srgb, var(--accent-soft) 50%, transparent), transparent 36%),
+      var(--bg-page);
+  }
+
+  .app-stage-viewport {
+    max-width: 980px;
+    margin: 0 auto;
+    border-radius: 30px;
+    border: 1px solid var(--border-soft);
+    box-shadow: var(--shadow-lg), var(--highlight-inner);
+    background: var(--bg-card);
+  }
+
+  .app-dock {
+    left: 18px;
+    top: 50%;
+    bottom: auto;
+    transform: translate3d(0, -50%, 0);
+    width: 72px;
+    height: auto;
+    padding: 12px 7px;
+    border-radius: 32px;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .dock-brand-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    background: transparent;
+    padding: 0;
+  }
+
+  .dock-brand-avatar {
+    width: 42px;
+    height: 42px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 2px solid var(--bg-card);
+    box-shadow: var(--shadow-sm);
+    background: var(--accent-soft);
+    transition: transform 0.24s var(--spring-bouncy);
+  }
+
+  .dock-brand-btn:hover .dock-brand-avatar {
+    transform: scale(1.08);
+  }
+
+  .dock-track {
+    width: 100%;
+    grid-template-columns: 1fr;
+    grid-template-rows: repeat(4, 1fr);
+    gap: 4px;
+  }
+
+  .dock-active-pill {
+    width: 100%;
+    height: calc(25% - 3px);
+    bottom: auto;
+    border-radius: 20px;
+    transform: translate3d(0, calc(var(--dock-index, 0) * (100% + 4px)), 0);
+  }
+
+  .dock-tab-btn {
+    min-height: 54px;
+    border-radius: 20px;
+  }
+
+  .dock-desktop-settings {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    border: 1px solid var(--border-soft);
+    background: var(--bg-soft);
+    color: var(--ink-secondary);
+    transition: transform 0.22s var(--spring-bouncy);
+  }
+
+  .dock-desktop-settings:hover {
+    transform: rotate(22deg) scale(1.06);
+  }
+
+  .room-bottom-chat-bar {
+    bottom: 22px;
+  }
+
+  .room-side-orbs {
+    right: 22px;
+    bottom: 96px;
+  }
+
+  .room-woven-rug {
+    bottom: 36px;
+    width: 380px;
+    height: 102px;
+  }
+
+  .home-pet-stage {
+    padding-bottom: 64px;
+  }
+
+  .home-pet-stage .pet-ground-shadow {
+    bottom: 68px;
+  }
+
+  .chat-fullscreen-view .chat-composer {
+    padding-bottom: 14px;
+  }
+
+  .editorial-page-inner {
+    padding: 24px 28px 36px;
+  }
+}
+
+/* Toast Positioning in 4-Tab Shell
+   -------------------------------------------------------------------------- */
+.app-shell-v2 .toast-bar {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 84px);
+}
+
+@media (min-width: 861px) {
+  .app-shell-v2 .toast-bar {
+    bottom: 24px;
+  }
+}
+
+/* Respect Reduced Motion
+   -------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .app-view-frame,
+  .win-clouds,
+  .win-star,
+  .win-rain-group,
+  .mug-steam,
+  .room-sunbeams,
+  .dock-dot.live,
+  .water-wave,
+  .inline-unread-dot {
+    animation: none !important;
+  }
+}
+
+/* Mobile Soft-Keyboard Guard: hide floating bottom dock (.app-dock) & drop 84px composer offset while typing */
+@media (max-width: 860px) {
+  :root[data-keyboard='open'] .app-dock {
+    display: none !important;
+  }
+
+  :root[data-keyboard='open'] .chat-fullscreen-view .chat-composer {
+    padding-bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  }
+}

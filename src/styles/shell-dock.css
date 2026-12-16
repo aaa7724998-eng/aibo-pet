@@ -1,0 +1,190 @@
+/* 1. Root 4-Tab App Shell & GPU-Composited Layer System
+   -------------------------------------------------------------------------- */
+.app-shell-v2 {
+  position: relative;
+  width: 100%;
+  height: var(--app-vh, 100dvh);
+  overflow: hidden;
+  background: var(--bg-page);
+  display: flex;
+  flex-direction: column;
+}
+
+.app-stage-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* Keep-Alive Home Layer: never unmounts WebGL Live2D, freezes cleanly when hidden */
+.home-layer-persistent {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  transition: opacity 0.18s var(--ease-effects);
+  will-change: opacity;
+}
+
+.home-layer-persistent.is-visible {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.home-layer-persistent.is-hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+
+/* Secondary Full-Screen Views (Chat / Life / Journal) */
+.app-view-frame {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  animation: viewFadeSlide 0.2s var(--ease-effects) both;
+  will-change: transform, opacity;
+}
+
+@keyframes viewFadeSlide {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* 2. Floating Liquid-Glass 4-Tab Bottom Dock (Mobile Default)
+   -------------------------------------------------------------------------- */
+.app-dock {
+  position: fixed;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+  transform: translate3d(-50%, 0, 0);
+  z-index: 40;
+  width: min(calc(100vw - 24px), 412px);
+  padding: 5px;
+  border-radius: 30px;
+  background: color-mix(in srgb, var(--bg-card) 88%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid color-mix(in srgb, var(--border-strong) 85%, rgba(255, 255, 255, 0.5));
+  box-shadow:
+    0 12px 30px rgba(45, 32, 24, 0.13),
+    0 3px 8px rgba(45, 32, 24, 0.05),
+    var(--highlight-inner);
+  display: flex;
+  align-items: center;
+  contain: layout style;
+}
+
+.dock-brand-btn,
+.dock-desktop-settings {
+  display: none;
+}
+
+.dock-track {
+  position: relative;
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  align-items: center;
+}
+
+.dock-active-pill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 25%;
+  border-radius: 24px;
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--accent) 18%, var(--bg-card)),
+    color-mix(in srgb, var(--accent-soft) 92%, var(--bg-card))
+  );
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 16%, transparent), var(--highlight-inner);
+  transform: translate3d(calc(var(--dock-index, 0) * 100%), 0, 0);
+  transition: transform 0.32s var(--spring-bouncy);
+  will-change: transform;
+  pointer-events: none;
+}
+
+.dock-tab-btn {
+  position: relative;
+  z-index: 2;
+  border: none;
+  background: transparent;
+  padding: 7px 4px 6px;
+  min-height: 50px;
+  border-radius: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  color: var(--ink-muted);
+  transition: color 0.16s var(--ease-effects), transform 0.18s var(--spring-bouncy);
+}
+
+.dock-tab-btn.active {
+  color: var(--accent);
+}
+
+.dock-tab-btn:active {
+  transform: scale(0.92);
+}
+
+.dock-icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.24s var(--spring-bouncy);
+}
+
+.dock-tab-btn.active .dock-icon-wrap {
+  transform: translate3d(0, -1px, 0) scale(1.06);
+}
+
+.dock-tab-label {
+  font-family: var(--font-display);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: 1.1;
+}
+
+.dock-dot {
+  position: absolute;
+  top: -2px;
+  right: -5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 1.5px solid var(--bg-card);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.dock-dot.live {
+  background: #22c55e;
+  box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.28);
+  animation: dockLivePulse 2s ease-in-out infinite;
+}
+
+@keyframes dockLivePulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.24); opacity: 0.8; }
+}

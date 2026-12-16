@@ -7,11 +7,12 @@ const ROOT = path.resolve(__dirname, '..')
 const SRC_DIR = path.join(ROOT, 'src')
 
 const DEFAULT_MAX_TS_LINES = 450
+const DEFAULT_MAX_CSS_LINES = 450
 
 /**
- * Ratchet allowlist for legacy files exceeding 450 lines.
+ * Ratchet allowlist for legacy TS/TSX files exceeding 450 lines.
  * Values are hard ceilings (current line counts): files may shrink or be split, NEVER grow.
- * Phase 3 will split the heaviest services/hooks and remove them from this list.
+ * Phase 1B splits the remaining TS/TSX files and removes them from this list.
  */
 const LINE_LIMIT_ALLOWLIST = {
   'src/components/ChatRoom.tsx': 693,
@@ -21,11 +22,6 @@ const LINE_LIMIT_ALLOWLIST = {
   'src/services/gpsRoamingService.ts': 527,
   'src/App.tsx': 514,
   'src/services/navigationService.ts': 473,
-  'src/styles/redesign-v2.css': 1326,
-  'src/styles/chat.css': 735,
-  'src/styles/app.css': 691,
-  'src/styles/drawers.css': 679,
-  'src/styles/atmosphere-mobile.css': 523,
 }
 
 const BANNED_PROMPT_META_PHRASES = [
@@ -64,7 +60,7 @@ function countLines(content) {
 
 const errors = []
 
-// 1. Line-count ratchet check on src/**/*.{ts,tsx} and allowlisted CSS
+// 1. Line-count ratchet check on src/**/*.{ts,tsx} and src/**/*.css
 for (const absPath of walkFiles(SRC_DIR)) {
   const rel = path.relative(ROOT, absPath).replace(/\\/g, '/')
   const isTest = /\.test\.[jt]sx?$/.test(rel)
@@ -75,7 +71,7 @@ for (const absPath of walkFiles(SRC_DIR)) {
 
   const content = fs.readFileSync(absPath, 'utf8')
   const lines = countLines(content)
-  const limit = LINE_LIMIT_ALLOWLIST[rel] ?? (isTs ? DEFAULT_MAX_TS_LINES : Infinity)
+  const limit = LINE_LIMIT_ALLOWLIST[rel] ?? (isCss ? DEFAULT_MAX_CSS_LINES : DEFAULT_MAX_TS_LINES)
   if (lines > limit) {
     errors.push(
       `[size] ${rel}: ${lines} lines exceeds limit ${limit}. Split into focused modules instead of expanding.`

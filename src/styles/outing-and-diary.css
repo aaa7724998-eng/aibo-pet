@@ -1,11 +1,6 @@
 /* =========================================================
    Auto-Diary Unread Dot, Topic Stamps & Sticky-Note Replies
    ========================================================= */
-.icon-pill-btn {
-  position: relative;
-}
-
-.unread-dot,
 .inline-unread-dot {
   display: inline-block;
   width: 8px;
@@ -14,12 +9,6 @@
   background: var(--accent);
   box-shadow: 0 0 0 2px var(--bg-card);
   animation: diaryDotPulse 2.2s ease-in-out infinite;
-}
-
-.unread-dot {
-  position: absolute;
-  top: 4px;
-  right: 5px;
 }
 
 .inline-unread-dot {
@@ -112,12 +101,6 @@
 /* =========================================================
    Outing, Away-Note Card, Souvenir Shelf & Postcard Gallery
    ========================================================= */
-.care-tabs.six-cols {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
-}
-
 .away-trip-card {
   max-width: 280px;
   padding: 18px 20px;
@@ -330,7 +313,3 @@
   transition: left 0.8s ease;
 }
 
-.gps-radius-locked {
-  opacity: 0.48;
-  cursor: not-allowed;
-}
