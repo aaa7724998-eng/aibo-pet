@@ -1,4 +1,6 @@
-import { Pin, Star, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, Pin, Star, Trash2 } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { isStaleEpisode } from '../../services/hippocampus'
 import { inferMemoryCategory, MEMORY_CATEGORY_META } from '../../services/memoryObserver'
 import type { computePetInnerDesire } from '../../services/petSelfEngine'
 import type { ChatTurn, MemoryNote, MemorySubject } from '../../types/pet'
@@ -117,6 +119,97 @@ export function CorePromotionBanner({
   )
 }
 
+function MemoryNoteCard({
+  memory: m,
+  developerMode,
+  onToggleMemoryTier,
+  onDeleteMemory,
+}: {
+  memory: MemoryNote
+  developerMode: boolean
+  onToggleMemoryTier: (id: string) => void
+  onDeleteMemory: (id: string) => void
+}) {
+  const cat = m.category ?? inferMemoryCategory(m.text)
+  const meta = MEMORY_CATEGORY_META[cat]
+  const isCore = m.tier === 'core' || (m.tier === undefined && m.source === 'manual')
+  const hasVec = Array.isArray(m.embedding) && m.embedding.length > 0
+  const linkCount = m.links?.length ?? 0
+  const reinforceCount = m.reinforcements ?? 1
+  const isActiveLoop = Boolean(m.openLoopDueAt && !m.openLoopResolvedAt && !m.supersededById)
+  const isSuperseded = Boolean(m.supersededById)
+  return (
+    <div
+      className="memory-item"
+      style={isSuperseded ? { opacity: 0.58 } : undefined}
+    >
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div className="mem-meta-row">
+          <span className="mem-badge">
+            {meta.emoji} {meta.label}
+          </span>
+          <span className={`mem-tier-tag ${isCore ? 'core' : 'archival'}`}>
+            {isCore ? '📌 核心' : developerMode ? '🗄️ 海馬迴' : '🗄️ 封存'}
+          </span>
+          {hasVec && (
+            <span className="mem-vec-tag" title="已建立語義向量">
+              🧠
+            </span>
+          )}
+          {reinforceCount >= 2 && (
+            <span className="mem-vec-tag" title={`重複強化 ${reinforceCount} 次，已固化穩定記憶`}>
+              ×{reinforceCount}
+            </span>
+          )}
+          {linkCount > 0 && (
+            <span className="mem-vec-tag" title={`已連結 ${linkCount} 條關聯記憶`}>
+              🔗 {linkCount}
+            </span>
+          )}
+          {isActiveLoop && (
+            <span className="mem-vec-tag" title="時間到了會順口關心">
+              🔔 惦記中
+            </span>
+          )}
+          {isSuperseded && (
+            <span className="mem-vec-tag" title="已有較新狀態取代這條紀錄">
+              歷史
+            </span>
+          )}
+        </div>
+        <div
+          style={{
+            marginTop: 3,
+            lineHeight: 1.45,
+            textDecoration: isSuperseded ? 'line-through' : undefined,
+          }}
+        >
+          {m.text}
+        </div>
+      </div>
+      <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+        <button
+          type="button"
+          className={`memory-del-btn ${isCore ? 'pinned' : ''}`}
+          onClick={() => onToggleMemoryTier(m.id)}
+          title={isCore ? '移至封存' : '釘選為核心記憶'}
+          aria-label={isCore ? '移至海馬迴封存' : '釘選為核心記憶'}
+        >
+          <Pin size={13} />
+        </button>
+        <button
+          type="button"
+          className="memory-del-btn"
+          onClick={() => onDeleteMemory(m.id)}
+          aria-label="刪除這條記憶"
+        >
+          <Trash2 size={14} />
+        </button>
+      </div>
+    </div>
+  )
+}
+
 export function MemoryNoteList({
   memories,
   scopedCount,
@@ -132,6 +225,21 @@ export function MemoryNoteList({
   onToggleMemoryTier: (id: string) => void
   onDeleteMemory: (id: string) => void
 }) {
+  const [showFolded, setShowFolded] = useState(false)
+  const [nowMs] = useState(() => Date.now())
+  const { activeMemories, foldedMemories } = useMemo(() => {
+    const active: MemoryNote[] = []
+    const folded: MemoryNote[] = []
+    for (const m of memories) {
+      const isFoldable =
+        Boolean(m.supersededById) ||
+        (m.source !== 'manual' && m.tier !== 'core' && isStaleEpisode(m, nowMs))
+      if (isFoldable) folded.push(m)
+      else active.push(m)
+    }
+    return { activeMemories: active, foldedMemories: folded }
+  }, [memories, nowMs])
+
   if (memories.length === 0) {
     return (
       <p className="field-hint" style={{ marginTop: 8 }}>
@@ -144,90 +252,58 @@ export function MemoryNoteList({
     )
   }
 
+  const effectiveShowFolded = showFolded || activeMemories.length === 0
+
   return (
-    <div className="memory-list" style={{ marginTop: 8 }}>
-      {memories.map((m) => {
-        const cat = m.category ?? inferMemoryCategory(m.text)
-        const meta = MEMORY_CATEGORY_META[cat]
-        const isCore = m.tier === 'core' || (m.tier === undefined && m.source === 'manual')
-        const hasVec = Array.isArray(m.embedding) && m.embedding.length > 0
-        const linkCount = m.links?.length ?? 0
-        const reinforceCount = m.reinforcements ?? 1
-        const isActiveLoop = Boolean(m.openLoopDueAt && !m.openLoopResolvedAt && !m.supersededById)
-        const isSuperseded = Boolean(m.supersededById)
-        return (
-          <div
-            key={m.id}
-            className="memory-item"
-            style={isSuperseded ? { opacity: 0.58 } : undefined}
+    <>
+      {activeMemories.length > 0 && (
+        <div className="memory-list" style={{ marginTop: 8 }}>
+          {activeMemories.map((m) => (
+            <MemoryNoteCard
+              key={m.id}
+              memory={m}
+              developerMode={developerMode}
+              onToggleMemoryTier={onToggleMemoryTier}
+              onDeleteMemory={onDeleteMemory}
+            />
+          ))}
+        </div>
+      )}
+      {foldedMemories.length > 0 && (
+        <div style={{ marginTop: 8 }}>
+          <button
+            type="button"
+            className="btn-secondary"
+            aria-expanded={effectiveShowFolded}
+            style={{
+              width: '100%',
+              fontSize: 11.5,
+              padding: '6px 10px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+            }}
+            onClick={() => setShowFolded((v) => !v)}
           >
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div className="mem-meta-row">
-                <span className="mem-badge">
-                  {meta.emoji} {meta.label}
-                </span>
-                <span className={`mem-tier-tag ${isCore ? 'core' : 'archival'}`}>
-                  {isCore ? '📌 核心' : developerMode ? '🗄️ 海馬迴' : '🗄️ 封存'}
-                </span>
-                {hasVec && (
-                  <span className="mem-vec-tag" title="已建立語義向量">
-                    🧠
-                  </span>
-                )}
-                {reinforceCount >= 2 && (
-                  <span className="mem-vec-tag" title={`重複強化 ${reinforceCount} 次，已固化穩定記憶`}>
-                    ×{reinforceCount}
-                  </span>
-                )}
-                {linkCount > 0 && (
-                  <span className="mem-vec-tag" title={`已連結 ${linkCount} 條關聯記憶`}>
-                    🔗 {linkCount}
-                  </span>
-                )}
-                {isActiveLoop && (
-                  <span className="mem-vec-tag" title="時間到了會順口關心">
-                    🔔 惦記中
-                  </span>
-                )}
-                {isSuperseded && (
-                  <span className="mem-vec-tag" title="已有較新狀態取代這條紀錄">
-                    歷史
-                  </span>
-                )}
-              </div>
-              <div
-                style={{
-                  marginTop: 3,
-                  lineHeight: 1.45,
-                  textDecoration: isSuperseded ? 'line-through' : undefined,
-                }}
-              >
-                {m.text}
-              </div>
+            <span>📦 過往記事與歷史紀錄（{foldedMemories.length} 條）</span>
+            {effectiveShowFolded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          </button>
+          {effectiveShowFolded && (
+            <div className="memory-list" style={{ marginTop: 6 }}>
+              {foldedMemories.map((m) => (
+                <MemoryNoteCard
+                  key={m.id}
+                  memory={m}
+                  developerMode={developerMode}
+                  onToggleMemoryTier={onToggleMemoryTier}
+                  onDeleteMemory={onDeleteMemory}
+                />
+              ))}
             </div>
-            <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
-              <button
-                type="button"
-                className={`memory-del-btn ${isCore ? 'pinned' : ''}`}
-                onClick={() => onToggleMemoryTier(m.id)}
-                title={isCore ? '移至封存' : '釘選為核心記憶'}
-                aria-label={isCore ? '移至海馬迴封存' : '釘選為核心記憶'}
-              >
-                <Pin size={13} />
-              </button>
-              <button
-                type="button"
-                className="memory-del-btn"
-                onClick={() => onDeleteMemory(m.id)}
-                aria-label="刪除這條記憶"
-              >
-                <Trash2 size={14} />
-              </button>
-            </div>
-          </div>
-        )
-      })}
-    </div>
+          )}
+        </div>
+      )}
+    </>
   )
 }
 

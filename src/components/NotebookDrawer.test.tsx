@@ -193,4 +193,55 @@ describe('NotebookDrawer', () => {
     fireEvent.click(screen.getByRole('button', { name: /收進核心/ }))
     expect(onToggleMemoryTier).toHaveBeenCalledWith('m-stable-coffee')
   })
+
+  it('folds stale episodes and superseded history items behind expandable summary toggle', () => {
+    const now = Date.now()
+    const memories: MemoryNote[] = [
+      {
+        id: 'm-active',
+        text: '最愛喝無糖烏龍茶',
+        source: 'auto',
+        subject: 'owner',
+        tier: 'archival',
+        kind: 'profile',
+        category: 'preference',
+        createdAt: now - 86_400_000,
+      },
+      {
+        id: 'm-stale',
+        text: '上個月去南港展覽館看展覽',
+        source: 'auto',
+        subject: 'owner',
+        tier: 'archival',
+        kind: 'episode',
+        category: 'event',
+        createdAt: now - 25 * 86_400_000,
+      },
+      {
+        id: 'm-old-sup',
+        text: '以前都點半糖珍奶',
+        source: 'auto',
+        subject: 'owner',
+        tier: 'archival',
+        kind: 'profile',
+        category: 'preference',
+        supersededById: 'm-active',
+        createdAt: now - 3 * 86_400_000,
+      },
+    ]
+
+    render(<Harness memories={memories} spies={{ onAddWish: vi.fn() }} />)
+    fireEvent.click(screen.getByRole('tab', { name: /記憶/ }))
+
+    expect(screen.getByText('最愛喝無糖烏龍茶')).toBeTruthy()
+    expect(screen.queryByText('上個月去南港展覽館看展覽')).toBeNull()
+    expect(screen.queryByText('以前都點半糖珍奶')).toBeNull()
+
+    const foldBtn = screen.getByRole('button', { name: /過往記事與歷史紀錄（2 條）/ })
+    expect(foldBtn.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(foldBtn)
+
+    expect(screen.getByText('上個月去南港展覽館看展覽')).toBeTruthy()
+    expect(screen.getByText('以前都點半糖珍奶')).toBeTruthy()
+  })
 })

@@ -324,5 +324,34 @@ describe('memoryConsolidation LLM distillation & safety guards', () => {
     const ev = loadDebugTrace().events.find((e) => e.kind === 'memory_consolidation')
     expect(ev).toMatchObject({ kind: 'memory_consolidation', droppedCount: 1, refinedCount: 1 })
   })
+
+  it('skips rebuilding passive related links for aged (>21d) stale archival episodes', () => {
+    const now = 1_735_000_000_000
+    const agedEp: MemoryNote = {
+      id: 'm-aged-ep',
+      subject: 'owner',
+      kind: 'episode',
+      category: 'event',
+      text: '11/15 跟朋友吃拉麵配可樂',
+      entities: ['拉麵', '可樂'],
+      source: 'auto',
+      tier: 'archival',
+      createdAt: now - 25 * 86_400_000,
+    }
+    const freshProf: MemoryNote = {
+      id: 'm-fresh-prof',
+      subject: 'owner',
+      kind: 'profile',
+      category: 'preference',
+      text: '超愛吃豚骨拉麵加溏心蛋',
+      entities: ['拉麵'],
+      source: 'auto',
+      tier: 'archival',
+      createdAt: now - 86_400_000,
+    }
+    const out = runLocalGraphConsolidation([agedEp, freshProf], now)
+    expect(out.memories.find((m) => m.id === 'm-aged-ep')?.links ?? []).toHaveLength(0)
+    expect(out.memories.find((m) => m.id === 'm-fresh-prof')?.links ?? []).toHaveLength(0)
+  })
 })
 

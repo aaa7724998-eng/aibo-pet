@@ -119,6 +119,28 @@ function pickNonRepeatingClosing(
   return pool[startIdx]
 }
 
+const LEGACY_TEMPLATE_LEAD_RE = /^今天跟他聊到「/
+const FALLBACK_CLOSING_PREFIXES = Object.values(FALLBACK_DIARY_CLOSINGS)
+  .flat()
+  .map((s) => s.slice(0, 12))
+const QUIET_SEED_PREFIXES = QUIET_DAY_SEEDS.map((s) => s.slice(0, 12))
+
+/**
+ * Identifies fallback template diaries reliably, covering legacy entries written before
+ * `generatedBy: 'fallback' | 'llm'` was persisted.
+ */
+export function isFallbackDiaryEntry(entry: DiaryEntry): boolean {
+  if (entry.generatedBy === 'fallback') return true
+  if (entry.generatedBy === 'llm') return false
+  const content = entry.content ?? ''
+  if (LEGACY_TEMPLATE_LEAD_RE.test(content)) return true
+  if (FALLBACK_CLOSING_PREFIXES.some((prefix) => content.includes(prefix))) return true
+  if (!entry.modelUsed && QUIET_SEED_PREFIXES.some((prefix) => content.includes(prefix))) {
+    return true
+  }
+  return false
+}
+
 export function generateDemoDiary(
   state: PetAppState,
   brief: { targetDateKey: string; clues: string[]; topics: string[]; recentDiaries: string[] },

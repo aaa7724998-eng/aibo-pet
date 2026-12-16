@@ -11,10 +11,22 @@ export interface ModelDailyUsage {
   model: string
   requests: number
   backgroundRequests: number
+  backgroundFailures?: number
   promptTokens: number
   outputTokens: number
   totalTokens: number
   lastUsedAt: number
+}
+
+export interface BackgroundModelHealthSummary {
+  attempts: number
+  successes: number
+  failures: number
+  successRatePct: number | null
+  byModel: Record<
+    string,
+    { successes: number; failures: number; attempts: number; successRatePct: number | null }
+  >
 }
 
 export interface DailyUsageStore {
@@ -24,6 +36,7 @@ export interface DailyUsageStore {
 
 const USAGE_KEY = 'aibo_pet_daily_usage_v1'
 const USAGE_EVENT = 'aibo-pet-usage-updated'
+let nodeMemoryUsageCache: DailyUsageStore | null = null
 
 export function getPacificDateString(date = new Date()): string {
   try {
@@ -60,7 +73,15 @@ export function getTimeUntilPacificReset(now = new Date()): string {
 
 export function loadDailyUsage(): DailyUsageStore {
   const today = getPacificDateString()
-  if (typeof window === 'undefined') return { pacificDate: today, models: {} }
+  if (typeof window === 'undefined') {
+    if (!nodeMemoryUsageCache || nodeMemoryUsageCache.pacificDate !== today) {
+      nodeMemoryUsageCache = { pacificDate: today, models: {} }
+    }
+    return {
+      pacificDate: today,
+      models: { ...nodeMemoryUsageCache.models },
+    }
+  }
   try {
     const raw = window.localStorage.getItem(USAGE_KEY)
     if (!raw) return { pacificDate: today, models: {} }
@@ -77,7 +98,10 @@ export function loadDailyUsage(): DailyUsageStore {
 }
 
 function saveDailyUsage(store: DailyUsageStore): void {
-  if (typeof window === 'undefined') return
+  if (typeof window === 'undefined') {
+    nodeMemoryUsageCache = store
+    return
+  }
   try {
     window.localStorage.setItem(USAGE_KEY, JSON.stringify(store))
     window.dispatchEvent(new CustomEvent(USAGE_EVENT))
@@ -117,6 +141,64 @@ export function recordApiUsage(params: {
   }
   saveDailyUsage(store)
   return store
+}
+
+export function recordApiFailure(params: {
+  provider: ProviderId
+  model: string
+  isBackground?: boolean
+}): DailyUsageStore {
+  const store = loadDailyUsage()
+  if (!params.isBackground) return store
+  const key = `${params.provider}:${params.model}`
+  const existing: ModelDailyUsage = store.models[key] ?? {
+    provider: params.provider,
+    model: params.model,
+    requests: 0,
+    backgroundRequests: 0,
+    backgroundFailures: 0,
+    promptTokens: 0,
+    outputTokens: 0,
+    totalTokens: 0,
+    lastUsedAt: 0,
+  }
+  store.models[key] = {
+    ...existing,
+    backgroundFailures: (existing.backgroundFailures ?? 0) + 1,
+    lastUsedAt: Date.now(),
+  }
+  saveDailyUsage(store)
+  return store
+}
+
+export function computeBackgroundModelStats(store: DailyUsageStore): BackgroundModelHealthSummary {
+  const byModel: BackgroundModelHealthSummary['byModel'] = {}
+  let totalSuccesses = 0
+  let totalFailures = 0
+
+  for (const [key, m] of Object.entries(store.models ?? {})) {
+    const successes = Number(m.backgroundRequests) || 0
+    const failures = Number(m.backgroundFailures) || 0
+    const attempts = successes + failures
+    if (attempts <= 0) continue
+    totalSuccesses += successes
+    totalFailures += failures
+    byModel[key] = {
+      successes,
+      failures,
+      attempts,
+      successRatePct: Math.round((successes / attempts) * 100),
+    }
+  }
+
+  const attempts = totalSuccesses + totalFailures
+  return {
+    attempts,
+    successes: totalSuccesses,
+    failures: totalFailures,
+    successRatePct: attempts > 0 ? Math.round((totalSuccesses / attempts) * 100) : null,
+    byModel,
+  }
 }
 
 export function resetDailyUsage(): DailyUsageStore {

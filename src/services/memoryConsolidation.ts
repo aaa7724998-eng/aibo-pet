@@ -8,11 +8,22 @@ import {
   upsertMemoryEdge,
 } from './associativeMemory'
 import { recordDebugEvent } from './debugTrace'
+import { isStaleEpisode } from './hippocampus'
 import { getMemorySubject } from './memoryPerspective'
 import { buildVectorCalibration, computeSemanticSimilarity } from './vectorMemory'
 
 export const CONSOLIDATION_COOLDOWN_MS = 18 * 3_600_000
 const EXPIRED_OPEN_LOOP_MS = 72 * 3_600_000
+const AGED_EPISODE_MS = 21 * 86_400_000
+
+export function isAgedStaleEpisode(memory: MemoryNote, nowMs = Date.now()): boolean {
+  return (
+    memory.source !== 'manual' &&
+    memory.tier !== 'core' &&
+    isStaleEpisode(memory, nowMs) &&
+    nowMs - memory.createdAt > AGED_EPISODE_MS
+  )
+}
 
 export interface SleepConsolidationResult {
   memories: MemoryNote[]
@@ -102,11 +113,11 @@ export function runLocalGraphConsolidation(
   const vecCal = buildVectorCalibration(cloned.map((m) => m.embedding))
   for (let i = 0; i < cloned.length; i++) {
     const a = cloned[i]
-    if (a.supersededById) continue
+    if (a.supersededById || isAgedStaleEpisode(a, nowMs)) continue
     const entsA = getMemoryEntities(a)
     for (let j = i + 1; j < cloned.length; j++) {
       const b = cloned[j]
-      if (b.supersededById) continue
+      if (b.supersededById || isAgedStaleEpisode(b, nowMs)) continue
       if (getMemorySubject(a) !== getMemorySubject(b)) continue
       const entsB = getMemoryEntities(b)
       const shared = entsA.filter((ea) =>

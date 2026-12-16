@@ -1,6 +1,6 @@
 import { GEMINI_BASE_URL } from '../config/models'
 import { buildGeminiPayload, type TurnMessage } from './aiPayload'
-import { recordApiUsage, type TokenUsage } from './usageTracker'
+import { recordApiFailure, recordApiUsage, type TokenUsage } from './usageTracker'
 
 export class HttpStatusError extends Error {
   status: number
@@ -157,6 +157,9 @@ export async function callGeminiSingle(params: {
     if (!res.ok) throw new HttpStatusError(res.status, await parseHttpError(res))
     json = (await res.json()) as typeof json
   } catch (err) {
+    if (params.isBackground) {
+      recordApiFailure({ provider: 'gemini', model: params.model, isBackground: true })
+    }
     if (timed.didTimeout()) throw new RequestTimeoutError(effectiveMs)
     throw err
   } finally {
@@ -215,6 +218,9 @@ export async function callOpenAiCompatible(params: {
     if (!res.ok) throw new HttpStatusError(res.status, await parseHttpError(res))
     json = (await res.json()) as typeof json
   } catch (err) {
+    if (params.isBackground) {
+      recordApiFailure({ provider: 'openai_compat', model: params.model, isBackground: true })
+    }
     if (timed.didTimeout()) throw new RequestTimeoutError(effectiveMs)
     throw err
   } finally {

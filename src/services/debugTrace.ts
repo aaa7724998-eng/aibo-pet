@@ -1,10 +1,16 @@
 import type { PetAppState } from '../types/pet'
+import { isFallbackDiaryEntry } from './diaryFallback'
 import { isStaleEpisode, type HippocampusSelection } from './hippocampus'
 import type { MemoryRecallIntent } from './hippocampusLexical'
 import { getMemorySubject } from './memoryPerspective'
 import { CURRENT_MEMORY_RULE_VERSION } from './storage/defaults'
 import type { ExecutiveOutcome } from './tools/types'
-import { loadDailyUsage, type DailyUsageStore } from './usageTracker'
+import {
+  computeBackgroundModelStats,
+  loadDailyUsage,
+  type BackgroundModelHealthSummary,
+  type DailyUsageStore,
+} from './usageTracker'
 
 const DEBUG_TRACE_KEY = 'aibo_pet_debug_trace_v1'
 const MAX_DEBUG_EVENTS = 80
@@ -137,6 +143,7 @@ export interface BackupDebugEnvelope {
     sleepSessions: number
     openWishes: number
     dailyApiUsage: DailyUsageStore
+    backgroundLlmHealth: BackgroundModelHealthSummary
   }
   events: DebugEvent[]
   recentPrompts: PromptSnapshot[]
@@ -367,6 +374,7 @@ export function buildBackupDebugEnvelope(state: PetAppState, nowMs = Date.now())
     // ignore Intl errors
   }
 
+  const dailyApiUsage = loadDailyUsage()
   const trace = loadDebugTrace()
   return {
     meta: {
@@ -398,10 +406,11 @@ export function buildBackupDebugEnvelope(state: PetAppState, nowMs = Date.now())
       supersededMemoriesCount,
       crossSubjectLinkBugs,
       diaryTotal: state.diary.length,
-      diaryFallbackCount: state.diary.filter((d) => d.generatedBy === 'fallback').length,
+      diaryFallbackCount: state.diary.filter(isFallbackDiaryEntry).length,
       sleepSessions: state.sleep.sessions.length,
       openWishes: state.wishlist.filter((w) => !w.done).length,
-      dailyApiUsage: loadDailyUsage(),
+      dailyApiUsage,
+      backgroundLlmHealth: computeBackgroundModelStats(dailyApiUsage),
     },
     events: trace.events,
     recentPrompts: trace.recentPrompts,

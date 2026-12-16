@@ -425,4 +425,65 @@ describe('debugTrace & R&D _debug envelope', () => {
     })
     expect(emptyRecovery.detectedOwnerName).toBe('')
   })
+
+  it('detects legacy template fallback diaries and computes backgroundLlmHealth stats cleanly', async () => {
+    const { isFallbackDiaryEntry } = await import('./diaryFallback')
+    const { recordApiFailure, recordApiUsage, resetDailyUsage } = await import('./usageTracker')
+    resetDailyUsage()
+
+    const now = 1_735_000_000_000
+    const state = createInitialPetState(now)
+    state.diary = [
+      {
+        id: 'd-legacy-template',
+        content: '今天跟他聊到「黑咖啡」，待在這個新角落還有一點不習慣，不過偷看他的時候覺得他蠻溫柔的。明天見面的時候，再多回半句好了。',
+        moodEmoji: '🌱',
+        stageTitle: '剛認識',
+        createdAt: now - 2 * 86_400_000,
+      },
+      {
+        id: 'd-legacy-closing-only',
+        content: '窗外下起小雨，已經慢慢摸清楚他的節奏了，只要他偶爾敲一下或摸一下頭，就覺得今天過得蠻不錯的。',
+        moodEmoji: '☁️',
+        stageTitle: '剛熟一點',
+        createdAt: now - 86_400_000,
+      },
+      {
+        id: 'd-organic-llm',
+        content: '晚上看他加班回來還是有記得拍可愛的甜點給我看，我也偷偷替他打氣。',
+        moodEmoji: '🧡',
+        stageTitle: '很親近',
+        createdAt: now,
+      },
+    ]
+
+    expect(isFallbackDiaryEntry(state.diary[0])).toBe(true)
+    expect(isFallbackDiaryEntry(state.diary[1])).toBe(true)
+    expect(isFallbackDiaryEntry(state.diary[2])).toBe(false)
+
+    recordApiUsage({ provider: 'gemini', model: 'gemini-2.5-flash-lite', isBackground: true })
+    recordApiUsage({ provider: 'gemini', model: 'gemini-2.5-flash-lite', isBackground: true })
+    recordApiFailure({ provider: 'gemini', model: 'gemini-2.5-flash-lite', isBackground: true })
+    recordApiUsage({ provider: 'gemini', model: 'gemini-2.5-flash', isBackground: false })
+
+    const env = buildBackupDebugEnvelope(state, now)
+    expect(env.health.diaryFallbackCount).toBe(2)
+    expect(env.health.backgroundLlmHealth).toEqual({
+      attempts: 3,
+      successes: 2,
+      failures: 1,
+      successRatePct: 67,
+      byModel: {
+        'gemini:gemini-2.5-flash-lite': {
+          successes: 2,
+          failures: 1,
+          attempts: 3,
+          successRatePct: 67,
+        },
+      },
+    })
+
+    resetDailyUsage()
+    expect(buildBackupDebugEnvelope(state, now).health.backgroundLlmHealth.attempts).toBe(0)
+  })
 })

@@ -2,6 +2,7 @@ import type {
   ChatArchiveDigest, DiaryEntry, MemoryNote, MemoryRelationKind, PostcardItem, WishItem,
 } from '../types/pet'
 import { EARLIEST_ARCHIVE_QUERY_RE, findRelevantArchives } from './chatArchive'
+import { isFallbackDiaryEntry } from './diaryFallback'
 import {
   extractEntitiesLocal,
   getMemoryEntities,
@@ -203,7 +204,7 @@ export function runAssociativeSpread(params: {
     }
     for (const d of (crossModal.diary ?? []).slice(0, 10)) {
       if (nowMs - d.createdAt > CROSS_MODAL_DIARY_WINDOW_MS) continue
-      if (d.generatedBy === 'fallback' || /^今天跟他聊到「/.test(d.content)) continue
+      if (isFallbackDiaryEntry(d)) continue
       const shared = shareEntityOverlap(activeEntities, extractEntitiesLocal(d.content, 5))
       if (shared.length > 0) {
         const snippet = d.content.replace(/\s+/g, ' ').slice(0, 26)
