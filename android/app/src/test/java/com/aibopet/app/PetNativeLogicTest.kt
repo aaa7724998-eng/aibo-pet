@@ -130,6 +130,23 @@ class PetNativeLogicTest {
         assertEquals("fallback.json", PetExportHelper.sanitizeFileName("   ", "fallback.json"))
     }
 
+    @Test
+    fun overlayGeometryComputesSnapXAndClampedY() {
+        // Right & left normal edge docking (screenW=1080, petW=120, margin=4)
+        assertEquals(956, PetOverlayWindowHelper.computeSnapX(1080, 120, 4, dockedOnRight = true, isDockedPeek = false))
+        assertEquals(4, PetOverlayWindowHelper.computeSnapX(1080, 120, 4, dockedOnRight = false, isDockedPeek = false))
+
+        // Right & left peek docking (tuckOffset = 52)
+        assertEquals(1012, PetOverlayWindowHelper.computeSnapX(1080, 120, 4, dockedOnRight = true, isDockedPeek = true))
+        assertEquals(-52, PetOverlayWindowHelper.computeSnapX(1080, 120, 4, dockedOnRight = false, isDockedPeek = true))
+
+        // Y clamping within status/nav bounds (screenH=2400, statusH=80, navH=100, petH=146, topPad=20, bottomPad=30)
+        // minY = 100, maxY = 2400 - 100 - 146 - 30 = 2124
+        assertEquals(100, PetOverlayWindowHelper.computeClampedY(-40, 2400, 80, 100, 146, 20, 30))
+        assertEquals(2124, PetOverlayWindowHelper.computeClampedY(2300, 2400, 80, 100, 146, 20, 30))
+        assertEquals(900, PetOverlayWindowHelper.computeClampedY(900, 2400, 80, 100, 146, 20, 30))
+    }
+
     private fun assertThrowsIllegalArg(block: () -> Unit) {
         try {
             block()
