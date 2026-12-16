@@ -52,6 +52,71 @@ export function PetInnerDesireBox({
   )
 }
 
+export function CorePromotionBanner({
+  candidates,
+  activeSubject,
+  petName,
+  onPromoteToCore,
+}: {
+  candidates: MemoryNote[]
+  activeSubject: MemorySubject
+  petName: string
+  onPromoteToCore: (id: string) => void
+}) {
+  if (candidates.length === 0) return null
+  return (
+    <section
+      role="region"
+      aria-label="建議收進核心記憶"
+      style={{
+        marginTop: 8,
+        padding: '9px 11px',
+        borderRadius: 12,
+        background: 'var(--bg-soft)',
+        border: '1px solid var(--border-soft, var(--border))',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 6,
+      }}
+    >
+      <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink)' }}>
+        {activeSubject === 'owner'
+          ? '✨ 穩定的個人特質（一鍵收進核心）'
+          : `✨ ${petName} 穩定的小喜好（一鍵收進核心）`}
+      </div>
+      {candidates.map((m) => {
+        const cat = m.category ?? inferMemoryCategory(m.text)
+        const meta = MEMORY_CATEGORY_META[cat]
+        return (
+          <div
+            key={m.id}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              fontSize: 12,
+              lineHeight: 1.4,
+            }}
+          >
+            <span style={{ flex: 1, minWidth: 0 }}>
+              {meta.emoji} {m.text}
+            </span>
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ fontSize: 11, padding: '3px 8px', flexShrink: 0 }}
+              onClick={() => onPromoteToCore(m.id)}
+            >
+              📌 收進核心
+            </button>
+          </div>
+        )
+      })}
+    </section>
+  )
+}
+
 export function MemoryNoteList({
   memories,
   scopedCount,

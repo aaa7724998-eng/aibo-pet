@@ -6,6 +6,7 @@ import {
   inferMemoryCategory,
   MEMORY_CATEGORY_META,
 } from '../../services/memoryObserver'
+import { selectCorePromotionCandidates } from '../../services/corePersonaPromotion'
 import { partitionMemoriesBySubject } from '../../services/memoryPerspective'
 import { computePetInnerDesire } from '../../services/petSelfEngine'
 import type {
@@ -18,7 +19,7 @@ import type {
   PetProfile,
 } from '../../types/pet'
 import { ALL_CATEGORIES } from './helpers'
-import { LikedVoiceList, MemoryNoteList, PetInnerDesireBox } from './MemoryItemList'
+import { CorePromotionBanner, LikedVoiceList, MemoryNoteList, PetInnerDesireBox } from './MemoryItemList'
 import { ResonanceCard } from './ResonanceCard'
 
 export interface MemoryTabProps {
@@ -88,6 +89,10 @@ export function MemoryTab({
     [memories]
   )
   const scopedMemories = activeSubject === 'owner' ? ownerMemories : petMemories
+  const coreCandidates = useMemo(
+    () => selectCorePromotionCandidates(memories, activeSubject, 3),
+    [memories, activeSubject]
+  )
   const innerDesire = useMemo(
     () => (appState ? computePetInnerDesire(appState) : null),
     [appState]
@@ -348,6 +353,13 @@ export function MemoryTab({
             <Plus size={15} />
           </button>
         </form>
+
+        <CorePromotionBanner
+          candidates={coreCandidates}
+          activeSubject={activeSubject}
+          petName={pet.name}
+          onPromoteToCore={onToggleMemoryTier}
+        />
 
         {/* Category filter chips */}
         {scopedMemories.length > 0 && (

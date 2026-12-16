@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createInitialPetState } from '../services/storage'
+import type { MemoryNote } from '../types/pet'
 import { NotebookDrawer, type NotebookTab } from './NotebookDrawer'
 
 afterEach(cleanup)
@@ -13,16 +14,11 @@ function Harness({
   spies,
 }: {
   developerMode?: boolean
-  memories?: Array<{
-    id: string
-    text: string
-    source: 'manual' | 'auto'
-    subject?: 'owner' | 'pet'
-    createdAt: number
-  }>
+  memories?: MemoryNote[]
   spies: {
     onAddWish: (text: string, owner: 'aibo' | 'user') => void
     onAddMemory?: (text: string, category?: string, subject?: string) => void
+    onToggleMemoryTier?: (id: string) => void
     onOrganizeMemories?: () => void
     onConsolidateMemories?: () => void
     onRebuildMathMemories?: (subject?: string) => void
@@ -57,7 +53,7 @@ function Harness({
       onUpdatePetName={vi.fn()}
       onAddMemory={spies.onAddMemory ?? vi.fn()}
       onDeleteMemory={vi.fn()}
-      onToggleMemoryTier={vi.fn()}
+      onToggleMemoryTier={spies.onToggleMemoryTier ?? vi.fn()}
       onBackfillVectors={vi.fn()}
       onConsolidateMemories={spies.onConsolidateMemories ?? vi.fn()}
       onOrganizeMemories={spies.onOrganizeMemories ?? vi.fn()}
@@ -173,5 +169,28 @@ describe('NotebookDrawer', () => {
     fireEvent.change(petInput, { target: { value: '最愛吃草莓大福' } })
     fireEvent.click(screen.getByLabelText('新增她的記憶'))
     expect(onAddMemory).toHaveBeenCalledWith('最愛吃草莓大福', 'preference', 'pet')
+  })
+
+  it('suggests reinforced profile memories for one-tap core promotion in normal mode', () => {
+    const onToggleMemoryTier = vi.fn()
+    const memories: MemoryNote[] = [
+      {
+        id: 'm-stable-coffee',
+        text: '週末早上喜歡喝冰美式',
+        source: 'auto',
+        subject: 'owner',
+        tier: 'archival',
+        kind: 'profile',
+        category: 'preference',
+        reinforcements: 2,
+        createdAt: Date.now() - 86_400_000,
+      },
+    ]
+    render(<Harness memories={memories} spies={{ onAddWish: vi.fn(), onToggleMemoryTier }} />)
+    fireEvent.click(screen.getByRole('tab', { name: /記憶/ }))
+
+    expect(screen.getByRole('region', { name: '建議收進核心記憶' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /收進核心/ }))
+    expect(onToggleMemoryTier).toHaveBeenCalledWith('m-stable-coffee')
   })
 })
