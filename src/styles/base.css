@@ -48,8 +48,7 @@ button {
 .badge-count,
 .stage-days,
 .bond-stage-sub,
-.turn-time,
-.game-score-pill {
+.turn-time {
   font-variant-numeric: tabular-nums;
 }
 

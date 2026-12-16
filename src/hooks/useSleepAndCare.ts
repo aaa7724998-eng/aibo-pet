@@ -19,7 +19,7 @@ import {
 import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
 import { hapticLight, hapticSuccess } from '../services/nativeBridge'
 import { fetchLiveWeather } from '../services/weatherService'
-import type { ExpressionId, PetAppState, SnackId, WeatherState } from '../types/pet'
+import type { PetAppState, SnackId, WeatherState } from '../types/pet'
 import type { PetPatchInput } from './usePetStore'
 import { usePomodoroCare } from './usePomodoroCare'
 import { useSleepCare } from './useSleepCare'
@@ -40,7 +40,7 @@ interface UseSleepAndCareParams {
 }
 
 /**
- * Manages tactile interactions (petting, snacks), weather, hydration, Gomoku + Chess callbacks,
+ * Manages tactile interactions (petting, snacks), weather, hydration,
  * and composes `usePomodoroCare` + `useSleepCare` into a unified companion care surface.
  */
 export function useSleepAndCare({
@@ -206,67 +206,6 @@ export function useSleepAndCare({
     [setState, showToast]
   )
 
-  const handleGomokuReact = useCallback(
-    (banter: string, expression: ExpressionId) => {
-      showWhisper(banter)
-      setState((prev) => ({ ...prev, pet: { ...prev.pet, activeExpression: expression } }))
-    },
-    [setState, showWhisper]
-  )
-
-  const handleGomokuComplete = useCallback(
-    (winner: 'user' | 'aibo' | 'draw') => {
-      void hapticSuccess()
-      const note =
-        winner === 'user'
-          ? '對方剛跟你下完一局五子棋，對方贏了'
-          : winner === 'aibo'
-            ? '對方剛跟你下完一局五子棋，你贏了'
-            : '對方剛跟你下完一局五子棋，兩個人平手'
-      applyBondGain(2, { pendingTouchHint: note })
-      const todayKey = getDateKeyForTimestamp(Date.now())
-      setState((prev) => ({
-        ...prev,
-        gomokuStats: {
-          userWins: prev.gomokuStats.userWins + (winner === 'user' ? 1 : 0),
-          aiboWins: prev.gomokuStats.aiboWins + (winner === 'aibo' ? 1 : 0),
-          draws: prev.gomokuStats.draws + (winner === 'draw' ? 1 : 0),
-        },
-        dailyLogs: updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
-          ...cur,
-          gomokuPlayed: cur.gomokuPlayed + 1,
-          gomokuUserWins: cur.gomokuUserWins + (winner === 'user' ? 1 : 0),
-          gomokuPetWins: cur.gomokuPetWins + (winner === 'aibo' ? 1 : 0),
-        })),
-      }))
-      showToast('♟️ 五子棋完局，謝謝你陪我下棋')
-    },
-    [applyBondGain, setState, showToast]
-  )
-
-  const handleChessComplete = useCallback(
-    (winner: 'user' | 'aibo' | 'draw') => {
-      void hapticSuccess()
-      const note =
-        winner === 'user'
-          ? '對方剛跟你下完一局西洋棋，對方贏了'
-          : winner === 'aibo'
-            ? '對方剛跟你下完一局西洋棋，你贏了'
-            : '對方剛跟你下完一局西洋棋，兩個人和局'
-      applyBondGain(2, { pendingTouchHint: note })
-      setState((prev) => ({
-        ...prev,
-        chessStats: {
-          userWins: prev.chessStats.userWins + (winner === 'user' ? 1 : 0),
-          aiboWins: prev.chessStats.aiboWins + (winner === 'aibo' ? 1 : 0),
-          draws: prev.chessStats.draws + (winner === 'draw' ? 1 : 0),
-        },
-      }))
-      showToast('♚ 西洋棋完局，謝謝你陪我下棋')
-    },
-    [applyBondGain, setState, showToast]
-  )
-
   const handleRefreshWeatherGps = useCallback(async () => {
     if (refreshWeatherLockRef.current) return
     refreshWeatherLockRef.current = true
@@ -328,9 +267,6 @@ export function useSleepAndCare({
     handleLogWater,
     handleUndoWater,
     handleChangeWaterGoal,
-    handleGomokuReact,
-    handleGomokuComplete,
-    handleChessComplete,
     handleRefreshWeatherGps,
     handleSelectCity,
     handleChangeAccessoryMode,

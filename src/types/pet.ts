@@ -231,12 +231,6 @@ export interface SleepState {
   lastConsolidatedAt?: number
 }
 
-export interface BoardGameStats {
-  userWins: number
-  aiboWins: number
-  draws: number
-}
-
 export interface WishItem {
   id: string
   text: string
@@ -254,9 +248,6 @@ export interface DailyActivityLog {
   overlayPetsToday: number
   snacksToday: SnackId[]
   overlaySnacksToday: number
-  gomokuPlayed: number
-  gomokuUserWins: number
-  gomokuPetWins: number
   stageUpTo?: 2 | 3 | 4
   weatherSummary?: string
   outingsToday?: string[]
@@ -411,8 +402,6 @@ export interface PetAppState {
   diary: DiaryEntry[]
   dailyLogs: Record<string, DailyActivityLog>
   outing: OutingState
-  gomokuStats: BoardGameStats
-  chessStats: BoardGameStats
   wishlist: WishItem[]
   resonance?: ResonanceState
   chatArchives?: ChatArchiveDigest[]

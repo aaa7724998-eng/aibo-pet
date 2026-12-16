@@ -1,13 +1,11 @@
-import { CloudSun, Compass, Droplets, Gamepad2, Moon, Settings, Timer } from 'lucide-react'
+import { CloudSun, Compass, Droplets, Moon, Settings, Timer } from 'lucide-react'
 import { memo, startTransition, useState } from 'react'
 import { formatMMSS } from '../services/companionCare'
 import type { HealthConnectStatus } from '../services/healthConnectBridge'
 import { formatSleepDuration } from '../services/sleepService'
 import type {
   ActiveTrip,
-  BoardGameStats,
   ChatImage,
-  ExpressionId,
   HydrationState,
   PomodoroState,
   SleepState,
@@ -15,7 +13,6 @@ import type {
   SoundscapeId,
   WeatherState,
 } from '../types/pet'
-import { type BoardGame, BoardGamesPanel } from './companion/BoardGamesPanel'
 import { FocusPanel } from './companion/FocusPanel'
 import { getWaterPct } from './companion/helpers'
 import { OutingPanel } from './companion/OutingPanel'
@@ -24,7 +21,7 @@ import { useCitySearchForm, useManualSleepForm, useOutingForm } from './companio
 import { WaterPanel } from './companion/WaterPanel'
 import { WeatherPanel } from './companion/WeatherPanel'
 
-export type CareTab = 'outing' | 'sleep' | 'focus' | 'water' | 'weather' | 'gomoku'
+export type CareTab = 'outing' | 'sleep' | 'focus' | 'water' | 'weather'
 
 interface CompanionDrawerProps {
   open: boolean
@@ -69,11 +66,6 @@ interface CompanionDrawerProps {
   soundVolume: number
   onChangeSound: (id: SoundscapeId) => void
   onChangeSoundVolume: (vol: number) => void
-  gomokuStats: BoardGameStats
-  chessStats: BoardGameStats
-  onGomokuReact: (banter: string, expression: ExpressionId) => void
-  onGomokuComplete: (winner: 'user' | 'aibo' | 'draw') => void
-  onChessComplete: (winner: 'user' | 'aibo' | 'draw') => void
   onDiscussInChat: (message: string) => void
   activeTrip: ActiveTrip | null
   tripSecondsLeft: number
@@ -100,7 +92,6 @@ const CARE_TABS = [
   ['focus', Timer, '專注'],
   ['water', Droplets, '喝水'],
   ['weather', CloudSun, '天氣'],
-  ['gomoku', Gamepad2, '下棋'],
 ] as const
 
 export const CompanionDrawer = memo(function CompanionDrawer({
@@ -146,11 +137,6 @@ export const CompanionDrawer = memo(function CompanionDrawer({
   soundVolume,
   onChangeSound,
   onChangeSoundVolume,
-  gomokuStats,
-  chessStats,
-  onGomokuReact,
-  onGomokuComplete,
-  onChessComplete,
   onDiscussInChat,
   activeTrip,
   tripSecondsLeft,
@@ -168,7 +154,6 @@ export const CompanionDrawer = memo(function CompanionDrawer({
   const setTab = (next: CareTab) => {
     startTransition(() => onChangeTab(next))
   }
-  const [boardGame, setBoardGame] = useState<BoardGame>('gomoku')
   const outingForm = useOutingForm(bond)
   const manualSleepForm = useManualSleepForm()
   const citySearchForm = useCitySearchForm()
@@ -344,21 +329,6 @@ export const CompanionDrawer = memo(function CompanionDrawer({
                 onRefreshWeatherGps={onRefreshWeatherGps}
                 onSelectCity={onSelectCity}
                 onChangeAccessoryMode={onChangeAccessoryMode}
-              />
-            )}
-            {tab === 'gomoku' && (
-              <BoardGamesPanel
-                boardGame={boardGame}
-                onChangeBoardGame={setBoardGame}
-                petName={petName}
-                bond={bond}
-                gomokuStats={gomokuStats}
-                chessStats={chessStats}
-                onGomokuReact={onGomokuReact}
-                onGomokuComplete={onGomokuComplete}
-                onChessComplete={onChessComplete}
-                onDiscussInChat={onDiscussInChat}
-                onClose={onClose}
               />
             )}
           </div>

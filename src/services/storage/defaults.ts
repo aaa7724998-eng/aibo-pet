@@ -76,8 +76,6 @@ export function createInitialPetState(now = Date.now()): PetAppState {
       souvenirs: [],
       visitedSpotIds: [],
     },
-    gomokuStats: { userWins: 0, aiboWins: 0, draws: 0 },
-    chessStats: { userWins: 0, aiboWins: 0, draws: 0 },
     wishlist: [
       {
         id: 'wish_seed_sunset',
@@ -87,8 +85,8 @@ export function createInitialPetState(now = Date.now()): PetAppState {
         createdAt: now,
       },
       {
-        id: 'wish_seed_boardgame',
-        text: '想安安靜靜跟你下完一盤棋',
+        id: 'wish_seed_nightwalk',
+        text: '想在舒服的夜晚跟你慢慢散個步',
         owner: 'aibo',
         done: false,
         createdAt: now - 1000,
@@ -122,9 +120,6 @@ export function pruneDailyLogs(
       overlayPetsToday: Number(item.overlayPetsToday) || 0,
       snacksToday: Array.isArray(item.snacksToday) ? item.snacksToday.slice(-12) : [],
       overlaySnacksToday: Number(item.overlaySnacksToday) || 0,
-      gomokuPlayed: Number(item.gomokuPlayed) || 0,
-      gomokuUserWins: Number(item.gomokuUserWins) || 0,
-      gomokuPetWins: Number(item.gomokuPetWins) || 0,
       stageUpTo: item.stageUpTo,
       weatherSummary: typeof item.weatherSummary === 'string' ? item.weatherSummary : undefined,
       outingsToday: Array.isArray(item.outingsToday) ? item.outingsToday.slice(-6) : undefined,
@@ -211,24 +206,6 @@ export function mergeWithDefaults(raw: Partial<PetAppState> | null | undefined):
         }
       : base.outing
 
-  const gomokuStats =
-    raw.gomokuStats && typeof raw.gomokuStats === 'object'
-      ? {
-          userWins: Number(raw.gomokuStats.userWins) || 0,
-          aiboWins: Number(raw.gomokuStats.aiboWins) || 0,
-          draws: Number(raw.gomokuStats.draws) || 0,
-        }
-      : base.gomokuStats
-
-  const chessStats =
-    raw.chessStats && typeof raw.chessStats === 'object'
-      ? {
-          userWins: Number(raw.chessStats.userWins) || 0,
-          aiboWins: Number(raw.chessStats.aiboWins) || 0,
-          draws: Number(raw.chessStats.draws) || 0,
-        }
-      : base.chessStats
-
   const wishlist = Array.isArray(raw.wishlist) ? raw.wishlist.slice(0, 50) : base.wishlist
 
   return {
@@ -267,8 +244,6 @@ export function mergeWithDefaults(raw: Partial<PetAppState> | null | undefined):
     diary: Array.isArray(raw.diary) ? raw.diary.slice(0, 30) : [],
     dailyLogs: pruneDailyLogs(raw.dailyLogs),
     outing,
-    gomokuStats,
-    chessStats,
     wishlist,
     resonance:
       raw.resonance && typeof raw.resonance === 'object'

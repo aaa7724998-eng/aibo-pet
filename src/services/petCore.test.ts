@@ -236,7 +236,6 @@ describe('Hippocampus bounded memory recall, search sidecar, care tools, and bac
 })
 
 import { generatePetDiaryEntry } from './diaryService'
-import { checkWinner, chooseGomokuMove, createEmptyBoard } from './gomokuEngine'
 import { extractLikedVoicePairs } from './promptBuilder'
 import {
   computeSleepScore,
@@ -245,7 +244,7 @@ import {
   getWakeupPetReaction,
 } from './sleepService'
 
-describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, Gomoku, and diary', () => {
+describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, and diary', () => {
   it('scores sleep cleanly and gates sleepHint strictly under Naturalness Firewall', () => {
     const startMs = new Date('2026-12-02T23:00:00').getTime()
     const endMs = startMs + 8 * 3_600_000
@@ -290,24 +289,7 @@ describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, Gomok
     expect(prompt.length).toBeLessThan(700)
   })
 
-  it('plays tactical 15x15 Gomoku (blocks immediate 4-in-a-row) and writes isolated pet diary', async () => {
-    const board = createEmptyBoard()
-    // User places 4 black stones in a row at row 7, cols 4..7
-    board[7][4] = 1
-    board[7][5] = 1
-    board[7][6] = 1
-    board[7][7] = 1
-
-    const move = chooseGomokuMove(board, 2, 'standard', 70)
-    expect(move).not.toBeNull()
-    expect(move!.row).toBe(7)
-    expect([3, 8]).toContain(move!.col)
-
-    // Verify 5-in-a-row detection
-    board[7][8] = 1
-    const win = checkWinner(board, 7, 8)
-    expect(win?.winner).toBe(1)
-
+  it('writes isolated pet diary in demo mode', async () => {
     // Verify diary generation in demo mode
     const state = createInitialPetState()
     const entry = await generatePetDiaryEntry(state)
@@ -345,8 +327,6 @@ describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, Gomok
       petsToday: 3,
       overlayPetsToday: 1,
       snacksToday: ['daifuku'],
-      gomokuPlayed: 1,
-      gomokuPetWins: 1,
       stageUpTo: 2,
       weatherSummary: '小雨 19°C',
     }))
@@ -968,15 +948,13 @@ describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, Gomok
     expect(buildSleepChatMessage(richWatch)).toContain('深眠 1h35m')
   })
 
-  it('supports hydration undo, 7-day history, pomodoro task logs, memory categories, and legal Western Chess AI moves', async () => {
+  it('supports hydration undo, 7-day history, pomodoro task logs, and memory categories', async () => {
     const {
       getLast7DaysWater,
       undoLastWaterIntake,
       updateWaterGoal,
     } = await import('./companionCare')
     const { buildMemoriesMarkdown, inferMemoryCategory } = await import('./memoryObserver')
-    const { chooseChessMove } = await import('./chessEngine')
-    const { Chess } = await import('chess.js')
 
     const state = createInitialPetState()
     const w1 = addWaterIntake(state.hydration, 250, '一杯開水')
@@ -1006,14 +984,6 @@ describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, Gomok
       []
     )
     expect(md).toContain('[喜好] 喜歡喝無糖拿鐵')
-
-    // Chess AI produces legal FIDE move without fish clichés
-    const game = new Chess()
-    game.move('e4')
-    const aiChoice = chooseChessMove(game.fen(), 'standard')
-    expect(aiChoice).not.toBeNull()
-    expect(aiChoice!.banter).not.toMatch(/大肥魚|魚片|白飯|體重|本鯨/)
-    expect(() => game.move(aiChoice!.move)).not.toThrow()
   })
 })
 
@@ -1218,9 +1188,6 @@ describe('Naturalness-First Context Engine (Time, Location, Weather, Care, Sidec
       overlayPetsToday: 0,
       overlaySnacksToday: 0,
       photosShared: 0,
-      gomokuPlayed: 0,
-      gomokuUserWins: 0,
-      gomokuPetWins: 0,
     }
     state.dailyLogs['2026-12-07'] = {
       dateKey: '2026-12-07',
@@ -1230,9 +1197,6 @@ describe('Naturalness-First Context Engine (Time, Location, Weather, Care, Sidec
       overlayPetsToday: 0,
       overlaySnacksToday: 0,
       photosShared: 0,
-      gomokuPlayed: 0,
-      gomokuUserWins: 0,
-      gomokuPetWins: 0,
     }
     state.turns = [
       {
@@ -1251,7 +1215,34 @@ describe('Naturalness-First Context Engine (Time, Location, Weather, Care, Sidec
     expect(d7.content).toContain('北港工作')
     expect(d7.content).not.toBe(d5.content)
   })
+
+  it('imports legacy backup JSON containing removed gomokuStats, chessStats, and dailyLogs gomoku fields cleanly', () => {
+    const base = createInitialPetState(1_735_000_000_000)
+    const legacyPayload = JSON.stringify({
+      ...base,
+      gomokuStats: { userWins: 2, aiboWins: 1, draws: 0 },
+      chessStats: { userWins: 0, aiboWins: 0, draws: 0 },
+      dailyLogs: {
+        '2026-12-16': {
+          dateKey: '2026-12-16',
+          chatCount: 4,
+          photosShared: 1,
+          petsToday: 4,
+          overlayPetsToday: 0,
+          snacksToday: ['daifuku'],
+          overlaySnacksToday: 0,
+          gomokuPlayed: 1,
+          gomokuUserWins: 1,
+          gomokuPetWins: 0,
+        },
+      },
+    })
+    const parsed = parsePetBackupJson(legacyPayload, base.settings)
+    expect(parsed.pet.name).toBe(base.pet.name)
+    expect(parsed.dailyLogs['2026-12-16']?.chatCount).toBe(4)
+  })
 })
+
 
 
 

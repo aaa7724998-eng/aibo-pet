@@ -367,11 +367,6 @@ export default function App() {
                 soundVolume={care.soundVolume}
                 onChangeSound={care.handleChangeSound}
                 onChangeSoundVolume={care.handleChangeSoundVolume}
-                gomokuStats={state.gomokuStats}
-                chessStats={state.chessStats}
-                onGomokuReact={care.handleGomokuReact}
-                onGomokuComplete={care.handleGomokuComplete}
-                onChessComplete={care.handleChessComplete}
                 onDiscussInChat={onDiscussInChat}
                 activeTrip={state.outing.activeTrip}
                 tripSecondsLeft={outing.tripSecondsLeft}

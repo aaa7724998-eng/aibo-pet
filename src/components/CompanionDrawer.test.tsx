@@ -55,11 +55,6 @@ function Harness({ initialTab = 'outing', onLogWater = vi.fn() }: { initialTab?:
       soundVolume={0.5}
       onChangeSound={fn()}
       onChangeSoundVolume={fn()}
-      gomokuStats={s.gomokuStats}
-      chessStats={s.chessStats}
-      onGomokuReact={fn()}
-      onGomokuComplete={fn()}
-      onChessComplete={fn()}
       onDiscussInChat={fn()}
       activeTrip={null}
       tripSecondsLeft={0}
@@ -78,10 +73,10 @@ function Harness({ initialTab = 'outing', onLogWater = vi.fn() }: { initialTab?:
 }
 
 describe('CompanionDrawer', () => {
-  it('renders six tabs and marks the active one', () => {
+  it('renders five tabs and marks the active one', () => {
     render(<Harness />)
     const tabs = screen.getAllByRole('tab')
-    expect(tabs).toHaveLength(6)
+    expect(tabs).toHaveLength(5)
     expect(screen.getByRole('tab', { name: /外出/ }).getAttribute('aria-selected')).toBe('true')
   })
 

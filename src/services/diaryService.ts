@@ -27,9 +27,6 @@ export function createEmptyDailyLog(dateKey: string): DailyActivityLog {
     overlayPetsToday: 0,
     snacksToday: [],
     overlaySnacksToday: 0,
-    gomokuPlayed: 0,
-    gomokuUserWins: 0,
-    gomokuPetWins: 0,
   }
 }
 
@@ -175,18 +172,7 @@ export function buildDiaryTopicBrief(
     addTopic('📝 新記憶')
   }
 
-  // 5. Mini-events: Gomoku & Pomodoro
-  if (log && log.gomokuPlayed > 0) {
-    const resultText =
-      log.gomokuPetWins > log.gomokuUserWins
-        ? '我多贏了幾盤'
-        : log.gomokuUserWins > log.gomokuPetWins
-          ? '對方蠻會下的，被他贏走了'
-          : '兩個人勢均力敵'
-    clues.push(`一起下了 ${log.gomokuPlayed} 盤五子棋（${resultText}）`)
-    addTopic('♟️ 五子棋')
-  }
-
+  // 5. Mini-events: Pomodoro
   if (state.pomodoro.dateKey === targetDateKey && state.pomodoro.todaySessions > 0) {
     clues.push(`一起專注完成了 ${state.pomodoro.todaySessions} 次番茄鐘`)
     addTopic('🍅 一起專注')
@@ -248,7 +234,6 @@ export function buildDiaryTopicBrief(
     totalDayPets > 0 ||
     snackNames.length > 0 ||
     overlaySnacks > 0 ||
-    (log?.gomokuPlayed ?? 0) > 0 ||
     Boolean(daySleep) ||
     Boolean(log?.stageUpTo)
 
@@ -332,7 +317,7 @@ export function decideAutoDiaryTarget(
   if (hasDiaryForDate(state.diary, todayKey)) return null
   const todayLog = state.dailyLogs?.[todayKey]
   const hasTodayInteraction =
-    Boolean(todayLog && (todayLog.chatCount > 0 || todayLog.petsToday > 0 || todayLog.snacksToday.length > 0 || todayLog.gomokuPlayed > 0)) ||
+    Boolean(todayLog && (todayLog.chatCount > 0 || todayLog.petsToday > 0 || todayLog.snacksToday.length > 0)) ||
     state.turns.some((t) => !t.isPending && getDateKeyForTimestamp(t.createdAt) === todayKey)
   if (hasTodayInteraction || (hour === 22 && minute >= 30) || hour >= 23) {
     return { targetDateKey: todayKey, isYesterdayRecap: false }
@@ -376,7 +361,6 @@ function extractConcreteLeadFromClues(clues: string[], targetDateKey: string): s
   }
   for (const c of clues) {
     if (c.includes('下雨')) return '窗外今天一直滴答滴答下著雨，'
-    if (c.includes('五子棋')) return '今天跟他下五子棋比想像中還好玩，'
     if (c.includes('照片')) return '剛看到他傳來的照片盯了好一陣子，'
     if (c.includes('番茄鐘')) return '今天陪著他一起安安靜靜專注了好一陣子，'
     if (c.includes('睡眠')) return '昨晚看他睡覺的節奏，今天一整天都有偷偷掛念著，'
