@@ -116,6 +116,9 @@ export const ChatHistoryTools = memo(function ChatHistoryTools({
           {archives.map((a) => (
             <div key={a.id} className="chat-archive-item">
               <div className="chat-archive-summary">{a.summary}</div>
+              {a.firstUserQuote && (
+                <div className="chat-archive-quote">💬 第一句：{a.firstUserQuote}</div>
+              )}
               {a.starredQuotes.length > 0 && (
                 <div className="chat-archive-quote">★ {a.starredQuotes[0]}</div>
               )}

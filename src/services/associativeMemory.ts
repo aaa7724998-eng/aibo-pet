@@ -1,7 +1,7 @@
 import type {
   ChatArchiveDigest, DiaryEntry, MemoryNote, MemoryRelationKind, PostcardItem, WishItem,
 } from '../types/pet'
-import { findRelevantArchives } from './chatArchive'
+import { EARLIEST_ARCHIVE_QUERY_RE, findRelevantArchives } from './chatArchive'
 import {
   extractEntitiesLocal,
   getMemoryEntities,
@@ -227,13 +227,27 @@ export function runAssociativeSpread(params: {
         })
       }
     }
-    for (const a of findRelevantArchives(crossModal.archives, '', activeEntities, 1)) {
-      crossModalHits.push({
-        kind: 'archive',
-        id: a.id,
-        label: `以前聊過的紀錄「${a.summary.slice(0, 32)}…」`,
-        score: 0.4,
-      })
+  }
+  if (crossModal?.archives?.length) {
+    const isEarliestAsk = EARLIEST_ARCHIVE_QUERY_RE.test(queryText)
+    for (const a of findRelevantArchives(crossModal.archives, queryText, activeEntities, 1)) {
+      if (isEarliestAsk && a.firstUserQuote) {
+        const d = a.firstTurnAt ? new Date(a.firstTurnAt) : null
+        const md = d ? `（${d.getMonth() + 1}/${d.getDate()}）` : ''
+        crossModalHits.push({
+          kind: 'archive',
+          id: a.id,
+          label: `最早${md}他第一句說的是「${a.firstUserQuote.slice(0, 26)}」`,
+          score: 0.62,
+        })
+      } else {
+        crossModalHits.push({
+          kind: 'archive',
+          id: a.id,
+          label: `以前聊過的紀錄「${a.summary.slice(0, 32)}…」`,
+          score: 0.4,
+        })
+      }
     }
   }
   crossModalHits.sort((a, b) => b.score - a.score)

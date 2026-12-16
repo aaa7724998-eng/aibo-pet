@@ -1,7 +1,12 @@
-import type { ChatArchiveDigest, ChatTurn, MemoryNote } from '../types/pet'
+import { hasConfiguredKey } from '../config/models'
+import type { ChatArchiveDigest, ChatTurn, MemoryNote, PetSettings } from '../types/pet'
 import { uid } from '../utils/id'
+import { callLightweightText } from './aiClient'
 import { extractEntitiesLocal, integrateMemoryIntoGraph } from './memoryGraphOps'
 import { inferMemoryCategory, isDuplicateMemory } from './memoryObserver'
+
+export const EARLIEST_ARCHIVE_QUERY_RE = /最早|第一天|第一句話|第一次(?:聊天|對話|認識|說話)/
+export const PAST_ARCHIVE_QUERY_RE = /以前|之前|剛認識|過去|歸檔|早期/
 
 const ARCHIVE_STOP_TOPICS = new Set([
   '什麼',
@@ -46,6 +51,7 @@ function isMeaningfulArchiveToken(token: string): boolean {
 
 export interface ArchiveOldTurnsResult {
   archivedCount: number
+  archivedTurns: ChatTurn[]
   remainingTurns: ChatTurn[]
   digest: ChatArchiveDigest | null
   updatedMemories: MemoryNote[]
@@ -75,6 +81,7 @@ function formatShortRange(fromTs: number, toTs: number): string {
  * 2. Any `★ liked` assistant turns (and their preceding user turn) so organic voice learning
  *    and fine-tuning ratings are never lost.
  * 3. Any explicit "我喜歡 / 我討厭" cues in archived user turns promoted into Hippocampus.
+ * 4. The very first user quote & timestamp (`firstUserQuote`, `firstTurnAt`) for Day-1 recall.
  */
 export function archiveOlderTurns(params: {
   turns: ChatTurn[]
@@ -87,6 +94,7 @@ export function archiveOlderTurns(params: {
   if (cleanTurns.length <= keepRecent + 4) {
     return {
       archivedCount: 0,
+      archivedTurns: [],
       remainingTurns: turns,
       digest: null,
       updatedMemories: memories,
@@ -98,7 +106,6 @@ export function archiveOlderTurns(params: {
   const older = cleanTurns.slice(0, splitIndex)
   const recent = cleanTurns.slice(splitIndex)
 
-  // Preserve starred assistant turns and their immediate preceding user prompt
   const preservedIndices = new Set<number>()
   for (let i = 0; i < older.length; i++) {
     const t = older[i]
@@ -112,6 +119,7 @@ export function archiveOlderTurns(params: {
   if (toArchive.length < 4) {
     return {
       archivedCount: 0,
+      archivedTurns: [],
       remainingTurns: turns,
       digest: null,
       updatedMemories: memories,
@@ -122,7 +130,6 @@ export function archiveOlderTurns(params: {
   const preserved = older.filter((_, i) => preservedIndices.has(i))
   const remainingTurns = [...preserved, ...recent]
 
-  // Collect top entities / recurring topics across archived turns
   const topicFreq = new Map<string, number>()
   const starredQuotes: string[] = []
   let updatedMemories = memories
@@ -143,6 +150,7 @@ export function archiveOlderTurns(params: {
           updatedMemories = integrateMemoryIntoGraph({
             newMemory: {
               id: uid('mem'),
+              subject: 'owner',
               text: note,
               createdAt: t.createdAt,
               source: 'auto',
@@ -174,6 +182,10 @@ export function archiveOlderTurns(params: {
 
   const fromTs = toArchive[0].createdAt
   const toTs = toArchive[toArchive.length - 1].createdAt
+  const firstUserTurn = older.find((t) => t.role === 'user' && turnText(t).length > 0)
+  const firstUserQuote = firstUserTurn ? turnText(firstUserTurn).slice(0, 48) : undefined
+  const firstTurnAt = firstUserTurn?.createdAt
+
   const userSample = toArchive
     .filter((t) => t.role === 'user')
     .map(turnText)
@@ -194,10 +206,13 @@ export function archiveOlderTurns(params: {
     topics,
     summary: summary.slice(0, 120),
     starredQuotes: starredQuotes.slice(0, 3),
+    ...(firstUserQuote ? { firstUserQuote, firstTurnAt } : {}),
+    summarySource: 'local',
   }
 
   return {
     archivedCount: toArchive.length,
+    archivedTurns: toArchive,
     remainingTurns,
     digest,
     updatedMemories,
@@ -230,10 +245,15 @@ export function findRelevantArchives(
           .filter((t) => isMeaningfulArchiveToken(t))
         const summaryLower = a.summary.toLowerCase()
         const quotesLower = a.starredQuotes.map((q) => q.toLowerCase())
+        const firstQuoteLower = (a.firstUserQuote ?? '').toLowerCase()
         for (const w of wanted) {
           if (topicsLower.some((t) => t === w || t.includes(w) || (w.length >= 2 && w.includes(t)))) {
             score += 2
-          } else if (summaryLower.includes(w) || quotesLower.some((q) => q.includes(w))) {
+          } else if (
+            summaryLower.includes(w) ||
+            quotesLower.some((q) => q.includes(w)) ||
+            (firstQuoteLower && firstQuoteLower.includes(w))
+          ) {
             score += 1
           }
         }
@@ -246,12 +266,73 @@ export function findRelevantArchives(
     if (scored.length > 0) return scored
   }
 
-  if (
-    /以前|之前|剛認識|過去|歸檔|早期|最早|第一天|第一句話|第一次(?:聊天|對話|認識|說話)/.test(
-      queryText
-    )
-  ) {
+  if (EARLIEST_ARCHIVE_QUERY_RE.test(queryText)) {
+    return [...archives].sort((a, b) => a.fromTs - b.fromTs).slice(0, limit)
+  }
+  if (PAST_ARCHIVE_QUERY_RE.test(queryText)) {
     return [...archives].sort((a, b) => b.toTs - a.toTs).slice(0, limit)
   }
   return []
+}
+
+function sampleTurnsForSummary(turns: ChatTurn[], petName: string): string {
+  const usable = turns.filter((t) => !t.isError && !t.isPending && turnText(t).length > 0)
+  if (usable.length === 0) return ''
+  let selected: ChatTurn[]
+  if (usable.length <= 14) {
+    selected = usable
+  } else {
+    const pickedIdx = new Set<number>([0, 1, usable.length - 2, usable.length - 1])
+    const step = (usable.length - 4) / 10
+    for (let k = 0; k < 10; k++) {
+      pickedIdx.add(Math.min(usable.length - 3, Math.max(2, Math.round(2 + k * step))))
+    }
+    selected = Array.from(pickedIdx)
+      .sort((a, b) => a - b)
+      .map((i) => usable[i])
+  }
+  return selected
+    .map((t) => `${t.role === 'user' ? '對方' : petName}：${turnText(t).slice(0, 44)}`)
+    .join('\n')
+}
+
+/**
+ * Generates a warm 1-sentence summary for an archived chat span in the background, falling
+ * back cleanly to the local digest when offline or when no API key is configured.
+ */
+export async function enrichArchiveDigestWithLlm(params: {
+  digest: ChatArchiveDigest
+  archivedTurns: ChatTurn[]
+  settings: PetSettings
+  petName: string
+}): Promise<ChatArchiveDigest> {
+  const { digest, archivedTurns, settings, petName } = params
+  if (!hasConfiguredKey(settings) || archivedTurns.length === 0) return digest
+  const snippet = sampleTurnsForSummary(archivedTurns, petName)
+  if (!snippet) return digest
+
+  try {
+    const raw = await callLightweightText({
+      settings,
+      systemPrompt: '你是貼心的回憶小幫手，只用一句溫暖自然的台灣繁體中文整理這段過往聊天重點，保留具體事件與話題，不超過 80 字。',
+      userPrompt: `時間範圍：${formatShortRange(digest.fromTs, digest.toTs)}（共 ${digest.turnCount} 則）\n關鍵詞：${digest.topics.join('、') || '日常'}\n\n對話摘錄：\n${snippet}`,
+      temperature: 0.35,
+      maxOutputTokens: 120,
+      isBackground: true,
+      timeoutMs: 12_000,
+    })
+    const clean = raw
+      .replace(/^[「『"']+|[」』"']+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 96)
+    if (clean.length < 12) return digest
+    return {
+      ...digest,
+      summary: clean,
+      summarySource: 'llm',
+    }
+  } catch {
+    return digest
+  }
 }

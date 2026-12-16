@@ -4,8 +4,9 @@ import {
   type SetStateAction,
   useCallback,
 } from 'react'
+import { hasConfiguredKey } from '../config/models'
 import { exportBackupNativeOrWeb } from '../services/backgroundBridge'
-import { archiveOlderTurns } from '../services/chatArchive'
+import { archiveOlderTurns, enrichArchiveDigestWithLlm } from '../services/chatArchive'
 import { upgradeMemoriesForRuleVersion } from '../services/memoryUpgrade'
 import {
   CURRENT_MEMORY_RULE_VERSION,
@@ -185,6 +186,7 @@ export function usePetBackupAndHistory({
         showToast('目前對話還很精簡，暫時不需要封存喔')
         return 0
       }
+      const savedDigest = res.digest
       await syncChatTurnsStoreAsync(res.remainingTurns)
       setHistoryVoiceTurns(res.remainingTurns.filter((t) => t.liked))
       setOlderTurnsCount(0)
@@ -192,8 +194,26 @@ export function usePetBackupAndHistory({
         ...prev,
         turns: res.remainingTurns,
         memories: res.updatedMemories,
-        chatArchives: [res.digest!, ...(prev.chatArchives ?? [])].slice(0, 30),
+        chatArchives: [savedDigest, ...(prev.chatArchives ?? [])].slice(0, 30),
       }))
+      if (hasConfiguredKey(currentSnap.settings) && res.archivedTurns.length > 0) {
+        void enrichArchiveDigestWithLlm({
+          digest: savedDigest,
+          archivedTurns: res.archivedTurns,
+          settings: currentSnap.settings,
+          petName: currentSnap.pet.name,
+        }).then((enriched) => {
+          if (enriched.summarySource !== 'llm') return
+          setState((prev) => ({
+            ...prev,
+            chatArchives: (prev.chatArchives ?? []).map((a) =>
+              a.id === savedDigest.id
+                ? { ...a, summary: enriched.summary, summarySource: 'llm' }
+                : a
+            ),
+          }))
+        })
+      }
       const extra =
         res.extractedMemoriesCount > 0 ? `，另收錄 ${res.extractedMemoriesCount} 條記憶` : ''
       showToast(

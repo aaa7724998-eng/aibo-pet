@@ -388,6 +388,9 @@ export interface ChatArchiveDigest {
   topics: string[]
   summary: string
   starredQuotes: string[]
+  firstUserQuote?: string
+  firstTurnAt?: number
+  summarySource?: 'llm' | 'local'
 }
 
 export interface PetAppState {
