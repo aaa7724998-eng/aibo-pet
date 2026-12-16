@@ -7,24 +7,22 @@ import {
   useRef,
   useState,
 } from 'react'
-import { generatePetReply, generateProactivePetOpener } from '../services/aiClient'
+import { generatePetReply } from '../services/aiClient'
 import { getBondStage } from '../services/bondStages'
 import {
   applyAssistantBubblePatch,
   applyPostReplyBondAndMemoryPatch,
-  applyProactiveBubblePatch,
   applyTurnFixToggleState,
   applyTurnLikeToggleState,
   computePostReplyMemoryIngest,
   prepareTurnContext,
 } from '../services/chatOrchestrator'
 import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
-import { recordChatTurnDebug, recordProactiveTurnDebug } from '../services/debugTrace'
+import { recordChatTurnDebug } from '../services/debugTrace'
 import { detectMentionedMemoryIds } from '../services/hippocampus'
 import { extractLocalOwnerName } from '../services/memoryObserver'
-import { extractLikedVoicePairs, formatTouchHintForUser } from '../services/promptBuilder'
+import { formatTouchHintForUser } from '../services/promptBuilder'
 import { inferExpressionFromReply } from '../services/replyParser'
-import { evaluateProactiveEmergence } from '../services/resonanceField'
 import { upsertChatTurnAsync } from '../services/storage'
 import type { ToolActionHandlers } from '../services/tools/types'
 import { speakPetText, stopPetSpeech, subscribeLipSync } from '../services/ttsService'
@@ -32,6 +30,7 @@ import { canEmbedWithGemini, embedTextForMemory } from '../services/vectorMemory
 import type { ChatImage, ChatTurn, PetAppState } from '../types/pet'
 import { uid } from '../utils/id'
 import type { PetPatchInput } from './usePetStore'
+import { useProactiveOpener } from './useProactiveOpener'
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms))
@@ -211,7 +210,19 @@ export function usePetChat({
         })
         lastRecall = recall; lastExec = exec
 
-        const replyRes = await generatePetReply(replyParams)
+        let streamedAny = false
+        const replyRes = await generatePetReply({
+          ...replyParams,
+          onStreamBubbles: (partialBubbles) => {
+            streamedAny = true
+            setState((prev) => ({
+              ...prev,
+              turns: prev.turns.map((t) =>
+                t.id === assistantId ? { ...t, bubbles: partialBubbles } : t
+              ),
+            }))
+          },
+        })
         if (replyRes.fellBackFrom) {
           showToast(`免費額度滿了，已暫時切換為 ${replyRes.modelUsed} 繼續陪你`)
         }
@@ -221,18 +232,20 @@ export function usePetChat({
         const expr = inferExpressionFromReply(fullReply, text)
         const resolvedOpenLoopId = recall.openLoopHit?.id ?? null
 
-        for (let i = 0; i < bubbles.length - 1; i++) {
-          if (i > 0) await sleep(Math.min(950, Math.max(460, bubbles[i].length * 28)))
-          const stepAt = Date.now()
-          const stepParams = {
-            assistantId, visibleBubbles: bubbles.slice(0, i + 1), fullReply, expr,
-            finishedAt: stepAt, isLast: false, resolvedOpenLoopId, resonanceHit, chips: exec.chips,
+        if (!streamedAny) {
+          for (let i = 0; i < bubbles.length - 1; i++) {
+            if (i > 0) await sleep(Math.min(950, Math.max(460, bubbles[i].length * 28)))
+            const stepAt = Date.now()
+            const stepParams = {
+              assistantId, visibleBubbles: bubbles.slice(0, i + 1), fullReply, expr,
+              finishedAt: stepAt, isLast: false, resolvedOpenLoopId, resonanceHit, chips: exec.chips,
+            }
+            setState((prev) => applyAssistantBubblePatch(prev, stepParams))
           }
-          setState((prev) => applyAssistantBubblePatch(prev, stepParams))
-        }
 
-        if (bubbles.length > 1) {
-          await sleep(Math.min(950, Math.max(460, bubbles[bubbles.length - 1].length * 28)))
+          if (bubbles.length > 1) {
+            await sleep(Math.min(950, Math.max(460, bubbles[bubbles.length - 1].length * 28)))
+          }
         }
         const finishedAt = Date.now()
         void upsertChatTurnAsync({
@@ -366,72 +379,13 @@ export function usePetChat({
     [setState, showToast, stateRef]
   )
 
-  const tryProactiveOpener = useCallback(
-    async (force = false): Promise<boolean> => {
-      if (sendingLockRef.current) return false
-      const snap = stateRef.current
-      const now = Date.now()
-      const evalRes = evaluateProactiveEmergence({ state: snap, nowMs: now, force })
-      if (!evalRes.shouldFire || !evalRes.topicSeed) return false
-
-      sendingLockRef.current = true
-      const assistantId = uid('msg')
-      setIsReplying(true)
-      setState((prev) => ({
-        ...prev,
-        turns: [
-          ...prev.turns,
-          { id: assistantId, role: 'assistant' as const, bubbles: [], createdAt: now, isPending: true, isProactive: true },
-        ],
-      }))
-
-      const startedAt = Date.now()
-      try {
-        const res = await generateProactivePetOpener({
-          settings: snap.settings,
-          pet: { ...snap.pet, pendingTouchHint: null },
-          memories: snap.memories,
-          topicSeed: evalRes.topicSeed,
-          fallbackWhisper: evalRes.homeWhisper,
-          likedVoicePairs: extractLikedVoicePairs(voiceContextTurnsRef.current ?? snap.turns, 2),
-          recentTurns: snap.turns,
-        })
-        const bubbles = res.bubbles
-        const expr = inferExpressionFromReply(bubbles.join(' '), '')
-        for (let i = 0; i < bubbles.length; i++) {
-          if (i > 0) await sleep(Math.min(850, Math.max(420, bubbles[i].length * 26)))
-          const isLast = i === bubbles.length - 1
-          const visible = bubbles.slice(0, i + 1)
-          const finishedAt = Date.now()
-          if (isLast) {
-            void upsertChatTurnAsync({
-              id: assistantId, role: 'assistant', bubbles: visible, createdAt: finishedAt, isPending: false, isProactive: true,
-            })
-          }
-          setState((prev) =>
-            applyProactiveBubblePatch(prev, {
-              assistantId, visibleBubbles: visible, expr, finishedAt, isLast,
-              firedAtomIds: evalRes.firedAtomIds, homeWhisper: evalRes.homeWhisper,
-            })
-          )
-        }
-        recordProactiveTurnDebug({
-          turnId: assistantId, firedAtomIds: evalRes.firedAtomIds, pressure: evalRes.pressure, topicSeed: evalRes.topicSeed,
-          modelUsed: res.modelUsed, systemPromptUsed: res.systemPromptUsed, promptShed: res.promptShed,
-          mentionedIds: detectMentionedMemoryIds(bubbles.join(' '), snap.memories), latencyMs: Date.now() - startedAt,
-        })
-        return true
-      } catch (err) {
-        recordProactiveTurnDebug({ turnId: assistantId, firedAtomIds: evalRes.firedAtomIds, pressure: evalRes.pressure, topicSeed: evalRes.topicSeed, latencyMs: Date.now() - startedAt, error: err instanceof Error ? err.message : String(err) })
-        setState((prev) => ({ ...prev, turns: prev.turns.filter((t) => t.id !== assistantId) }))
-        return false
-      } finally {
-        sendingLockRef.current = false
-        setIsReplying(false)
-      }
-    },
-    [setState, stateRef]
-  )
+  const tryProactiveOpener = useProactiveOpener({
+    stateRef,
+    setState,
+    sendingLockRef,
+    setIsReplying,
+    voiceContextTurnsRef,
+  })
 
   return {
     isReplying,

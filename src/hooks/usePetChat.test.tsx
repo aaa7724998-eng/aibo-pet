@@ -284,4 +284,55 @@ describe('usePetChat: handleSend integration', () => {
       systemPrompt: 'SYSTEM PROMPT PREVIEW FOR DEBUG',
     })
   })
+
+  it('streams intermediate bubbles into the pending assistant turn before resolving', async () => {
+    vi.spyOn(storage, 'upsertChatTurnAsync').mockResolvedValue()
+    vi.spyOn(executiveSidecar, 'runExecutiveSidecar').mockResolvedValue({
+      ranTools: [],
+      sensoryNote: '',
+      searchFact: '',
+      chips: [],
+      usedExecutiveLlm: false,
+    })
+
+    let resolveReply!: (v: aiClient.GeneratePetReplyResult) => void
+    let capturedOnStream: ((b: string[]) => void) | undefined
+    vi.spyOn(aiClient, 'generatePetReply').mockImplementation((opts) => {
+      capturedOnStream = opts.onStreamBubbles
+      return new Promise<aiClient.GeneratePetReplyResult>((resolve) => {
+        resolveReply = resolve
+      })
+    })
+
+    const { hook } = setup()
+    let sendPromise!: Promise<void>
+    await act(async () => {
+      sendPromise = hook.result.current.chat.handleSend('今天好累', [], false)
+      await Promise.resolve()
+    })
+
+    expect(capturedOnStream).toBeTypeOf('function')
+    act(() => {
+      capturedOnStream?.(['辛苦了'])
+    })
+    expect(hook.result.current.state.turns.at(-1)).toMatchObject({
+      role: 'assistant',
+      bubbles: ['辛苦了'],
+      isPending: true,
+    })
+
+    await act(async () => {
+      resolveReply({
+        bubbles: ['辛苦了', '早點休息喔'],
+        modelUsed: 'gemini-2.5-flash',
+      })
+      await sendPromise
+    })
+
+    expect(hook.result.current.state.turns.at(-1)).toMatchObject({
+      role: 'assistant',
+      bubbles: ['辛苦了', '早點休息喔'],
+      isPending: false,
+    })
+  })
 })

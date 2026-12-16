@@ -11,6 +11,11 @@ import {
   type TurnMessage,
 } from './aiPayload'
 import {
+  callGeminiStream,
+  callOpenAiCompatibleStream,
+  parseStreamingReplyPreview,
+} from './aiStreaming'
+import {
   callGeminiSingle,
   callOpenAiCompatible,
   DEFAULT_CHAT_TIMEOUT_MS,
@@ -30,6 +35,7 @@ export {
   formatHistoryTimeGap,
   type TurnMessage,
 } from './aiPayload'
+export { parseStreamingReplyPreview } from './aiStreaming'
 export {
   DEFAULT_CHAT_TIMEOUT_MS,
   DEFAULT_LIGHTWEIGHT_TIMEOUT_MS,
@@ -53,6 +59,7 @@ export interface GeneratePetReplyOptions {
   turns: ChatTurn[]
   signal?: AbortSignal
   timeoutMs?: number
+  onStreamBubbles?: (bubbles: string[]) => void
 }
 
 export interface GeneratePetReplyResult {
@@ -95,6 +102,7 @@ export async function generatePetReply(
     turns,
     signal,
     timeoutMs = DEFAULT_CHAT_TIMEOUT_MS,
+    onStreamBubbles,
   } = options
 
   if (!hasConfiguredKey(settings)) {
@@ -135,17 +143,42 @@ export async function generatePetReply(
     let lastError: unknown = null
     for (let i = 0; i < chain.length; i++) {
       const candidateModel = chain[i]
+      let hasEmittedStream = false
+      let lastEmittedKey = ''
+      const handleDelta = onStreamBubbles
+        ? (acc: string) => {
+            const preview = parseStreamingReplyPreview(acc)
+            if (preview.length === 0) return
+            const key = preview.join('\u0000')
+            if (key === lastEmittedKey) return
+            lastEmittedKey = key
+            hasEmittedStream = true
+            onStreamBubbles(preview)
+          }
+        : undefined
       try {
-        const raw = await callGeminiSingle({
-          apiKey: settings.geminiApiKey,
-          model: candidateModel,
-          systemPrompt: built.prompt,
-          history,
-          temperature: settings.temperature,
-          maxOutputTokens: 320,
-          signal,
-          timeoutMs,
-        })
+        const raw = handleDelta
+          ? await callGeminiStream({
+              apiKey: settings.geminiApiKey,
+              model: candidateModel,
+              systemPrompt: built.prompt,
+              history,
+              temperature: settings.temperature,
+              maxOutputTokens: 320,
+              signal,
+              timeoutMs,
+              onDelta: handleDelta,
+            })
+          : await callGeminiSingle({
+              apiKey: settings.geminiApiKey,
+              model: candidateModel,
+              systemPrompt: built.prompt,
+              history,
+              temperature: settings.temperature,
+              maxOutputTokens: 320,
+              signal,
+              timeoutMs,
+            })
         const bubbles = parsePetReply(raw)
         return {
           bubbles: bubbles.length > 0 ? bubbles : ['……嗯？'],
@@ -159,12 +192,13 @@ export async function generatePetReply(
         const isRetryable =
           err instanceof RequestTimeoutError ||
           (err instanceof HttpStatusError && [429, 503, 500, 502, 504].includes(err.status))
+        const canRetry = isRetryable && !hasEmittedStream && i < chain.length - 1
         recordDebugEvent({
           kind: 'llm_fallback',
           at: Date.now(),
           scope: 'chat',
           fromModel: candidateModel,
-          toModel: isRetryable && i < chain.length - 1 ? chain[i + 1] : undefined,
+          toModel: canRetry ? chain[i + 1] : undefined,
           status: err instanceof HttpStatusError ? err.status : undefined,
           error:
             err instanceof RequestTimeoutError
@@ -173,23 +207,48 @@ export async function generatePetReply(
                 ? err.message
                 : String(err),
         })
-        if (!isRetryable || i === chain.length - 1) throw err
+        if (!canRetry) throw err
       }
     }
     throw lastError ?? new Error('無法取得回覆')
   }
 
-  const raw = await callOpenAiCompatible({
-    baseUrl: settings.compatBaseUrl,
-    apiKey: settings.compatApiKey,
-    model: primaryModel,
-    systemPrompt: built.prompt,
-    history,
-    temperature: settings.temperature,
-    maxOutputTokens: 320,
-    signal,
-    timeoutMs,
-  })
+  let lastEmittedKey = ''
+  const handleCompatDelta = onStreamBubbles
+    ? (acc: string) => {
+        const preview = parseStreamingReplyPreview(acc)
+        if (preview.length === 0) return
+        const key = preview.join('\u0000')
+        if (key === lastEmittedKey) return
+        lastEmittedKey = key
+        onStreamBubbles(preview)
+      }
+    : undefined
+
+  const raw = handleCompatDelta
+    ? await callOpenAiCompatibleStream({
+        baseUrl: settings.compatBaseUrl,
+        apiKey: settings.compatApiKey,
+        model: primaryModel,
+        systemPrompt: built.prompt,
+        history,
+        temperature: settings.temperature,
+        maxOutputTokens: 320,
+        signal,
+        timeoutMs,
+        onDelta: handleCompatDelta,
+      })
+    : await callOpenAiCompatible({
+        baseUrl: settings.compatBaseUrl,
+        apiKey: settings.compatApiKey,
+        model: primaryModel,
+        systemPrompt: built.prompt,
+        history,
+        temperature: settings.temperature,
+        maxOutputTokens: 320,
+        signal,
+        timeoutMs,
+      })
   const bubbles = parsePetReply(raw)
   return {
     bubbles: bubbles.length > 0 ? bubbles : ['……嗯？'],

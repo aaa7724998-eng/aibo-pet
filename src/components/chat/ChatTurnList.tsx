@@ -152,13 +152,13 @@ export const ChatTurnList = memo(function ChatTurnList({
                   key={`${turn.id}_${idx}`}
                   className={`msg-bubble ${getBubbleGroupClass(idx, turn.bubbles.length)} ${
                     turn.isError ? 'error' : ''
-                  }`}
+                  } ${turn.isPending && idx === turn.bubbles.length - 1 ? 'streaming' : ''}`}
                 >
                   {bubble}
                 </div>
               ))}
 
-              {turn.isPending && (
+              {turn.isPending && (turn.bubbles.length === 0 || isSearching) && (
                 <div className="typing-bubble" aria-label={`${pet.name} 正在輸入`}>
                   {isSearching ? (
                     <span style={{ fontSize: 12, color: 'var(--ink-muted)' }}>悄悄查一下…</span>

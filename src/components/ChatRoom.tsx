@@ -112,8 +112,11 @@ export const ChatRoom = memo(function ChatRoom({
   const totalHiddenCount = isFiltering ? 0 : hiddenCount + Math.max(0, olderTurnsCount)
   const totalStoredTurns = turns.length + Math.max(0, olderTurnsCount)
   const lastTurn = displayedTurns[displayedTurns.length - 1]
+  const lastTurnTextLen = lastTurn
+    ? lastTurn.bubbles.reduce((sum, b) => sum + b.length, 0)
+    : 0
   const lastTurnKey = lastTurn
-    ? `${lastTurn.id}:${lastTurn.bubbles.length}:${lastTurn.isPending ? 1 : 0}:${lastTurn.toolChips?.length ?? 0}`
+    ? `${lastTurn.id}:${lastTurn.bubbles.length}:${lastTurnTextLen}:${lastTurn.isPending ? 1 : 0}:${lastTurn.toolChips?.length ?? 0}`
     : ''
 
   const {
