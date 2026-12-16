@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { hasConfiguredKey } from '../config/models'
 import { generatePetReply } from '../services/aiClient'
 import { getBondStage } from '../services/bondStages'
 import {
@@ -27,6 +28,7 @@ import { upsertChatTurnAsync } from '../services/storage'
 import type { ToolActionHandlers } from '../services/tools/types'
 import { speakPetText, stopPetSpeech, subscribeLipSync } from '../services/ttsService'
 import { canEmbedWithGemini, embedTextForMemory } from '../services/vectorMemory'
+import { generateImageCaption } from '../services/visionCaption'
 import type { ChatImage, ChatTurn, PetAppState } from '../types/pet'
 import { uid } from '../utils/id'
 import type { PetPatchInput } from './usePetStore'
@@ -328,6 +330,22 @@ export function usePetChat({
           }
         } else if (images.length > 0) {
           applyBondGain(2)
+        }
+
+        if (images.length > 0 && hasConfiguredKey(latestSettings)) {
+          void generateImageCaption({ settings: latestSettings, images, userText: text })
+            .then((caption) => {
+              if (!caption) return
+              const captionedTurn: ChatTurn = { ...userTurn, imageCaption: caption }
+              void upsertChatTurnAsync(captionedTurn)
+              setState((prev) => ({
+                ...prev,
+                turns: prev.turns.map((t) =>
+                  t.id === userTurn.id ? { ...t, imageCaption: caption } : t
+                ),
+              }))
+            })
+            .catch(() => {})
         }
       } catch (err) {
         const errMsg = err instanceof Error ? err.message : '好像斷線了，待會再試一次看看。'

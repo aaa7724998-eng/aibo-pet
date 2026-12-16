@@ -85,6 +85,8 @@ export interface ChatTurn {
   bubbles: string[]
   /** Optional attached photo(s) on user turns */
   images?: ChatImage[]
+  /** Concise <= 24 char background visual summary kept after base64 drops from context */
+  imageCaption?: string
   createdAt: number
   isError?: boolean
   isPending?: boolean

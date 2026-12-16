@@ -326,5 +326,35 @@ describe('buildConversationHistory multi-turn vision retention', () => {
     expect(history[0].text).toBe('第一張（當時傳了照片）')
     expect(history[2].images).toEqual([newerImg])
   })
+
+  it('injects concise stored imageCaption into older photo turns once base64 drops', () => {
+    const t0 = 1_735_000_000_000
+    const history = buildConversationHistory([
+      {
+        id: 'u1',
+        role: 'user',
+        bubbles: ['午餐吃這樣'],
+        images: [sampleImg],
+        imageCaption: '一碗半熟蛋拉麵與冰紅茶',
+        createdAt: t0,
+      },
+      { id: 'a1', role: 'assistant', bubbles: ['看起來超香'], createdAt: t0 + 3_000 },
+      {
+        id: 'u2',
+        role: 'user',
+        bubbles: [],
+        images: [newerImg],
+        imageCaption: '橘貓趴在電腦鍵盤上',
+        createdAt: t0 + 10 * 60_000,
+      },
+      { id: 'a2', role: 'assistant', bubbles: ['貓咪來加班了'], createdAt: t0 + 10 * 60_000 + 2_000 },
+      { id: 'u3', role: 'user', bubbles: ['晚上想去運動'], createdAt: t0 + 20 * 60_000 },
+    ])
+
+    expect(history[0].images).toBeUndefined()
+    expect(history[0].text).toBe('午餐吃這樣（當時傳了照片：一碗半熟蛋拉麵與冰紅茶）')
+    expect(history[2].images).toBeUndefined()
+    expect(history[2].text).toBe('（傳了一張照片：橘貓趴在電腦鍵盤上）')
+  })
 })
 

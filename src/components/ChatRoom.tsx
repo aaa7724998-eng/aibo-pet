@@ -96,7 +96,7 @@ export const ChatRoom = memo(function ChatRoom({
       if (historyFilter === 'photos' && (!t.images || t.images.length === 0)) return false
       if (historyFilter === 'proactive' && !t.isProactive) return false
       if (q) {
-        const joined = t.bubbles.join(' ').toLowerCase()
+        const joined = `${t.bubbles.join(' ')} ${t.imageCaption ?? ''}`.toLowerCase()
         if (!joined.includes(q)) return false
       }
       return true

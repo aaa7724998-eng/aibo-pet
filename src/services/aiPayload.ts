@@ -105,7 +105,7 @@ export function buildConversationHistory(turns: ChatTurn[], maxTurns = 16): Turn
     const hasOwnImages = Boolean(turn.images?.length)
     const attachImages = i === attachedImageUserIdx && hasOwnImages ? turn.images : undefined
 
-    if (!rawText && !attachImages) continue
+    if (!rawText && !hasOwnImages) continue
 
     const gapLabel =
       turn.role === 'user' && prevCreatedAt > 0
@@ -113,11 +113,16 @@ export function buildConversationHistory(turns: ChatTurn[], maxTurns = 16): Turn
         : ''
     prevCreatedAt = turn.createdAt
 
+    const cleanCaption = turn.imageCaption?.trim()
     const baseText =
       hasOwnImages && !attachImages
         ? rawText
-          ? `${rawText}（當時傳了照片）`
-          : '（傳了一張照片給你看）'
+          ? cleanCaption
+            ? `${rawText}（當時傳了照片：${cleanCaption}）`
+            : `${rawText}（當時傳了照片）`
+          : cleanCaption
+            ? `（傳了一張照片：${cleanCaption}）`
+            : '（傳了一張照片給你看）'
         : rawText || '（傳了一張照片給你看）'
     const text = gapLabel ? `${gapLabel}\n${baseText}` : baseText
 
