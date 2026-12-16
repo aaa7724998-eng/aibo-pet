@@ -268,8 +268,6 @@ export function evaluateUtteranceSalience(params: {
 
 export { extractLocalOwnerName }
 
-const MAX_GRAPH_LINKS = 6
-
 function normalizeVector(vec: number[]): number[] {
   let norm = 0
   for (let i = 0; i < vec.length; i++) norm += vec[i] * vec[i]
@@ -288,32 +286,6 @@ export function updateCentroid(
   const n = Math.max(1, prevCount)
   const merged = prev.map((v, idx) => (v * n + next[idx]) / (n + 1))
   return normalizeVector(merged)
-}
-
-export function upsertGraphEdge(
-  links: MemoryNote['links'],
-  edge: NonNullable<MemoryNote['links']>[number]
-): NonNullable<MemoryNote['links']> {
-  const list = [...(links ?? [])]
-  const idx = list.findIndex((l) => l.targetId === edge.targetId)
-  if (idx >= 0) {
-    const prev = list[idx]
-    list[idx] = {
-      targetId: edge.targetId,
-      relation:
-        prev.relation === 'causal' || prev.relation === 'supersedes'
-          ? prev.relation
-          : edge.relation,
-      weight: Math.max(prev.weight, edge.weight),
-      note: edge.note || prev.note,
-      updatedAt: edge.updatedAt,
-    }
-  } else {
-    list.push(edge)
-  }
-  return list
-    .sort((a, b) => b.weight - a.weight || (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
-    .slice(0, MAX_GRAPH_LINKS)
 }
 
 export function mergeMatchedMetadata(

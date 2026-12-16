@@ -78,9 +78,6 @@ export function buildMemoriesMarkdown(
   return lines.join('\n')
 }
 
-const TRIVIAL_MSG_RE =
-  /^(嗨|哈囉|早安|午安|晚安|安安|在嗎|嗯|喔|好|好的|哈哈|笑死|ok|okay|hi|hello|謝謝)[?？!！。~\s]*$/i
-
 const INVALID_OWNER_NAMES = new Set([
   'null',
   'undefined',
@@ -156,19 +153,6 @@ export function isDuplicateMemory(
     }
     return false
   })
-}
-
-const QUESTION_PROMPT_RE = /[?？]|叫你|怎麼叫|名字|喜歡|吃什麼|喝什麼|做什麼|哪裡|工作/
-const EXPLICIT_INTRO_RE = /(?:我叫做|我叫|叫我|我是|我的名字)/
-
-export function shouldObserveTurn(userText: string, previousPetPrompt = ''): boolean {
-  const clean = userText.trim()
-  if (!clean || TRIVIAL_MSG_RE.test(clean)) return false
-  if (clean.length >= 5) return true
-  if (clean.length >= 2 && (EXPLICIT_INTRO_RE.test(clean) || QUESTION_PROMPT_RE.test(previousPetPrompt))) {
-    return true
-  }
-  return false
 }
 
 /**

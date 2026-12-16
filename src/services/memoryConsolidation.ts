@@ -1,10 +1,11 @@
 import { hasConfiguredKey } from '../config/models'
-import type { MemoryLink, MemoryNote, PetAppState } from '../types/pet'
+import type { MemoryNote, PetAppState } from '../types/pet'
 import { callLightweightText } from './aiClient'
 import {
   countMemoryGraphLinks,
   extractEntitiesLocal,
   getMemoryEntities,
+  upsertMemoryEdge,
 } from './associativeMemory'
 import { recordDebugEvent } from './debugTrace'
 import { getMemorySubject } from './memoryPerspective'
@@ -22,29 +23,6 @@ export interface SleepConsolidationResult {
   refinedIds: string[]
   usedLlm: boolean
   consolidatedAt: number
-}
-
-function upsertEdge(links: MemoryLink[] | undefined, next: MemoryLink): MemoryLink[] {
-  const list = [...(links ?? [])]
-  const idx = list.findIndex((l) => l.targetId === next.targetId)
-  if (idx >= 0) {
-    const prev = list[idx]
-    list[idx] = {
-      targetId: next.targetId,
-      relation:
-        next.relation === 'causal' || next.relation === 'supersedes'
-          ? next.relation
-          : prev.relation,
-      weight: Math.max(prev.weight, next.weight),
-      note: next.note || prev.note,
-      updatedAt: next.updatedAt ?? Date.now(),
-    }
-  } else {
-    list.push(next)
-  }
-  return list
-    .sort((a, b) => b.weight - a.weight || (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
-    .slice(0, 6)
 }
 
 function parseJsonLoose(raw: string): Record<string, unknown> | null {
@@ -142,14 +120,14 @@ export function runLocalGraphConsolidation(
       const weight = Math.max(entityScore, semSim >= 0.45 ? Number(semSim.toFixed(2)) : 0)
       if (weight >= 0.54) {
         const note = shared[0] ? `都跟「${shared[0]}」有關` : undefined
-        a.links = upsertEdge(a.links, {
+        a.links = upsertMemoryEdge(a.links, {
           targetId: b.id,
           relation: 'related',
           weight,
           note,
           updatedAt: nowMs,
         })
-        b.links = upsertEdge(b.links, {
+        b.links = upsertMemoryEdge(b.links, {
           targetId: a.id,
           relation: 'related',
           weight,
@@ -282,8 +260,8 @@ ${recentWishes ? `\n【參考：未完成願望】${recentWishes}` : ''}`
           const mA = byId.get(active[fromIdx].id)
           const mB = byId.get(active[toIdx].id)
           if (!mA || !mB || getMemorySubject(mA) !== getMemorySubject(mB)) continue
-          mA.links = upsertEdge(mA.links, { targetId: mB.id, relation: 'causal', weight: 0.88, note, updatedAt: nowMs })
-          mB.links = upsertEdge(mB.links, { targetId: mA.id, relation: 'causal', weight: 0.85, note, updatedAt: nowMs })
+          mA.links = upsertMemoryEdge(mA.links, { targetId: mB.id, relation: 'causal', weight: 0.88, note, updatedAt: nowMs })
+          mB.links = upsertMemoryEdge(mB.links, { targetId: mA.id, relation: 'causal', weight: 0.85, note, updatedAt: nowMs })
           llmLinksAdded++
         }
 
@@ -301,7 +279,7 @@ ${recentWishes ? `\n【參考：未完成願望】${recentWishes}` : ''}`
           if (older.source === 'manual' || older.tier === 'core') continue
           if (getMemorySubject(newer) !== getMemorySubject(older)) continue
           older.supersededById = newer.id
-          newer.links = upsertEdge(newer.links, { targetId: older.id, relation: 'supersedes', weight: 0.9, note: '狀態更新', updatedAt: nowMs })
+          newer.links = upsertMemoryEdge(newer.links, { targetId: older.id, relation: 'supersedes', weight: 0.9, note: '狀態更新', updatedAt: nowMs })
           supersededCount++
         }
 

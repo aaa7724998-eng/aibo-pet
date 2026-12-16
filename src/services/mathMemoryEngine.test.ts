@@ -4,6 +4,7 @@ import {
   computeMemoryRetention,
   evaluateUtteranceSalience,
   ingestTurnMathMemory,
+  linkMathMemoryGraph,
   rebuildMemoriesFromTurnsMath,
 } from './mathMemoryEngine'
 
@@ -241,4 +242,38 @@ describe('mathMemoryEngine: 100% LLM-free mathematical memory formation', () => 
       ).toBeNull()
     }
   })
+
+  it('does not link unrelated memories from different categories merely chatted 5 minutes apart', () => {
+    const foodMem: MemoryNote = {
+      id: 'm-food',
+      text: '晚餐吃了牛肉麵配燙青菜',
+      createdAt: NOW - 5 * 60_000,
+      lastSeenAt: NOW - 5 * 60_000,
+      source: 'auto',
+      subject: 'owner',
+      tier: 'archival',
+      kind: 'episode',
+      category: 'event',
+      entities: ['牛肉麵', '燙青菜'],
+    }
+    const workMem: MemoryNote = {
+      id: 'm-work',
+      text: '下午要開軟體架構評審會議',
+      createdAt: NOW,
+      lastSeenAt: NOW,
+      source: 'auto',
+      subject: 'owner',
+      tier: 'archival',
+      kind: 'profile',
+      category: 'goal',
+      entities: ['軟體架構', '評審會議'],
+    }
+
+    const linked = linkMathMemoryGraph([workMem, foodMem], NOW)
+    const linkedWork = linked.find((m) => m.id === 'm-work')!
+    const linkedFood = linked.find((m) => m.id === 'm-food')!
+    expect(linkedWork.links ?? []).toHaveLength(0)
+    expect(linkedFood.links ?? []).toHaveLength(0)
+  })
 })
+

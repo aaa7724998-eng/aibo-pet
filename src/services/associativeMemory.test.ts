@@ -6,6 +6,7 @@ import {
   integrateMemoryIntoGraph,
   pickDueOpenLoop,
   runAssociativeSpread,
+  upsertMemoryEdge,
 } from './associativeMemory'
 import { selectMemoriesForTurn } from './hippocampus'
 import {
@@ -173,4 +174,48 @@ describe('associativeMemory: entities, auto-linking, 2-hop spread & memory weavi
     state.sleep.lastConsolidatedAt = NOW
     expect(shouldRunSleepConsolidation(state, NOW + CONSOLIDATION_COOLDOWN_MS - 1000)).toBe(false)
   })
+
+  it('upsertMemoryEdge preserves higher-priority causal/supersedes relations against related downgrades', () => {
+    const withCausal = upsertMemoryEdge(undefined, {
+      targetId: 'target-1',
+      relation: 'causal',
+      weight: 0.72,
+      note: '因果關係',
+      updatedAt: NOW,
+    })
+    const afterRelated = upsertMemoryEdge(withCausal, {
+      targetId: 'target-1',
+      relation: 'related',
+      weight: 0.85,
+      updatedAt: NOW + 1000,
+    })
+    expect(afterRelated).toHaveLength(1)
+    expect(afterRelated[0].relation).toBe('causal')
+    expect(afterRelated[0].weight).toBe(0.85)
+    expect(afterRelated[0].note).toBe('因果關係')
+
+    const withSupersedes = upsertMemoryEdge(afterRelated, {
+      targetId: 'target-1',
+      relation: 'supersedes',
+      weight: 0.9,
+      note: '狀態更新',
+      updatedAt: NOW + 2000,
+    })
+    const afterSecondRelated = upsertMemoryEdge(withSupersedes, {
+      targetId: 'target-1',
+      relation: 'related',
+      weight: 0.6,
+      updatedAt: NOW + 3000,
+    })
+    expect(afterSecondRelated[0].relation).toBe('supersedes')
+  })
+
+  it('extractEntitiesLocal filters newly added noise stop-words while preserving real entities', () => {
+    const ents = extractEntitiesLocal('當然要去哪裡測試一下台北拉麵')
+    expect(ents).not.toContain('當然')
+    expect(ents).not.toContain('哪裡')
+    expect(ents).not.toContain('測試一下')
+    expect(ents.some((e) => e.includes('台北') || e.includes('拉麵'))).toBe(true)
+  })
 })
+

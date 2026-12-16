@@ -14,6 +14,7 @@ export {
   extractEntitiesLocal,
   getMemoryEntities,
   integrateMemoryIntoGraph,
+  upsertMemoryEdge,
 } from './memoryGraphOps'
 
 export interface CrossModalSources {

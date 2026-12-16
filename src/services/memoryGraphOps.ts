@@ -78,6 +78,21 @@ export const STOP_WORDS = new Set([
   '越苦越好',
   '吃不了',
   '喝不了',
+  '當然',
+  '知道',
+  '這樣',
+  '那樣',
+  '哪裡',
+  '什麼',
+  '怎麼',
+  '測試一下',
+  '以後',
+  '點久',
+  '麵只',
+  '知道我可',
+  '明天要開',
+  '哪裡都',
+  '當然要帶',
 ])
 
 const MAX_LINKS_PER_MEMORY = 6
@@ -158,13 +173,20 @@ export function shareEntityOverlap(a: string[], b: string[]): string[] {
   return shared
 }
 
-export function upsertLink(links: MemoryLink[] | undefined, next: MemoryLink): MemoryLink[] {
+const RELATION_PRIORITY: Record<MemoryRelationKind, number> = {
+  supersedes: 4,
+  causal: 3,
+  cross_modal: 2,
+  related: 1,
+}
+
+export function upsertMemoryEdge(links: MemoryLink[] | undefined, next: MemoryLink): MemoryLink[] {
   const list = [...(links ?? [])]
   const idx = list.findIndex((l) => l.targetId === next.targetId)
   if (idx >= 0) {
     const prev = list[idx]
     const keepRelation: MemoryRelationKind =
-      next.relation === 'causal' || next.relation === 'supersedes'
+      RELATION_PRIORITY[next.relation] >= RELATION_PRIORITY[prev.relation]
         ? next.relation
         : prev.relation
     list[idx] = {
@@ -233,7 +255,7 @@ export function integrateMemoryIntoGraph(params: {
 
     if (matchesSupersedes) {
       other.supersededById = enrichedNew.id
-      enrichedNew.links = upsertLink(enrichedNew.links, {
+      enrichedNew.links = upsertMemoryEdge(enrichedNew.links, {
         targetId: other.id,
         relation: 'supersedes',
         weight: 0.9,
@@ -245,14 +267,14 @@ export function integrateMemoryIntoGraph(params: {
 
     if (matchesCausal) {
       const linkNote = shared[0] ? `跟「${shared[0]}」有關` : undefined
-      enrichedNew.links = upsertLink(enrichedNew.links, {
+      enrichedNew.links = upsertMemoryEdge(enrichedNew.links, {
         targetId: other.id,
         relation: 'causal',
         weight: 0.88,
         note: linkNote,
         updatedAt: nowMs,
       })
-      other.links = upsertLink(other.links, {
+      other.links = upsertMemoryEdge(other.links, {
         targetId: enrichedNew.id,
         relation: 'causal',
         weight: 0.85,
@@ -267,14 +289,14 @@ export function integrateMemoryIntoGraph(params: {
 
     if (weight >= 0.52) {
       const note = shared[0] ? `都提到「${shared[0]}」` : undefined
-      enrichedNew.links = upsertLink(enrichedNew.links, {
+      enrichedNew.links = upsertMemoryEdge(enrichedNew.links, {
         targetId: other.id,
         relation: 'related',
         weight,
         note,
         updatedAt: nowMs,
       })
-      other.links = upsertLink(other.links, {
+      other.links = upsertMemoryEdge(other.links, {
         targetId: enrichedNew.id,
         relation: 'related',
         weight,

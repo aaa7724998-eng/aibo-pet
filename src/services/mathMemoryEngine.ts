@@ -1,6 +1,6 @@
 import type { ChatTurn, MemoryKind, MemoryNote } from '../types/pet'
 import { uid } from '../utils/id'
-import { getMemoryEntities } from './associativeMemory'
+import { getMemoryEntities, upsertMemoryEdge } from './associativeMemory'
 import {
   computeBondDeltaMath,
   evaluateUtteranceSalience,
@@ -8,7 +8,6 @@ import {
   extractLocalOwnerName,
   mergeMatchedMetadata,
   updateCentroid,
-  upsertGraphEdge,
   type MathIngestResult,
   type MathRebuildResult,
 } from './mathMemorySalience'
@@ -91,7 +90,9 @@ export function linkMathMemoryGraph(memories: MemoryNote[], nowMs = Date.now()):
         ).toFixed(2)
       )
       const hasSemanticBridge = vecSim >= 0.42 || shared.length > 0
-      const hasSessionBridge = dt <= 45 * 60_000 || (sameCategory && dt <= 24 * 3_600_000)
+      const hasSessionBridge =
+        (dt <= 45 * 60_000 && (sameCategory || vecSim >= 0.24 || shared.length > 0)) ||
+        (sameCategory && dt <= 24 * 3_600_000 && (vecSim >= 0.22 || shared.length > 0))
       if (weight >= 0.4 && (hasSemanticBridge || hasSessionBridge)) {
         const note = shared[0]
           ? `都跟「${shared[0]}」有關`
@@ -100,8 +101,8 @@ export function linkMathMemoryGraph(memories: MemoryNote[], nowMs = Date.now()):
             : sameCategory
               ? '同類生活脈絡'
               : undefined
-        a.links = upsertGraphEdge(a.links, { targetId: b.id, relation: 'related', weight, note, updatedAt: nowMs })
-        b.links = upsertGraphEdge(b.links, { targetId: a.id, relation: 'related', weight, note, updatedAt: nowMs })
+        a.links = upsertMemoryEdge(a.links, { targetId: b.id, relation: 'related', weight, note, updatedAt: nowMs })
+        b.links = upsertMemoryEdge(b.links, { targetId: a.id, relation: 'related', weight, note, updatedAt: nowMs })
       }
     }
   }
