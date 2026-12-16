@@ -63,4 +63,40 @@ describe('sleepActigraphy: pure-phone mattress movement sleep stage estimator', 
     expect(res.remMin).toBe(0)
     expect(res.sourceLabel).toContain('放床墊')
   })
+
+  it('rejects a nightstand phone that only sees bedtime put-down and morning pick-up spikes', () => {
+    const start = 1_735_000_000_000
+    const totalMin = 420
+    const end = start + totalMin * 60_000
+    const epochs = Array.from({ length: totalMin }, (_, m) => {
+      if (m < 5) return 25
+      if (m >= 415) return 30
+      return 0.1
+    })
+
+    const res = estimateSleepStagesFromEpochs({ epochs, startTimeMs: start, endTimeMs: end })
+    expect(res.sensorQuality).toBe('low_signal')
+    expect(res.deepMin).toBe(0)
+    expect(res.remMin).toBe(0)
+  })
+
+  it('keeps calm 7.5h mattress sleep within realistic physiological deep/light/REM bounds', () => {
+    const start = 1_735_000_000_000
+    const totalMin = 450
+    const end = start + totalMin * 60_000
+    const epochs: number[] = []
+    for (let m = 0; m < totalMin; m++) {
+      if (m < 8) epochs.push(14)
+      else if (m % 90 === 45 || m % 90 === 88) epochs.push(16)
+      else if (m % 90 < 15) epochs.push(6)
+      else epochs.push(1.2)
+    }
+
+    const res = estimateSleepStagesFromEpochs({ epochs, startTimeMs: start, endTimeMs: end })
+    expect(res.sensorQuality).toBe('good')
+    expect(res.deepMin / totalMin).toBeLessThanOrEqual(0.35)
+    expect(res.lightMin / totalMin).toBeGreaterThanOrEqual(0.3)
+    expect(res.remMin / totalMin).toBeLessThanOrEqual(0.32)
+  })
 })
+

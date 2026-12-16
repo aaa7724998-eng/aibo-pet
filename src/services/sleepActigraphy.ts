@@ -72,6 +72,33 @@ export function estimateSleepStagesFromEpochs(
     }
   }
 
+  // Interior-window guard: bedtime put-down or morning pick-up spikes must not mask a rigid nightstand
+  if (cleanEpochs.length >= 40) {
+    const edgeTrim = Math.min(15, Math.floor(cleanEpochs.length * 0.12))
+    const coreEpochs = cleanEpochs.slice(edgeTrim, cleanEpochs.length - edgeTrim)
+    const coreSorted = [...coreEpochs].sort((a, b) => a - b)
+    const coreFloor = percentile(coreSorted, 0.15)
+    const coreMax = coreSorted[coreSorted.length - 1] ?? 0
+    const coreSpread = Math.max(0, coreMax - coreFloor)
+    const interiorActiveCount = coreEpochs.filter(
+      (v) => v >= 1.5 && v - coreFloor >= 0.8
+    ).length
+    if (
+      (coreMax < 1.5 && coreSpread < 1.0) ||
+      (coreEpochs.length >= 90 && interiorActiveCount < 2)
+    ) {
+      return {
+        deepMin: 0,
+        remMin: 0,
+        lightMin: 0,
+        awakeMin: 0,
+        tossCount: 0,
+        sensorQuality: 'low_signal',
+        sourceLabel: '陪睡計時（放床墊角邊可測翻身）',
+      }
+    }
+  }
+
   const rel = cleanEpochs.map((v) => Math.max(0, v - floor))
 
   // 5-minute weighted Cole-Kripke-style smoothing kernel
@@ -118,9 +145,9 @@ export function estimateSleepStagesFromEpochs(
     }
 
     // 2. REM window: muscle atonia (very still) at the tail of 90-min cycles, growing later in night
-    const remWindowStart = progress >= 0.55 ? 0.6 : 0.72
+    const remWindowStart = progress >= 0.5 ? 0.68 : 0.78
     if (
-      minuteMark >= 55 &&
+      minuteMark >= 60 &&
       cyclePhase >= remWindowStart &&
       val <= remStillThresh &&
       stillStreak >= 2
@@ -129,9 +156,21 @@ export function estimateSleepStagesFromEpochs(
       continue
     }
 
-    // 3. Deep sleep (N3): sustained stillness, strongest in first 65% of the night
-    const requiredStill = progress <= 0.65 ? 4 : 7
-    if (stillStreak >= requiredStill && val <= deepThresh) {
+    // 3. Deep sleep (N3): concentrated in the first half of the night during mid-cycle troughs
+    const inPrimaryDeepWindow =
+      progress <= 0.55 &&
+      cyclePhase >= 0.2 &&
+      cyclePhase < 0.65 &&
+      stillStreak >= 6 &&
+      val <= deepThresh
+    const inLateDeepWindow =
+      progress > 0.55 &&
+      progress <= 0.78 &&
+      cyclePhase >= 0.25 &&
+      cyclePhase < 0.45 &&
+      stillStreak >= 12 &&
+      val <= deepThresh * 0.7
+    if (inPrimaryDeepWindow || inLateDeepWindow) {
       stages.push('deep')
       continue
     }
