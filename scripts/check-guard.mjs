@@ -10,15 +10,10 @@ const DEFAULT_MAX_TS_LINES = 450
 const DEFAULT_MAX_CSS_LINES = 450
 
 /**
- * Ratchet allowlist for legacy TS/TSX files exceeding 450 lines.
- * Values are hard ceilings (current line counts): files may shrink or be split, NEVER grow.
- * Phase 1B splits the remaining TS/TSX files and removes them from this list.
+ * Ratchet allowlist for legacy files exceeding 450 lines.
+ * Emptied in Phase 1B: ALL TS, TSX, and CSS source files now enforce <= 450 lines.
  */
-const LINE_LIMIT_ALLOWLIST = {
-  'src/components/ChatRoom.tsx': 693,
-  'src/components/notebook/MemoryTab.tsx': 596,
-  'src/App.tsx': 514,
-}
+const LINE_LIMIT_ALLOWLIST = {}
 
 const BANNED_PROMPT_META_PHRASES = [
   '別說都好',
