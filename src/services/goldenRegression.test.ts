@@ -677,6 +677,20 @@ describe('Golden Regression Suite (De-identified Production Failure Patterns)', 
     expect(d1.content).not.toContain('以後我不睡」')
     expect(d1.content.slice(0, 12)).not.toBe(d2.content.slice(0, 12))
   })
+
+  it('blocks visual deictic follow-ups from triggering memory recallIntent while preserving real recall queries', async () => {
+    const { detectMemoryRecallIntent } = await import('./hippocampus')
+    expect(detectMemoryRecallIntent('你知道這是什麼嗎')).toBeNull()
+    expect(detectMemoryRecallIntent('這個是什麼')).toBeNull()
+    expect(detectMemoryRecallIntent('你知道我叫什麼嗎')).toMatchObject({
+      scope: 'owner',
+      identityFocus: true,
+    })
+    expect(detectMemoryRecallIntent('你現在記得什麼嗎')).toMatchObject({
+      scope: 'all',
+      broad: true,
+    })
+  })
 })
 
 

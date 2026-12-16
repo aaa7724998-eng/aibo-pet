@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  buildConversationHistory,
+  buildGeminiPayload,
   generatePetReply,
   RequestTimeoutError,
 } from './aiClient'
@@ -147,3 +149,66 @@ describe('aiClient request timeouts and fallback', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('buildConversationHistory multi-turn vision retention', () => {
+  const sampleImg = {
+    id: 'img-1',
+    mimeType: 'image/jpeg',
+    base64: 'AAAA',
+    previewUrl: 'data:image/jpeg;base64,AAAA',
+  }
+  const newerImg = {
+    id: 'img-2',
+    mimeType: 'image/jpeg',
+    base64: 'BBBB',
+    previewUrl: 'data:image/jpeg;base64,BBBB',
+  }
+
+  it('retains the recent photo on a visual follow-up turn 17s later and emits inlineData in Gemini payload', () => {
+    const t0 = 1_735_000_000_000
+    const history = buildConversationHistory([
+      { id: 'u1', role: 'user', bubbles: ['測試一下你看照片的能力'], images: [sampleImg], createdAt: t0 },
+      { id: 'a1', role: 'assistant', bubbles: ['這個又不是甜的，你拍這個給我幹嘛'], createdAt: t0 + 3_000 },
+      { id: 'u2', role: 'user', bubbles: ['你知道這是什麼嗎'], createdAt: t0 + 17_000 },
+    ])
+
+    expect(history[0].images).toEqual([sampleImg])
+    expect(history[2].images).toBeUndefined()
+
+    const body = buildGeminiPayload({
+      model: 'gemini-2.5-flash',
+      systemPrompt: '你是 Aibo',
+      history,
+      temperature: 0.85,
+      maxOutputTokens: 320,
+    })
+    const contents = body.contents as Array<{ role: string; parts: Array<Record<string, unknown>> }>
+    expect(contents[0].parts.some((p) => 'inlineData' in p)).toBe(true)
+  })
+
+  it('drops old photo when >5 min elapsed on non-deictic turn and marks older photo text concisely', () => {
+    const t0 = 1_735_000_000_000
+    const history = buildConversationHistory([
+      { id: 'u1', role: 'user', bubbles: ['測試一下你看照片的能力'], images: [sampleImg], createdAt: t0 },
+      { id: 'a1', role: 'assistant', bubbles: ['看到了'], createdAt: t0 + 3_000 },
+      { id: 'u2', role: 'user', bubbles: ['晚安'], createdAt: t0 + 10 * 60_000 },
+    ])
+
+    expect(history[0].images).toBeUndefined()
+    expect(history[0].text).toBe('測試一下你看照片的能力（當時傳了照片）')
+  })
+
+  it('attaches images only on the latest photo turn when multiple user turns carry photos', () => {
+    const t0 = 1_735_000_000_000
+    const history = buildConversationHistory([
+      { id: 'u1', role: 'user', bubbles: ['第一張'], images: [sampleImg], createdAt: t0 },
+      { id: 'a1', role: 'assistant', bubbles: ['收到'], createdAt: t0 + 3_000 },
+      { id: 'u2', role: 'user', bubbles: ['第二張'], images: [newerImg], createdAt: t0 + 20_000 },
+    ])
+
+    expect(history[0].images).toBeUndefined()
+    expect(history[0].text).toBe('第一張（當時傳了照片）')
+    expect(history[2].images).toEqual([newerImg])
+  })
+})
+

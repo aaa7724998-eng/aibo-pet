@@ -213,10 +213,18 @@ export function computeTimeAffinityBonus(memoryText: string, now: Date): number 
   return 0
 }
 
+const VISUAL_OR_OBJECT_DEICTIC_RE =
+  /(?:這|那)(?:個|張|隻|台|碗|杯|瓶|件|東西|照片|圖)?(?:是|叫|長)?(?:什麼|啥|誰|哪裡|哪個|怎樣)|(?:這是什麼|這個是什麼|那是什麼|這張是什麼)/
+const EXPLICIT_MEMORY_OR_SELF_CUE_RE =
+  /我|我的|記(?:不記)?得|忘記|忘了|回憶|之前|以前|說過|聊過|名字/
+
 export function detectMemoryRecallIntent(queryText: string): MemoryRecallIntent | null {
   const clean = queryText.trim()
   if (clean.length < 3) return null
   if (REMINDER_ACTION_RE.test(clean)) return null
+  if (VISUAL_OR_OBJECT_DEICTIC_RE.test(clean) && !EXPLICIT_MEMORY_OR_SELF_CUE_RE.test(clean)) {
+    return null
+  }
 
   const isDirectRecall = DIRECT_RECALL_ASK_RE.test(clean)
   const isSelfQuery = SELF_PROFILE_QUERY_RE.test(clean)

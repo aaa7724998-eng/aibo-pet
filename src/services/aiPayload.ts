@@ -43,12 +43,17 @@ export function formatHistoryTimeGap(prevMs: number, currMs: number): string {
   return ''
 }
 
+const RECENT_VISION_FOLLOWUP_WINDOW_MS = 5 * 60_000
+const VISUAL_DEICTIC_RE =
+  /這個|這是|這張|這隻|這台|這顆|這碗|這杯|這瓶|這間|照片|圖片|上面|裡面|長怎樣|那是什麼|看起來/
+
 /**
  * Formats recent chat turns into clean alternating user/assistant messages.
  * Keeps `|||` ONLY on the most recent 1 assistant turn so Aibo remembers multi-bubble syntax
  * without falling into a self-reinforcing "100% 2-bubble every turn" echoing loop.
  * Injects tiny `--- 隔天 ---` / `--- 隔了 X 小時 ---` dividers on user turns across long gaps.
- * Only attaches images on the latest user turn to conserve tokens and free-tier quota.
+ * Attaches images on the latest user turn—or retains the immediately preceding user photo on
+ * recent (< 5 min) / visual-deictic follow-ups—to preserve multi-turn vision context cheaply.
  */
 export function buildConversationHistory(turns: ChatTurn[], maxTurns = 16): TurnMessage[] {
   const clean = turns
@@ -65,6 +70,28 @@ export function buildConversationHistory(turns: ChatTurn[], maxTurns = 16): Turn
     -1
   )
 
+  let attachedImageUserIdx = -1
+  if (latestUserIdx >= 0) {
+    if (clean[latestUserIdx].images?.length) {
+      attachedImageUserIdx = latestUserIdx
+    } else {
+      const latestUserText = clean[latestUserIdx].bubbles.join(' ').trim()
+      const scanFloor = Math.max(0, latestUserIdx - 4)
+      for (let idx = latestUserIdx - 1; idx >= scanFloor; idx--) {
+        const candidate = clean[idx]
+        if (candidate.role !== 'user' || !candidate.images?.length) continue
+        const elapsedMs = clean[latestUserIdx].createdAt - candidate.createdAt
+        if (
+          (elapsedMs >= 0 && elapsedMs <= RECENT_VISION_FOLLOWUP_WINDOW_MS) ||
+          VISUAL_DEICTIC_RE.test(latestUserText)
+        ) {
+          attachedImageUserIdx = idx
+        }
+        break
+      }
+    }
+  }
+
   const recentAssistantIndices = new Set<number>()
   for (let i = clean.length - 1; i >= 0 && recentAssistantIndices.size < 1; i--) {
     if (clean[i].role === 'assistant') recentAssistantIndices.add(i)
@@ -80,7 +107,8 @@ export function buildConversationHistory(turns: ChatTurn[], maxTurns = 16): Turn
       .map((b) => b.trim())
       .filter(Boolean)
       .join(joiner)
-    const attachImages = i === latestUserIdx && turn.images?.length ? turn.images : undefined
+    const hasOwnImages = Boolean(turn.images?.length)
+    const attachImages = i === attachedImageUserIdx && hasOwnImages ? turn.images : undefined
 
     if (!rawText && !attachImages) continue
 
@@ -90,11 +118,16 @@ export function buildConversationHistory(turns: ChatTurn[], maxTurns = 16): Turn
         : ''
     prevCreatedAt = turn.createdAt
 
-    const baseText = rawText || '（傳了一張照片給你看）'
+    const baseText =
+      hasOwnImages && !attachImages
+        ? rawText
+          ? `${rawText}（當時傳了照片）`
+          : '（傳了一張照片給你看）'
+        : rawText || '（傳了一張照片給你看）'
     const text = gapLabel ? `${gapLabel}\n${baseText}` : baseText
 
     const prev = merged[merged.length - 1]
-    if (prev && prev.role === turn.role && !attachImages) {
+    if (prev && prev.role === turn.role && !attachImages && !prev.images?.length) {
       prev.text = prev.text ? `${prev.text}\n${text}` : text
     } else {
       merged.push({ role: turn.role, text, images: attachImages })
