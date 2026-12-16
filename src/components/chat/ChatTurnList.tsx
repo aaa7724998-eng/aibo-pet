@@ -1,5 +1,5 @@
 import { Star, Volume2, VolumeX, Wrench } from 'lucide-react'
-import { memo } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { hapticLight } from '../../services/nativeBridge'
 import type { ChatTurn, PetProfile } from '../../types/pet'
 import { formatShortTime } from '../../utils/id'
@@ -69,6 +69,35 @@ export const ChatTurnList = memo(function ChatTurnList({
   onPreviewPhoto,
   onMediaLoaded,
 }: ChatTurnListProps) {
+  const [starPopTurnId, setStarPopTurnId] = useState<string | null>(null)
+  const lastTapRef = useRef<{ turnId: string; at: number } | null>(null)
+  const lastDoubleLikeAtRef = useRef(0)
+  const popTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (popTimerRef.current !== null) window.clearTimeout(popTimerRef.current)
+    }
+  }, [])
+
+  const triggerDoubleLike = (turn: ChatTurn) => {
+    if (turn.role !== 'assistant' || turn.isError || turn.isPending) return
+    if (!turn.bubbles.some((b) => b.trim().length > 0)) return
+    const now = Date.now()
+    if (now - lastDoubleLikeAtRef.current < 350) return
+    lastDoubleLikeAtRef.current = now
+
+    void hapticLight()
+    onToggleLikeTurn(turn.id)
+    if (!turn.liked) {
+      setStarPopTurnId(turn.id)
+      if (popTimerRef.current !== null) window.clearTimeout(popTimerRef.current)
+      popTimerRef.current = window.setTimeout(() => {
+        setStarPopTurnId((cur) => (cur === turn.id ? null : cur))
+      }, 650)
+    }
+  }
+
   if (turns.length === 0) {
     if (isFiltering) {
       return (
@@ -111,6 +140,8 @@ export const ChatTurnList = memo(function ChatTurnList({
           prevTurn !== null && turn.createdAt - prevTurn.createdAt > 45 * 60_000
         const spokenFull = turn.bubbles.join('，')
         const isThisSpeaking = speakingTurnId === turn.id
+        const isLikeable =
+          turn.role === 'assistant' && !turn.isError && !turn.isPending && spokenFull.trim().length > 0
         return (
           <div key={turn.id} className="turn-block">
             {showTimeDivider && (
@@ -152,11 +183,34 @@ export const ChatTurnList = memo(function ChatTurnList({
                   key={`${turn.id}_${idx}`}
                   className={`msg-bubble ${getBubbleGroupClass(idx, turn.bubbles.length)} ${
                     turn.isError ? 'error' : ''
-                  } ${turn.isPending && idx === turn.bubbles.length - 1 ? 'streaming' : ''}`}
+                  } ${turn.isPending && idx === turn.bubbles.length - 1 ? 'streaming' : ''} ${
+                    isLikeable ? 'likeable' : ''
+                  }`}
+                  onDoubleClick={isLikeable ? () => triggerDoubleLike(turn) : undefined}
+                  onTouchEnd={
+                    isLikeable
+                      ? () => {
+                          const now = Date.now()
+                          const prev = lastTapRef.current
+                          if (prev && prev.turnId === turn.id && now - prev.at <= 320) {
+                            lastTapRef.current = null
+                            triggerDoubleLike(turn)
+                          } else {
+                            lastTapRef.current = { turnId: turn.id, at: now }
+                          }
+                        }
+                      : undefined
+                  }
                 >
                   {bubble}
                 </div>
               ))}
+
+              {starPopTurnId === turn.id && (
+                <span className="star-pop-badge" aria-hidden="true">
+                  ★
+                </span>
+              )}
 
               {turn.isPending && (turn.bubbles.length === 0 || isSearching) && (
                 <div className="typing-bubble" aria-label={`${pet.name} 正在輸入`}>
@@ -200,7 +254,7 @@ export const ChatTurnList = memo(function ChatTurnList({
                   {turn.role === 'assistant' && !turn.isError && spokenFull.trim() && (
                     <button
                       type="button"
-                      className={`quiet-tts-btn ${turn.liked ? 'speaking' : ''}`}
+                      className={`quiet-tts-btn ${turn.liked ? 'speaking starred' : ''}`}
                       onClick={() => {
                         void hapticLight()
                         onToggleLikeTurn(turn.id)

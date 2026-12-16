@@ -409,12 +409,28 @@
   background: var(--accent-soft);
 }
 
+.quiet-tts-btn.starred {
+  color: #e69d24;
+  background: rgba(230, 157, 36, 0.14);
+}
+.turn-group.assistant { position: relative; }
+.msg-bubble.likeable { touch-action: manipulation; user-select: text; }
+.star-pop-badge {
+  position: absolute;
+  right: -10px;
+  top: -8px;
+  font-size: 16px;
+  color: #f5b335;
+  text-shadow: 0 2px 6px rgba(245, 179, 53, 0.45);
+  pointer-events: none;
+  animation: starPop 0.65s var(--spring-bouncy) forwards;
+}
+@keyframes starPop {
+  0% { opacity: 0; transform: translateY(6px) scale(0.4); }
+  45% { opacity: 1; transform: translateY(-4px) scale(1.25); }
+  100% { opacity: 0; transform: translateY(-14px) scale(0.9); }
+}
 @media (max-width: 820px) {
-  .turn-group {
-    max-width: 88%;
-  }
-
-  .chat-scroll {
-    padding: 14px 12px 10px;
-  }
+  .turn-group { max-width: 88%; }
+  .chat-scroll { padding: 14px 12px 10px; }
 }

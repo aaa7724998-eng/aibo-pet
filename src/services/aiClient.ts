@@ -28,6 +28,7 @@ import { recordDebugEvent } from './debugTrace'
 import { isStaleEpisode } from './hippocampus'
 import { buildPetSystemPromptDetailed, inferUserStyleHint } from './promptBuilder'
 import { parsePetReply } from './replyParser'
+import { dedupRepeatedVerbalTic } from './replyVarietyGuard'
 
 export {
   buildConversationHistory,
@@ -179,7 +180,7 @@ export async function generatePetReply(
               signal,
               timeoutMs,
             })
-        const bubbles = parsePetReply(raw)
+        const bubbles = dedupRepeatedVerbalTic(parsePetReply(raw), turns)
         return {
           bubbles: bubbles.length > 0 ? bubbles : ['……嗯？'],
           modelUsed: candidateModel,
@@ -249,7 +250,7 @@ export async function generatePetReply(
         signal,
         timeoutMs,
       })
-  const bubbles = parsePetReply(raw)
+  const bubbles = dedupRepeatedVerbalTic(parsePetReply(raw), turns)
   return {
     bubbles: bubbles.length > 0 ? bubbles : ['……嗯？'],
     modelUsed: primaryModel,

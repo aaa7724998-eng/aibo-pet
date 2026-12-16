@@ -149,4 +149,19 @@ describe('ChatRoom', () => {
     fireEvent.click(screen.getByText(/整理舊對話/))
     expect(onArchiveOldTurns).toHaveBeenCalledTimes(1)
   })
+
+  it('stars an assistant turn on double-click while ignoring user and error bubbles', () => {
+    const props = renderRoom(turns)
+    fireEvent.doubleClick(screen.getByText('辛苦了'))
+    expect(props.onToggleLikeTurn).toHaveBeenCalledTimes(1)
+    expect(props.onToggleLikeTurn).toHaveBeenCalledWith('a1')
+
+    fireEvent.doubleClick(screen.getByText('今天好累'))
+    expect(props.onToggleLikeTurn).toHaveBeenCalledTimes(1)
+
+    cleanup()
+    const errorProps = renderRoom([turns[0], { ...turns[1], isError: true }])
+    fireEvent.doubleClick(screen.getByText('辛苦了'))
+    expect(errorProps.onToggleLikeTurn).not.toHaveBeenCalled()
+  })
 })
