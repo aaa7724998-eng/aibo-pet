@@ -28,7 +28,7 @@ Modules flow strictly downward from UI to primitives:
 5. **Dual-Brain Chat & Subconscious Executive Pipeline**:
    - `tools/semanticRouter.ts` & `tools/builtinTools.ts` (conservative lexical + co-vector routing)
    - `tools/executiveSidecar.ts` (runs sidecar tools off the main chat payload)
-   - `promptBuilder.ts` & `aiClient.ts` (Voice Cortex, Naturalness Firewall <= 960 chars, 1-assistant `|||` cadence anchor)
+   - `promptBuilder.ts` & `aiClient.ts` (Voice Cortex, Naturalness Firewall <= 960 chars, zero-`|||` history anti-echo)
    - `chatOrchestrator.ts` (pure turn context prep, bubble/bond state transitions, feedback toggles)
 6. **Hooks & Composition**:
    - `usePetStore.ts` = state hydration/save + `usePetMemoryActions.ts` + `usePetBackupAndHistory.ts`

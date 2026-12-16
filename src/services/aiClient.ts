@@ -357,7 +357,7 @@ export async function generateProactivePetOpener(params: {
   const raw = await callLightweightText({
     settings,
     systemPrompt: built.prompt,
-    userPrompt: `${contextBlock}（對方剛點進來，順著上面的心事直接用你平常聊天的口氣開個頭，回 1～2 句簡短的話，像真的傳 LINE 開話題一樣，可選用 ||| 斷成兩則短訊）`,
+    userPrompt: `${contextBlock}（對方剛點進來，順著上面的心事直接用你平常聊天的口氣開個頭，像真的傳 LINE 開話題一樣，平常直接回 1 句簡短自然的話就好，真的想補一句時才用 ||| 斷成兩則短訊）`,
     temperature: Math.min(1, Math.max(0.7, settings.temperature)),
     maxOutputTokens: 140,
     isBackground: false,

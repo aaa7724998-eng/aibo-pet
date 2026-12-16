@@ -6,7 +6,7 @@ import {
   normalizeGeminiModelId,
 } from '../config/models'
 import { buildConversationHistory, buildGeminiPayload } from './aiClient'
-import { getBondProgressPct, getBondStage, getSnackReaction, pickPetReaction } from './bondStages'
+import { BOND_STAGES, getBondProgressPct, getBondStage, getSnackReaction, pickPetReaction } from './bondStages'
 import { addWaterIntake, getPomodoroPetReaction, getWaterPetReaction, recordPomodoroComplete } from './companionCare'
 import { selectMemoriesForTurn } from './hippocampus'
 import { isDuplicateMemory } from './memoryObserver'
@@ -139,7 +139,7 @@ describe('Gemini 2.5 zero-thinking, Gemma compatibility, multimodal, and 429 fal
       },
     ])
 
-    expect(history[1].text).toBe('嗯？ ||| 哈囉')
+    expect(history[1].text).toBe('嗯？ 哈囉')
 
     const geminiBody = buildGeminiPayload({
       model: 'gemini-2.5-flash',
@@ -552,13 +552,17 @@ describe('Phase 3 & Sleep Sanctuary: sleep gating, organic voice learning, Gomok
     expect(promptWithStyle).toContain(styleHint)
     expect(promptWithStyle.length).toBeLessThan(700)
 
-    // 3. History preserves ||| only on the most recent 1 assistant turn (prevents 100% 2-bubble echoing)
+    expect(promptWithStyle).toContain('|||')
+
+    // 3. History strips ||| from ALL assistant turns (zero-||| anti-echo) while stage examples preserve <= 1 |||
     const hist = buildConversationHistory(casualTurns, 16)
     const assistantMsgs = hist.filter((m) => m.role === 'assistant')
     expect(assistantMsgs).toHaveLength(3)
-    expect(assistantMsgs[0].text).not.toContain('|||')
-    expect(assistantMsgs[1].text).not.toContain('|||')
-    expect(assistantMsgs[2].text).toContain('|||')
+    expect(assistantMsgs.every((m) => !m.text.includes('|||'))).toBe(true)
+    for (const stage of BOND_STAGES) {
+      const multiCount = stage.examples.filter((ex) => ex.aibo.includes('|||')).length
+      expect(multiCount).toBeLessThanOrEqual(1)
+    }
 
     // 4. Nearest Taiwan city lookup for GPS weather
     expect(resolveNearestTaiwanCity(25.033, 121.565)).toBe('台北')

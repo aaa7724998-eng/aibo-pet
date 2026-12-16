@@ -49,8 +49,9 @@ const VISUAL_DEICTIC_RE =
 
 /**
  * Formats recent chat turns into clean alternating user/assistant messages.
- * Keeps `|||` ONLY on the most recent 1 assistant turn so Aibo remembers multi-bubble syntax
- * without falling into a self-reinforcing "100% 2-bubble every turn" echoing loop.
+ * Strips `|||` from ALL historical assistant turns (zero-`|||` history anti-echo) so past
+ * 2-bubble turns stop locking the model into repeating 2 bubbles every turn; multi-bubble syntax
+ * stays cleanly anchored in the system prompt rules and stage few-shot examples.
  * Injects tiny `--- 隔天 ---` / `--- 隔了 X 小時 ---` dividers on user turns across long gaps.
  * Attaches images on the latest user turn—or retains the immediately preceding user photo on
  * recent (< 5 min) / visual-deictic follow-ups—to preserve multi-turn vision context cheaply.
@@ -92,21 +93,15 @@ export function buildConversationHistory(turns: ChatTurn[], maxTurns = 16): Turn
     }
   }
 
-  const recentAssistantIndices = new Set<number>()
-  for (let i = clean.length - 1; i >= 0 && recentAssistantIndices.size < 1; i--) {
-    if (clean[i].role === 'assistant') recentAssistantIndices.add(i)
-  }
-
   const merged: TurnMessage[] = []
   let prevCreatedAt = 0
 
   for (let i = 0; i < clean.length; i++) {
     const turn = clean[i]
-    const joiner = turn.role === 'assistant' && recentAssistantIndices.has(i) ? ' ||| ' : ' '
     const rawText = turn.bubbles
       .map((b) => b.trim())
       .filter(Boolean)
-      .join(joiner)
+      .join(' ')
     const hasOwnImages = Boolean(turn.images?.length)
     const attachImages = i === attachedImageUserIdx && hasOwnImages ? turn.images : undefined
 
