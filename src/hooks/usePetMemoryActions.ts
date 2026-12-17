@@ -7,13 +7,11 @@ import {
 } from 'react'
 import { extractEntitiesLocal, integrateMemoryIntoGraph } from '../services/associativeMemory'
 import { exportBackupNativeOrWeb } from '../services/backgroundBridge'
-import { applyCappedBondProgress } from '../services/bondProgression'
-import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
 import { recordDebugEvent } from '../services/debugTrace'
 import { rebuildMemoriesFromTurnsMath } from '../services/mathMemoryEngine'
 import { runSleepConsolidation, shouldRunSleepConsolidation } from '../services/memoryConsolidation'
 import { inferMemoryCategory, isDuplicateMemory } from '../services/memoryObserver'
-import { hapticLight, hapticSuccess } from '../services/nativeBridge'
+import { hapticLight } from '../services/nativeBridge'
 import { rebuildPetMemoriesFromTurnsMath } from '../services/petSelfEngine'
 import { loadAllChatTurnsAsync } from '../services/storage'
 import { canEmbedWithGemini, embedTextForMemory } from '../services/vectorMemory'
@@ -24,14 +22,12 @@ interface UsePetMemoryActionsParams {
   stateRef: MutableRefObject<PetAppState>
   setState: Dispatch<SetStateAction<PetAppState>>
   showToast: (text: string) => void
-  showWhisper: (text: string) => void
 }
 
 export function usePetMemoryActions({
   stateRef,
   setState,
   showToast,
-  showWhisper,
 }: UsePetMemoryActionsParams) {
   const [isBackfillingVectors, setIsBackfillingVectors] = useState(false)
   const [isConsolidatingMemories, setIsConsolidatingMemories] = useState(false)
@@ -234,66 +230,6 @@ export function usePetMemoryActions({
     [showToast]
   )
 
-  const handleAddWish = useCallback(
-    (text: string, owner: 'aibo' | 'user'): string | void => {
-      const clean = text.trim().slice(0, 50)
-      if (!clean) return
-      const wishId = uid('wish')
-      void hapticLight()
-      setState((prev) => ({
-        ...prev,
-        wishlist: [
-          { id: wishId, text: clean, owner, done: false, createdAt: Date.now() },
-          ...prev.wishlist,
-        ].slice(0, 50),
-      }))
-      showToast('🌠 已放進願望瓶！')
-      return wishId
-    },
-    [setState, showToast]
-  )
-
-  const handleToggleWishDone = useCallback(
-    (id: string) => {
-      const target = stateRef.current.wishlist.find((w) => w.id === id)
-      if (!target) return
-      const nextDone = !target.done
-      if (nextDone) {
-        void hapticSuccess()
-        showWhisper(`「${target.text}」實現了耶！好開心。`)
-        showToast(`✨ 願望實現：${target.text}`)
-      }
-      const nowMs = Date.now()
-      const todayKey = getDateKeyForTimestamp(nowMs)
-      setState((prev) => {
-        const bondRes = nextDone
-          ? applyCappedBondProgress({ pet: prev.pet, dailyLogs: prev.dailyLogs, rawDelta: 2, nowMs })
-          : null
-        return {
-          ...prev,
-          wishlist: prev.wishlist.map((w) =>
-            w.id === id ? { ...w, done: nextDone, completedAt: nextDone ? nowMs : undefined } : w
-          ),
-          pet: bondRes ? { ...prev.pet, bond: bondRes.nextBond, activeExpression: '3clever' } : prev.pet,
-          dailyLogs: bondRes
-            ? updateDailyLogMap(bondRes.nextDailyLogs, todayKey, (cur) => ({
-                ...cur,
-                wishesDoneToday: [...(cur.wishesDoneToday ?? []), target.text].slice(-4),
-              }))
-            : prev.dailyLogs,
-        }
-      })
-    },
-    [setState, showToast, showWhisper, stateRef]
-  )
-
-  const handleDeleteWish = useCallback(
-    (id: string) => {
-      setState((prev) => ({ ...prev, wishlist: prev.wishlist.filter((w) => w.id !== id) }))
-    },
-    [setState]
-  )
-
   const handleRebuildMathMemories = useCallback(
     async (subject: MemorySubject = 'owner') => {
       const storedTurns = await loadAllChatTurnsAsync()
@@ -439,9 +375,6 @@ export function usePetMemoryActions({
     handleBackfillVectors,
     handleExportMarkdown,
     handleCopyText,
-    handleAddWish,
-    handleToggleWishDone,
-    handleDeleteWish,
     handleRebuildMathMemories,
   }
 }

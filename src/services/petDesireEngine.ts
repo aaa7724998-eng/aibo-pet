@@ -2,6 +2,7 @@ import type { PetAppState } from '../types/pet'
 import { extractEntitiesLocal, getMemoryEntities } from './associativeMemory'
 import { resolveEffectiveRhythm } from './lifeRhythm'
 import { getMemorySubject } from './memoryPerspective'
+import { isWishInBackoff } from './wishCycle'
 
 export type PetDesireOrigin = 'memory' | 'wish' | 'sensory'
 
@@ -232,6 +233,7 @@ export function computePetInnerDesire(
   const aiboWishes = safeWishlist.filter((w) => {
     if (!w || typeof w.text !== 'string' || w.done || w.owner !== 'aibo') return false
     if (isDarkNow && /夕陽|黃昏|落日|日落/.test(w.text)) return false
+    if (isWishInBackoff(w, state.resonance, nowMs)) return false
     return true
   })
   const petGoalMems = petMemories.filter((m) => {

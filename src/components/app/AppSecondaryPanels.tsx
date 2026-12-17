@@ -169,6 +169,7 @@ export function AppSecondaryPanels({
               onAddWish={store.handleAddWish}
               onToggleWishDone={store.handleToggleWishDone}
               onDeleteWish={store.handleDeleteWish}
+              onSproutWish={store.handleSproutWish}
               onToggleLikeTurn={chat.handleToggleLikeTurn}
               onWriteDiary={callbacks.onWriteDiary}
               onDeleteDiary={diary.handleDeleteDiary}

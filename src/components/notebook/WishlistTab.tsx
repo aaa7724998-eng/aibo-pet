@@ -1,4 +1,5 @@
-import { Check, Plus, Trash2 } from 'lucide-react'
+import { Check, Plus, Sparkles, Trash2 } from 'lucide-react'
+import { MAX_OPEN_AIBO_WISHES } from '../../services/wishCycle'
 import type { PetProfile, WishItem } from '../../types/pet'
 
 export interface WishlistTabProps {
@@ -11,6 +12,7 @@ export interface WishlistTabProps {
   onAddWish: (text: string, owner: 'aibo' | 'user') => void
   onToggleWishDone: (id: string) => void
   onDeleteWish: (id: string) => void
+  onSproutWish?: () => void
 }
 
 export function WishlistTab({
@@ -23,8 +25,10 @@ export function WishlistTab({
   onAddWish,
   onToggleWishDone,
   onDeleteWish,
+  onSproutWish,
 }: WishlistTabProps) {
   const doneWishCount = wishlist.filter((w) => w.done).length
+  const openAiboCount = wishlist.filter((w) => w.owner === 'aibo' && !w.done).length
 
   const handleAddWishSubmit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -80,6 +84,24 @@ export function WishlistTab({
             <Plus size={15} />
           </button>
         </form>
+
+        {onSproutWish && openAiboCount < MAX_OPEN_AIBO_WISHES && (
+          <button
+            type="button"
+            className="btn-secondary"
+            style={{
+              marginTop: 8,
+              fontSize: 12,
+              padding: '6px 10px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+            }}
+            onClick={onSproutWish}
+          >
+            <Sparkles size={13} /> 聽聽 {pet.name} 最近的新心願
+          </button>
+        )}
       </div>
 
       {wishlist.length === 0 ? (
@@ -102,6 +124,7 @@ export function WishlistTab({
                 <div className="wish-text">{w.text}</div>
                 <div className="field-hint" style={{ fontSize: 11 }}>
                   {w.owner === 'aibo' ? `🐾 ${pet.name} 的願望` : '🎯 我的目標'}
+                  {w.origin === 'organic' ? ' · 🌱 她自己長出來的心願' : ''}
                   {w.done ? ' · ✨ 已實現' : ''}
                 </div>
               </div>

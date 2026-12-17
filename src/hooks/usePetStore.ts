@@ -16,6 +16,7 @@ import { canEmbedWithGemini, embedTextForMemory } from '../services/vectorMemory
 import type { ChatTurn, PetAppState, PetSettings } from '../types/pet'
 import { usePetBackupAndHistory } from './usePetBackupAndHistory'
 import { usePetMemoryActions } from './usePetMemoryActions'
+import { useWishlistActions } from './useWishlistActions'
 
 export type PetPatchInput =
   | Partial<PetAppState['pet']>
@@ -247,6 +248,12 @@ export function usePetStore() {
     stateRef,
     setState,
     showToast,
+  })
+
+  const wishlistActions = useWishlistActions({
+    stateRef,
+    setState,
+    showToast,
     showWhisper,
   })
 
@@ -301,6 +308,7 @@ export function usePetStore() {
     applyBondGain,
     handleUpdateSettings,
     ...memoryActions,
+    ...wishlistActions,
     ...backupAndHistory,
   }
 }

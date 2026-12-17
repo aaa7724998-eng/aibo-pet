@@ -8,6 +8,7 @@ import { extractLikedVoicePairs, inferUserStyleHint } from './promptBuilder'
 import { resonateWithTurn, type TurnResonanceResult } from './resonanceField'
 import { runExecutiveSidecar } from './tools/executiveSidecar'
 import type { ExecutiveOutcome, ToolActionHandlers } from './tools/types'
+import { recordProactiveWishMentions } from './wishCycle'
 import type {
   ChatTurn,
   PetAppState,
@@ -331,6 +332,7 @@ export function applyProactiveBubblePatch(
             unansweredProactiveCount: (prev.resonance?.unansweredProactiveCount ?? 0) + 1,
             lastProactiveSummary: homeWhisper,
           },
+          wishlist: recordProactiveWishMentions(prev.wishlist, firedAtomIds, finishedAt),
         }
       : {}),
     turns: prev.turns.map((t) =>

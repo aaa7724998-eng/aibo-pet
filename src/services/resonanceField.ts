@@ -21,6 +21,7 @@ import {
 } from './resonanceEncoding'
 import { clamp } from './textSimilarity'
 import { buildVectorCalibration, computeSemanticSimilarity } from './vectorMemory'
+import { computeWishSalience, isWishInBackoff } from './wishCycle'
 
 export {
   ATOM_REFRACTORY_MS,
@@ -43,7 +44,8 @@ export {
 function isDesireOrLinkedRefractory(
   desireBaseId: string,
   resState: ResonanceState | undefined,
-  nowMs: number
+  nowMs: number,
+  wishlist?: PetAppState['wishlist']
 ): boolean {
   if (isAtomRefractory(desireBaseId, resState, nowMs, DESIRE_REFRACTORY_MS)) return true
   const history = resState?.proactiveHistory
@@ -57,6 +59,10 @@ function isDesireOrLinkedRefractory(
   }
   if (desireBaseId.startsWith('desire:wish_urge_')) {
     const wishId = desireBaseId.slice('desire:wish_urge_'.length)
+    const matchingWish = wishlist?.find((w) => w.id === wishId)
+    if (matchingWish) {
+      return isWishInBackoff(matchingWish, resState, nowMs)
+    }
     if (isAtomRefractory(`wish:${wishId}`, resState, nowMs, DESIRE_REFRACTORY_MS)) return true
   }
   if (desireBaseId.startsWith('desire:food_mem_')) {
@@ -133,9 +139,7 @@ export function buildResonanceField(state: PetAppState, nowMs = Date.now()): Res
 
   for (const wish of state.wishlist.filter((wItem) => !wItem.done).slice(0, 8)) {
     const id = `wish:${wish.id}`
-    const ref =
-      isAtomRefractory(id, resState, nowMs, DESIRE_REFRACTORY_MS) ||
-      isDesireOrLinkedRefractory(`desire:wish_urge_${wish.id}`, resState, nowMs)
+    const ref = isWishInBackoff(wish, resState, nowMs)
     const isSunsetOutOfWindow =
       /夕陽|黃昏|落日|日落/.test(wish.text) && (hour >= 18 || hour < 5 || w?.isDay === false)
     const isMorningOutOfWindow = /日出|晨跑|早餐/.test(wish.text) && (hour >= 11 || hour < 4)
@@ -154,7 +158,7 @@ export function buildResonanceField(state: PetAppState, nowMs = Date.now()): Res
       narrative: `願望瓶裡寫著「${wish.text}」`,
       form: f,
       entities: extractEntitiesLocal(wish.text, 4),
-      salience: outOfWindow ? 0.15 : 0.66,
+      salience: computeWishSalience(wish, outOfWindow),
       inRefractory: ref || outOfWindow,
     })
   }
@@ -181,7 +185,7 @@ export function buildResonanceField(state: PetAppState, nowMs = Date.now()): Res
 
   const innerDesire = computePetInnerDesire(state, nowMs)
   const desireId = `desire:${innerDesire.primary.id}`
-  const desireRef = isDesireOrLinkedRefractory(desireId, resState, nowMs)
+  const desireRef = isDesireOrLinkedRefractory(desireId, resState, nowMs, state.wishlist)
   const desireForm = encodeTextDynamicForm(innerDesire.primary.title, nowMs)
   desireForm.curiosity = Math.max(desireForm.curiosity, 0.66)
   desireForm.socialPull = Math.max(desireForm.socialPull, 0.62)

@@ -245,6 +245,9 @@ export interface WishItem {
   done: boolean
   createdAt: number
   completedAt?: number
+  proactiveMentionCount?: number
+  lastProactiveMentionAt?: number
+  origin?: 'seed' | 'manual' | 'organic'
 }
 
 export interface DailyActivityLog {

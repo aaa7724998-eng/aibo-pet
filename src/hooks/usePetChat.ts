@@ -29,6 +29,7 @@ import type { ToolActionHandlers } from '../services/tools/types'
 import { speakPetText, stopPetSpeech, subscribeLipSync } from '../services/ttsService'
 import { canEmbedWithGemini, embedTextForMemory } from '../services/vectorMemory'
 import { generateImageCaption } from '../services/visionCaption'
+import { maybeSproutOrganicWish } from '../services/wishCycle'
 import type { ChatImage, ChatTurn, PetAppState } from '../types/pet'
 import { uid } from '../utils/id'
 import type { PetPatchInput } from './usePetStore'
@@ -280,14 +281,26 @@ export function usePetChat({
             ? ingest.detectedOwnerName
             : undefined
 
+        const sproutedWish =
+          ingest && (ingest.petSelfAddedText || ingest.ingestSummary.petAction === 'reinforced')
+            ? maybeSproutOrganicWish(
+                applyPostReplyBondAndMemoryPatch(postBubbleSnap, { ingest, nowMs: finishedAt }),
+                { nowMs: finishedAt }
+              )
+            : null
+
         setState((prev) => {
           const afterBubble = applyAssistantBubblePatch(prev, finalBubbleParams)
-          return ingest
-            ? applyPostReplyBondAndMemoryPatch(afterBubble, {
-                ingest,
-                nowMs: finishedAt,
-              })
-            : afterBubble
+          if (!ingest) return afterBubble
+          const patched = applyPostReplyBondAndMemoryPatch(afterBubble, {
+            ingest,
+            nowMs: finishedAt,
+          })
+          if (!sproutedWish) return patched
+          return {
+            ...patched,
+            wishlist: [sproutedWish.wish, ...patched.wishlist].slice(0, 50),
+          }
         })
         recordChatTurnDebug({
           turnId: assistantId, userText: text, recall, exec, res: replyRes, ingestSummary: ingest?.ingestSummary,
@@ -307,7 +320,9 @@ export function usePetChat({
         }
 
         if (ingest) {
-          if (newlySavedName) {
+          if (sproutedWish) {
+            showToast(`🌠 ${snap.pet.name} 悄悄多了一個新心願：${sproutedWish.wish.text}`)
+          } else if (newlySavedName) {
             showToast(`📝 ${snap.pet.name} 記住你的名字「${newlySavedName}」了`)
           } else if (ingest.savedMemText) {
             showToast(`📝 ${snap.pet.name} 悄悄記下：${ingest.savedMemText}`)

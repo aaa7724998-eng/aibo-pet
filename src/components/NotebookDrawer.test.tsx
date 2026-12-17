@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createInitialPetState } from '../services/storage'
-import type { MemoryNote } from '../types/pet'
+import type { MemoryNote, WishItem } from '../types/pet'
 import { NotebookDrawer, type NotebookTab } from './NotebookDrawer'
 
 afterEach(cleanup)
@@ -11,16 +11,19 @@ afterEach(cleanup)
 function Harness({
   developerMode = false,
   memories = [],
+  wishlist = [],
   petBond,
   firstMetAt,
   spies,
 }: {
   developerMode?: boolean
   memories?: MemoryNote[]
+  wishlist?: WishItem[]
   petBond?: number
   firstMetAt?: number
   spies: {
     onAddWish: (text: string, owner: 'aibo' | 'user') => void
+    onSproutWish?: () => void
     onAddMemory?: (text: string, category?: string, subject?: string) => void
     onToggleMemoryTier?: (id: string) => void
     onOrganizeMemories?: () => void
@@ -49,7 +52,7 @@ function Harness({
       postcards={[]}
       souvenirs={[]}
       unreadPostcardCount={0}
-      wishlist={[]}
+      wishlist={wishlist}
       likedTurns={[]}
       isWritingDiary={false}
       isBackfillingVectors={false}
@@ -69,6 +72,7 @@ function Harness({
       onAddWish={spies.onAddWish}
       onToggleWishDone={vi.fn()}
       onDeleteWish={vi.fn()}
+      onSproutWish={spies.onSproutWish}
       onToggleLikeTurn={vi.fn()}
       onWriteDiary={vi.fn()}
       onDeleteDiary={vi.fn()}
@@ -266,5 +270,30 @@ describe('NotebookDrawer', () => {
     expect(screen.getByText(/Lv\.5 默契拍檔/)).toBeTruthy()
     expect(screen.getByRole('status').textContent).toContain('滿月紀念')
     expect(screen.queryByText(/今日熟悉度/)).toBeNull()
+  })
+
+  it('shows organic origin label and triggers companion wish sprouting in WishlistTab', () => {
+    const onSproutWish = vi.fn()
+    const wishlist: WishItem[] = [
+      {
+        id: 'w-org',
+        text: '想聽你推薦一首最近循環的歌',
+        owner: 'aibo',
+        done: false,
+        origin: 'organic',
+        createdAt: 1000,
+      },
+    ]
+    render(
+      <Harness
+        wishlist={wishlist}
+        spies={{ onAddWish: vi.fn(), onSproutWish }}
+      />
+    )
+    fireEvent.click(screen.getByRole('tab', { name: /願望瓶/ }))
+
+    expect(screen.getByText(/她自己長出來的心願/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /聽聽 Aibo 最近的新心願/ }))
+    expect(onSproutWish).toHaveBeenCalledTimes(1)
   })
 })

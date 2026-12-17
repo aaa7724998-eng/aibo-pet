@@ -58,6 +58,7 @@ interface NotebookDrawerProps {
   onAddWish: (text: string, owner: 'aibo' | 'user') => void
   onToggleWishDone: (id: string) => void
   onDeleteWish: (id: string) => void
+  onSproutWish?: () => void
   onToggleLikeTurn: (turnId: string) => void
   onWriteDiary: () => void
   onDeleteDiary: (id: string) => void
@@ -107,6 +108,7 @@ export const NotebookDrawer = memo(function NotebookDrawer({
   onAddWish,
   onToggleWishDone,
   onDeleteWish,
+  onSproutWish,
   onToggleLikeTurn,
   onWriteDiary,
   onDeleteDiary,
@@ -272,6 +274,7 @@ export const NotebookDrawer = memo(function NotebookDrawer({
               onAddWish={onAddWish}
               onToggleWishDone={onToggleWishDone}
               onDeleteWish={onDeleteWish}
+              onSproutWish={onSproutWish}
             />
           )}
           </div>
