@@ -1,7 +1,11 @@
 import { ExternalLink, MessageCircle, Moon, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { memo } from 'react'
 import type { HealthConnectStatus } from '../../services/healthConnectBridge'
-import { buildSleepChatMessage, formatSleepDuration } from '../../services/sleepService'
+import {
+  buildSleepChatMessage,
+  formatSleepDuration,
+  resolveSleepTrackingQuality,
+} from '../../services/sleepService'
 import type { SleepSession, SleepState, SoundscapeId } from '../../types/pet'
 import { formatDayShort, formatTimeHHMM } from './helpers'
 import { SleepStageBar } from './SleepStageBar'
@@ -10,7 +14,7 @@ import type { ManualSleepForm } from './useCompanionForms'
 function getSleepSourceDisplay(s: SleepSession): string {
   if (s.sourceLabel) return s.sourceLabel
   if (s.source === 'health_connect') return 'Android 健康連線'
-  if (s.source === 'companion') return '陪睡計時'
+  if (s.source === 'companion') return '陪睡時長紀錄'
   return '手動補記'
 }
 
@@ -56,6 +60,7 @@ export const SleepPanel = memo(function SleepPanel({
   const { showManualSleep, setShowManualSleep, manualHours, setManualHours, manualBedHour, setManualBedHour } = form
   const recent7 = sleep.sessions.slice(0, 7).reverse()
   const latestSleep = sleep.sessions[0] ?? null
+  const latestQuality = latestSleep ? resolveSleepTrackingQuality(latestSleep) : null
   const avgSleepMin =
     sleep.sessions.length > 0
       ? Math.round(
@@ -66,16 +71,16 @@ export const SleepPanel = memo(function SleepPanel({
 
   return (
     <div className="care-section">
-      {/* Android Health Connect Status & Stage Sync Card */}
+      {/* Android Health Connect Status & Stage Sync Card (Tier 1 Priority) */}
       {isNativeAndroid && (
         <div className="hc-status-card">
           <div className="hc-status-head">
             <span className="hc-status-title">
               {hcStatus?.granted
-                ? '🟢 Android 健康連線已授權'
+                ? '⭐ 優先來源：Android 健康連線（已授權・自動同步）'
                 : hcStatus?.available
-                  ? '🟡 尚未授權健康連線（含深眠/REM）'
-                  : '⚪ 尚未啟用 Android 健康連線'}
+                  ? '⭐ 優先來源：Android 健康連線（尚未授權深眠／REM）'
+                  : '⭐ 優先來源：尚未啟用 Android 健康連線'}
             </span>
             <button
               type="button"
@@ -87,7 +92,7 @@ export const SleepPanel = memo(function SleepPanel({
             </button>
           </div>
           <div className="field-hint" style={{ marginTop: 4 }}>
-            支援讀取小米手環、Samsung Health、Fitbit、Garmin 等手錶寫入的深眠、REM、淺眠與清醒階段；陪睡模式醒來也會自動寫回健康連線。
+            穿戴手錶（小米手環、Samsung Health、Fitbit、Garmin 等）的深眠／REM 紀錄永遠優先保留；若未戴手錶，陪睡模式會誠實依訊號紀錄。
           </div>
           <button
             type="button"
@@ -100,7 +105,7 @@ export const SleepPanel = memo(function SleepPanel({
             {isSyncingHealth
               ? '正在同步深眠／REM 資料…'
               : hcStatus?.granted
-                ? '立即同步最近 7 天睡眠（含深眠／REM）'
+                ? '立即同步最近 7 天睡眠（手錶分期優先）'
                 : '授權並同步手錶睡眠資料'}
           </button>
         </div>
@@ -109,10 +114,11 @@ export const SleepPanel = memo(function SleepPanel({
       {/* Bedtime Sanctuary Launcher */}
       <div className="pomo-clock-card">
         <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 4 }}>
-          🌙 晚安陪睡模式（純手機翻身偵測）
+          🌙 晚安陪睡模式（時長陪伴・床墊輔助偵測）
         </div>
         <div className="field-hint">
-          免戴手錶！把手機放床墊邊角（勿壓枕頭下），{petName} 會在背景低耗電偵測翻身節律，醒來自動估算深眠、淺眠、REM 與清醒比例（供生活趨勢參考）。
+          把手機放床頭只會誠實記錄「陪睡時長」，不亂編造睡眠分數；若放在床墊角邊（勿壓枕頭下），{petName} 會依翻身訊號輔助估算深淺眠。
+          {!isNativeAndroid ? ' Android 版支援串接健康連線讀取手錶深眠與 REM。' : ''}
         </div>
         <div style={{ display: 'flex', gap: 8, justifyContent: 'center', marginTop: 12, flexWrap: 'wrap' }}>
           <button
@@ -190,15 +196,26 @@ export const SleepPanel = memo(function SleepPanel({
               </div>
               <div style={{ fontSize: 18, fontWeight: 700, marginTop: 2 }}>
                 {formatSleepDuration(latestSleep.durationMin)}
-                <span className="sleep-score-chip">{latestSleep.score} 分</span>
+                {latestQuality === 'duration_only' ? (
+                  <span className="sleep-score-chip">陪睡時長</span>
+                ) : (
+                  <span className="sleep-score-chip">{latestSleep.score} 分</span>
+                )}
               </div>
             </div>
             <span className="sleep-source-badge">
-              {latestSleep.source === 'health_connect' ? '⌚' : '🌙'} {getSleepSourceDisplay(latestSleep)}
+              {latestQuality === 'wearable_stages' ? '⌚' : latestQuality === 'actigraphy' ? '📱' : '🌙'}{' '}
+              {getSleepSourceDisplay(latestSleep)}
             </span>
           </div>
 
-          <SleepStageBar session={latestSleep} />
+          {latestQuality === 'duration_only' ? (
+            <div className="field-hint" style={{ marginTop: 6 }}>
+              未偵測到翻身或手錶分期，僅記錄陪睡時長
+            </div>
+          ) : (
+            <SleepStageBar session={latestSleep} />
+          )}
 
           <button
             type="button"
@@ -235,29 +252,33 @@ export const SleepPanel = memo(function SleepPanel({
             })}
           </div>
           <div className="memory-list" style={{ marginTop: 6 }}>
-            {sleep.sessions.slice(0, 6).map((s) => (
-              <div key={s.id} className="memory-item" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: 13 }}>
-                      {formatDayShort(s.endTimeMs)} · {formatSleepDuration(s.durationMin)} · {s.score} 分
+            {sleep.sessions.slice(0, 6).map((s) => {
+              const q = resolveSleepTrackingQuality(s)
+              return (
+                <div key={s.id} className="memory-item" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: 13 }}>
+                        {formatDayShort(s.endTimeMs)} · {formatSleepDuration(s.durationMin)} ·{' '}
+                        {q === 'duration_only' ? '陪睡時長' : `${s.score} 分`}
+                      </div>
+                      <div className="field-hint">
+                        {formatTimeHHMM(s.startTimeMs)}–{formatTimeHHMM(s.endTimeMs)} · {getSleepSourceDisplay(s)}
+                      </div>
                     </div>
-                    <div className="field-hint">
-                      {formatTimeHHMM(s.startTimeMs)}–{formatTimeHHMM(s.endTimeMs)} · {getSleepSourceDisplay(s)}
-                    </div>
+                    <button
+                      type="button"
+                      className="memory-del-btn"
+                      onClick={() => onDeleteSleepSession(s.id)}
+                      aria-label="刪除此筆睡眠紀錄"
+                    >
+                      <Trash2 size={14} />
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    className="memory-del-btn"
-                    onClick={() => onDeleteSleepSession(s.id)}
-                    aria-label="刪除此筆睡眠紀錄"
-                  >
-                    <Trash2 size={14} />
-                  </button>
+                  <SleepStageBar session={s} />
                 </div>
-                <SleepStageBar session={s} />
-              </div>
-            ))}
+              )
+            })}
           </div>
         </div>
       )}

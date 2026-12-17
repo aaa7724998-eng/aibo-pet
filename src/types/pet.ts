@@ -216,6 +216,8 @@ export interface PomodoroState {
   logs?: PomodoroLogEntry[]
 }
 
+export type SleepTrackingQuality = 'wearable_stages' | 'actigraphy' | 'duration_only'
+
 export interface SleepSession {
   id: string
   startTimeMs: number
@@ -228,6 +230,7 @@ export interface SleepSession {
   score: number
   source: 'companion' | 'manual' | 'health_connect'
   sourceLabel?: string
+  trackingQuality?: SleepTrackingQuality
 }
 
 export interface SleepState {

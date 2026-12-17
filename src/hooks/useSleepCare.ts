@@ -56,6 +56,7 @@ export function useSleepCare({
   const [isSyncingHealth, setIsSyncingHealth] = useState(false)
   const [hcStatus, setHcStatus] = useState<HealthConnectStatus | null>(null)
   const syncHealthLockRef = useRef(false)
+  const lastAutoHcSyncAtRef = useRef(0)
 
   const [activeSound, setActiveSound] = useState<SoundscapeId>('off')
   const [soundVolume, setSoundVolume] = useState(0.35)
@@ -70,13 +71,31 @@ export function useSleepCare({
   useEffect(() => {
     if (!companionOpen || !isNative) return
     let cancelled = false
-    void getHealthConnectStatus().then((status) => {
-      if (!cancelled) setHcStatus(status)
+    void getHealthConnectStatus().then(async (status) => {
+      if (cancelled) return
+      setHcStatus(status)
+      if (!status.granted || syncHealthLockRef.current) return
+      const nowMs = Date.now()
+      if (nowMs - lastAutoHcSyncAtRef.current < 30 * 60_000) return
+      lastAutoHcSyncAtRef.current = nowMs
+      try {
+        const sessions = await syncHealthConnectSleep(7)
+        if (cancelled || sessions.length === 0) return
+        setState((prev) => ({
+          ...prev,
+          sleep: {
+            ...prev.sleep,
+            sessions: mergeSleepSessions(prev.sleep.sessions, sessions),
+          },
+        }))
+      } catch {
+        // silent background Health Connect refresh
+      }
     })
     return () => {
       cancelled = true
     }
-  }, [companionOpen, isNative])
+  }, [companionOpen, isNative, setState])
 
   const handleStartSleep = useCallback(() => {
     void startSleepSensorTracking()
@@ -134,6 +153,7 @@ export function useSleepCare({
         endTimeMs: now,
         source: 'companion',
         sourceLabel: est.sourceLabel,
+        trackingQuality: hasEstStages ? 'actigraphy' : 'duration_only',
         rhythmMode: snap.settings.lifeRhythm,
         ...(hasEstStages
           ? {
@@ -151,12 +171,10 @@ export function useSleepCare({
         showToast(
           `☀️ 早安！本次 ${formatSleepDuration(session.durationMin)}（深眠 ${formatStageCompact(est.deepMin)} · REM ${formatStageCompact(est.remMin)}）`
         )
-      } else if (est.sensorQuality === 'low_signal') {
-        showToast(
-          `☀️ 早安！本次 ${formatSleepDuration(session.durationMin)}（放床墊角邊即可估算深淺眠）`
-        )
       } else {
-        showToast(`☀️ 早安！本次睡眠 ${formatSleepDuration(session.durationMin)}（${session.score} 分）`)
+        showToast(
+          `☀️ 早安！本次陪睡時長 ${formatSleepDuration(session.durationMin)}（未測得床墊翻身，已誠實記錄為陪睡時長）`
+        )
       }
 
       if (isNative) {
@@ -180,7 +198,7 @@ export function useSleepCare({
           sleep: {
             isSleeping: false,
             sleepStartedAt: null,
-            sessions: [session, ...prev.sleep.sessions].slice(0, 30),
+            sessions: mergeSleepSessions(prev.sleep.sessions, [session]),
           },
           pet: {
             ...prev.pet,
@@ -258,14 +276,15 @@ export function useSleepCare({
         startTimeMs: startMs,
         endTimeMs: endMs,
         source: 'manual',
+        trackingQuality: 'duration_only',
         rhythmMode: stateRef.current.settings.lifeRhythm,
       })
       const reaction = getWakeupPetReaction(stateRef.current.pet.bond, session)
       showWhisper(reaction.text)
-      showToast(`🌙 已記下昨晚睡眠 ${formatSleepDuration(session.durationMin)}（${session.score} 分）`)
+      showToast(`🌙 已補記昨晚睡眠 ${formatSleepDuration(session.durationMin)}`)
       setState((prev) => ({
         ...prev,
-        sleep: { ...prev.sleep, sessions: [session, ...prev.sleep.sessions].slice(0, 30) },
+        sleep: { ...prev.sleep, sessions: mergeSleepSessions(prev.sleep.sessions, [session]) },
         pet: { ...prev.pet, activeExpression: reaction.expression },
       }))
     },

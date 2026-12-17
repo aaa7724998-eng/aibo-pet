@@ -1,4 +1,11 @@
-import type { ChatTurn, ExpressionId, LifeRhythmMode, SleepSession, SleepState } from '../types/pet'
+import type {
+  ChatTurn,
+  ExpressionId,
+  LifeRhythmMode,
+  SleepSession,
+  SleepState,
+  SleepTrackingQuality,
+} from '../types/pet'
 import { uid } from '../utils/id'
 import { getBondStage } from './bondStages'
 
@@ -20,6 +27,13 @@ export function hasSleepStages(session: SleepStageBreakdown | null | undefined):
       (session.awakeMin ?? 0) >
     0
   )
+}
+
+export function resolveSleepTrackingQuality(session: SleepSession): SleepTrackingQuality {
+  if (session.trackingQuality) return session.trackingQuality
+  if (session.source === 'health_connect' && hasSleepStages(session)) return 'wearable_stages'
+  if (session.source === 'companion' && hasSleepStages(session)) return 'actigraphy'
+  return 'duration_only'
 }
 
 export function computeSleepScore(
@@ -118,6 +132,7 @@ export function createSleepSession(params: {
   remMin?: number
   lightMin?: number
   awakeMin?: number
+  trackingQuality?: SleepTrackingQuality
   rhythmMode?: LifeRhythmMode
 }): SleepSession {
   const safeEnd = Math.max(params.startTimeMs + 60_000, params.endTimeMs)
@@ -128,6 +143,13 @@ export function createSleepSession(params: {
     lightMin: params.lightMin,
     awakeMin: params.awakeMin,
   }
+  const trackingQuality: SleepTrackingQuality =
+    params.trackingQuality ??
+    (params.source === 'health_connect' && hasSleepStages(stages)
+      ? 'wearable_stages'
+      : params.source === 'companion' && hasSleepStages(stages)
+        ? 'actigraphy'
+        : 'duration_only')
   return {
     id: uid('sleep'),
     startTimeMs: params.startTimeMs,
@@ -140,6 +162,7 @@ export function createSleepSession(params: {
     score: computeSleepScore(durationMin, params.startTimeMs, stages, params.rhythmMode ?? 'standard'),
     source: params.source,
     sourceLabel: params.sourceLabel,
+    trackingQuality,
   }
 }
 
@@ -196,6 +219,10 @@ export function getWakeupPetReaction(
 
 export function buildSleepChatMessage(session: SleepSession): string {
   const dur = formatSleepDuration(session.durationMin)
+  const quality = resolveSleepTrackingQuality(session)
+  if (quality === 'duration_only') {
+    return `我昨晚陪睡計時了 ${dur}（只記錄了時長，沒有翻身／手錶分期），你覺得這樣睡夠嗎？`
+  }
   const parts: string[] = []
   if ((session.deepMin ?? 0) > 0) parts.push(`深眠 ${formatStageCompact(session.deepMin ?? 0)}`)
   if ((session.remMin ?? 0) > 0) parts.push(`REM ${formatStageCompact(session.remMin ?? 0)}`)

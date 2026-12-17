@@ -1,6 +1,6 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import type { SleepSession } from '../types/pet'
-import { computeSleepScore, hasSleepStages } from './sleepService'
+import { computeSleepScore, resolveSleepTrackingQuality } from './sleepService'
 
 interface RawSleepRec {
   id: string
@@ -135,6 +135,7 @@ export async function syncHealthConnectSleep(days = 7): Promise<SleepSession[]> 
       ),
       source: isSelfWritten ? 'companion' : 'health_connect',
       sourceLabel: formatSleepSourceLabel(raw.source),
+      trackingQuality: hasStages ? 'wearable_stages' : 'duration_only',
     }
   })
 }
@@ -163,17 +164,18 @@ function sessionsOverlap(a: SleepSession, b: SleepSession): boolean {
 }
 
 function sleepRichness(s: SleepSession): number {
-  let pts = 0
-  if (hasSleepStages(s)) pts += 10
-  if ((s.deepMin ?? 0) > 0 || (s.remMin ?? 0) > 0) pts += 10
-  if (s.source === 'health_connect') pts += 3
-  return pts
+  const q = resolveSleepTrackingQuality(s)
+  if (s.source === 'health_connect' && q === 'wearable_stages') return 30
+  if (s.source === 'health_connect') return 16
+  if (s.source === 'companion' && q === 'actigraphy') return 14
+  if (s.source === 'companion') return 6
+  return 4
 }
 
 /**
  * Merges incoming Health Connect sessions with existing local records.
  * When two sessions represent the same night, preserves the richer record
- * (e.g. smartwatch Deep/REM stages beat a bare timer record).
+ * (wearable Health Connect stages > Health Connect duration > phone actigraphy > timer/manual).
  */
 export function mergeSleepSessions(
   existing: SleepSession[],

@@ -2,7 +2,7 @@ import { CloudSun, Compass, Droplets, Moon, Settings, Timer } from 'lucide-react
 import { memo, startTransition, useState } from 'react'
 import { formatMMSS } from '../services/companionCare'
 import type { HealthConnectStatus } from '../services/healthConnectBridge'
-import { formatSleepDuration } from '../services/sleepService'
+import { formatSleepDuration, resolveSleepTrackingQuality } from '../services/sleepService'
 import type {
   ActiveTrip,
   ChatImage,
@@ -204,7 +204,11 @@ export const CompanionDrawer = memo(function CompanionDrawer({
               {latestSleep ? formatSleepDuration(latestSleep.durationMin) : '尚未記錄'}
             </strong>
             <span className="glance-sub">
-              {latestSleep ? `${latestSleep.score} 分` : '點此記昨晚'}
+              {!latestSleep
+                ? '點此記昨晚'
+                : resolveSleepTrackingQuality(latestSleep) === 'duration_only'
+                  ? '陪睡時長'
+                  : `${latestSleep.score} 分`}
             </span>
           </button>
 

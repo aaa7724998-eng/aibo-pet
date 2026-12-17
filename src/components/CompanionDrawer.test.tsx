@@ -2,12 +2,21 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { SleepState } from '../types/pet'
 import { createInitialPetState } from '../services/storage'
 import { CompanionDrawer, type CareTab } from './CompanionDrawer'
 
 afterEach(cleanup)
 
-function Harness({ initialTab = 'outing', onLogWater = vi.fn() }: { initialTab?: CareTab; onLogWater?: (ml: number, label: string) => void }) {
+function Harness({
+  initialTab = 'outing',
+  onLogWater = vi.fn(),
+  sleepOverride,
+}: {
+  initialTab?: CareTab
+  onLogWater?: (ml: number, label: string) => void
+  sleepOverride?: SleepState
+}) {
   const [tab, setTab] = useState<CareTab>(initialTab)
   const s = createInitialPetState(1_700_000_000_000)
   const fn = vi.fn
@@ -42,7 +51,7 @@ function Harness({ initialTab = 'outing', onLogWater = vi.fn() }: { initialTab?:
       onTogglePomoPhase={fn()}
       onSelectPomoMinutes={fn()}
       onSelectBreakMinutes={fn()}
-      sleep={s.sleep}
+      sleep={sleepOverride ?? s.sleep}
       hcStatus={null}
       onStartSleep={fn()}
       onAddManualSleep={fn()}
@@ -90,5 +99,63 @@ describe('CompanionDrawer', () => {
     render(<Harness initialTab={label === '外出' ? 'sleep' : 'outing'} />)
     fireEvent.click(screen.getByRole('tab', { name: new RegExp(label) }))
     expect(screen.getByRole('tab', { name: new RegExp(label) }).getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('shows honest 陪睡時長 without fake score for duration_only runs and shows score + stages for wearable records', () => {
+    const start = new Date('2026-12-16T00:00:00').getTime()
+    const end = start + 450 * 60_000
+    render(
+      <Harness
+        initialTab="sleep"
+        sleepOverride={{
+          isSleeping: false,
+          sleepStartedAt: null,
+          sessions: [
+            {
+              id: 's-dur',
+              startTimeMs: start,
+              endTimeMs: end,
+              durationMin: 450,
+              score: 100,
+              source: 'companion',
+              sourceLabel: '陪睡時長紀錄（放床墊角邊可測翻身）',
+              trackingQuality: 'duration_only',
+            },
+          ],
+        }}
+      />
+    )
+    expect(screen.getAllByText(/陪睡時長/).length).toBeGreaterThan(0)
+    expect(screen.queryByText(/100 分/)).toBeNull()
+    expect(screen.getByText(/未偵測到翻身或手錶分期/)).toBeTruthy()
+
+    cleanup()
+    render(
+      <Harness
+        initialTab="sleep"
+        sleepOverride={{
+          isSleeping: false,
+          sleepStartedAt: null,
+          sessions: [
+            {
+              id: 's-watch',
+              startTimeMs: start,
+              endTimeMs: end,
+              durationMin: 450,
+              deepMin: 95,
+              remMin: 90,
+              lightMin: 255,
+              awakeMin: 10,
+              score: 96,
+              source: 'health_connect',
+              sourceLabel: 'Garmin',
+              trackingQuality: 'wearable_stages',
+            },
+          ],
+        }}
+      />
+    )
+    expect(screen.getAllByText(/96 分/).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/深眠/).length).toBeGreaterThan(0)
   })
 })

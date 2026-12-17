@@ -49,7 +49,7 @@ export function estimateSleepStagesFromEpochs(
       awakeMin: 0,
       tossCount: 0,
       sensorQuality: 'no_data',
-      sourceLabel: '陪睡計時',
+      sourceLabel: '陪睡時長紀錄',
     }
   }
 
@@ -68,7 +68,7 @@ export function estimateSleepStagesFromEpochs(
       awakeMin: 0,
       tossCount: 0,
       sensorQuality: 'low_signal',
-      sourceLabel: '陪睡計時（放床墊角邊可測翻身）',
+      sourceLabel: '陪睡時長紀錄（放床墊角邊可測翻身）',
     }
   }
 
@@ -94,7 +94,7 @@ export function estimateSleepStagesFromEpochs(
         awakeMin: 0,
         tossCount: 0,
         sensorQuality: 'low_signal',
-        sourceLabel: '陪睡計時（放床墊角邊可測翻身）',
+        sourceLabel: '陪睡時長紀錄（放床墊角邊可測翻身）',
       }
     }
   }

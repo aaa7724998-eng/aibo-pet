@@ -102,10 +102,12 @@ export function SleepSanctuary({
           <Activity size={12} />
           <span>
             {sensorStatus?.running
-              ? sensorStatus.epochCount > 0
-                ? `翻身感測運作中（已記錄 ${sensorStatus.epochCount} 分鐘 · 放床墊邊角）`
-                : '翻身感測運作中 · 放床墊邊角（勿壓枕頭下）'
-              : '計時模式 · 放床墊邊角可自動估算深淺眠'}
+              ? sensorStatus.epochCount >= 5 && sensorStatus.latestLevel < 1.0
+                ? '目前放置平穩無翻身訊號 · 醒來將誠實記為陪睡時長（移至床墊角邊可測翻身）'
+                : sensorStatus.epochCount > 0
+                  ? `翻身感測運作中（已記錄 ${sensorStatus.epochCount} 分鐘 · 放床墊邊角）`
+                  : '翻身感測運作中 · 放床墊邊角（勿壓枕頭下）'
+              : '陪睡時長計時中 · 放床墊邊角可輔助估算深淺眠'}
           </span>
         </div>
 

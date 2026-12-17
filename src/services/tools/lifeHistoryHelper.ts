@@ -25,8 +25,14 @@ export function executeLifeHistoryQuery(
     if (recent.length > 0) {
       const avgMin = Math.round(recent.reduce((s, r) => s + r.durationMin, 0) / recent.length)
       const last = recent[0]
+      const tail =
+        last.trackingQuality === 'duration_only'
+          ? last.source === 'companion'
+            ? '（陪睡時長紀錄）'
+            : '（睡眠時長紀錄）'
+          : `（${last.score}分）`
       parts.push(
-        `最近 ${recent.length} 晚平均睡 ${formatSleepDuration(avgMin)}，上次睡了 ${formatSleepDuration(last.durationMin)}（${last.score}分）`
+        `最近 ${recent.length} 晚平均睡 ${formatSleepDuration(avgMin)}，上次睡了 ${formatSleepDuration(last.durationMin)}${tail}`
       )
     } else if (domain === 'sleep') {
       parts.push('目前還沒有記錄到睡眠紀錄')
