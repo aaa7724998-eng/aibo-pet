@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { getBondStage } from '../services/bondStages'
-import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
+import { applyCappedBondProgress } from '../services/bondProgression'
 import { hapticSuccess } from '../services/nativeBridge'
 import {
   CURRENT_MEMORY_RULE_VERSION,
@@ -166,30 +165,27 @@ export function usePetStore() {
     (delta: number, extraPatch?: PetPatchInput) => {
       if (delta <= 0 && !extraPatch) return
       setState((prev) => {
-        const beforeStage = getBondStage(prev.pet.bond)
-        const nextBond = Math.max(0, prev.pet.bond + delta)
-        const afterStage = getBondStage(nextBond)
-        const leveledUp = afterStage.level > beforeStage.level
-        if (leveledUp) {
-          triggerLevelUpCelebration(prev.pet.name, afterStage.title)
+        const nowMs = Date.now()
+        const bondRes = applyCappedBondProgress({
+          pet: prev.pet,
+          dailyLogs: prev.dailyLogs,
+          rawDelta: delta,
+          nowMs,
+        })
+        if (bondRes.leveledUp) {
+          triggerLevelUpCelebration(prev.pet.name, bondRes.afterRank.title)
         }
         const resolvedPatch =
           typeof extraPatch === 'function' ? extraPatch(prev.pet) : (extraPatch ?? {})
-        const todayKey = getDateKeyForTimestamp(Date.now())
         return {
           ...prev,
           pet: {
             ...prev.pet,
             ...resolvedPatch,
-            bond: nextBond,
-            lastInteractionAt: Date.now(),
+            bond: bondRes.nextBond,
+            lastInteractionAt: nowMs,
           },
-          dailyLogs: leveledUp
-            ? updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
-                ...cur,
-                stageUpTo: afterStage.level as 2 | 3 | 4,
-              }))
-            : prev.dailyLogs,
+          dailyLogs: bondRes.nextDailyLogs,
         }
       })
     },

@@ -120,7 +120,8 @@ export function pruneDailyLogs(
       overlayPetsToday: Number(item.overlayPetsToday) || 0,
       snacksToday: Array.isArray(item.snacksToday) ? item.snacksToday.slice(-12) : [],
       overlaySnacksToday: Number(item.overlaySnacksToday) || 0,
-      stageUpTo: item.stageUpTo,
+      stageUpTo: typeof item.stageUpTo === 'number' ? item.stageUpTo : undefined,
+      bondEarnedToday: typeof item.bondEarnedToday === 'number' ? item.bondEarnedToday : undefined,
       weatherSummary: typeof item.weatherSummary === 'string' ? item.weatherSummary : undefined,
       outingsToday: Array.isArray(item.outingsToday) ? item.outingsToday.slice(-6) : undefined,
       wishesDoneToday: Array.isArray(item.wishesDoneToday)

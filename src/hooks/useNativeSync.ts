@@ -10,6 +10,7 @@ import {
   consumePendingOverlayInteractions,
   syncNativePetConfig,
 } from '../services/backgroundBridge'
+import { applyCappedBondProgress } from '../services/bondProgression'
 import { getBondStage } from '../services/bondStages'
 import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
 import { scheduleDailyPetNotifications, syncNativeStatusBar } from '../services/nativeBridge'
@@ -132,29 +133,31 @@ export function useNativeSync({
       if (pending.snackCount > 0) hintParts.push(`在桌面遞了 ${pending.snackCount} 次點心`)
 
       setState((prev) => {
-        const beforeStage = getBondStage(prev.pet.bond)
-        const nextBond = prev.pet.bond + bondGain
-        const afterStage = getBondStage(nextBond)
-        const leveledUp = afterStage.level > beforeStage.level
-        if (leveledUp) {
-          triggerLevelUpCelebration(prev.pet.name, afterStage.title)
+        const nowMs = Date.now()
+        const bondRes = applyCappedBondProgress({
+          pet: prev.pet,
+          dailyLogs: prev.dailyLogs,
+          rawDelta: bondGain,
+          nowMs,
+        })
+        if (bondRes.leveledUp) {
+          triggerLevelUpCelebration(prev.pet.name, bondRes.afterRank.title)
         }
-        const todayKey = getDateKeyForTimestamp(Date.now())
+        const todayKey = getDateKeyForTimestamp(nowMs)
         return {
           ...prev,
           pet: {
             ...prev.pet,
-            bond: nextBond,
+            bond: bondRes.nextBond,
             totalPets: prev.pet.totalPets + pending.petCount,
             totalSnacks: prev.pet.totalSnacks + pending.snackCount,
             pendingTouchHint: `對方剛剛${hintParts.join('、')}`,
-            lastInteractionAt: Date.now(),
+            lastInteractionAt: nowMs,
           },
-          dailyLogs: updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
+          dailyLogs: updateDailyLogMap(bondRes.nextDailyLogs, todayKey, (cur) => ({
             ...cur,
             overlayPetsToday: cur.overlayPetsToday + pending.petCount,
             overlaySnacksToday: cur.overlaySnacksToday + pending.snackCount,
-            ...(leveledUp ? { stageUpTo: afterStage.level as 2 | 3 | 4 } : {}),
           })),
         }
       })

@@ -7,13 +7,12 @@ import {
   useRef,
   useState,
 } from 'react'
-import { getBondStage } from '../services/bondStages'
+import { applyCappedBondProgress } from '../services/bondProgression'
 import {
   getPomodoroPetReaction,
   playSoftBellChime,
   recordPomodoroComplete,
 } from '../services/companionCare'
-import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
 import { hapticSuccess } from '../services/nativeBridge'
 import type { PetAppState } from '../types/pet'
 
@@ -59,28 +58,25 @@ export function usePomodoroCare({
         showWhisper(reaction.text)
         showToast(`🍅 完成 ${mins} 分鐘專注！接下來可以休息 ${breakMin} 分鐘`)
         setState((prev) => {
-          const beforeStage = getBondStage(prev.pet.bond)
-          const nextBond = prev.pet.bond + 2
-          const afterStage = getBondStage(nextBond)
-          const leveledUp = afterStage.level > beforeStage.level
-          if (leveledUp) triggerLevelUpCelebration(prev.pet.name, afterStage.title)
-          const todayKey = getDateKeyForTimestamp(Date.now())
+          const nowMs = Date.now()
+          const bondRes = applyCappedBondProgress({
+            pet: prev.pet,
+            dailyLogs: prev.dailyLogs,
+            rawDelta: 2,
+            nowMs,
+          })
+          if (bondRes.leveledUp) triggerLevelUpCelebration(prev.pet.name, bondRes.afterRank.title)
           return {
             ...prev,
             pomodoro: recordPomodoroComplete(prev.pomodoro, mins, pomoTaskLabel || '專注時光'),
             pet: {
               ...prev.pet,
-              bond: nextBond,
+              bond: bondRes.nextBond,
               activeExpression: reaction.expression,
               pendingTouchHint: `對方剛完成 ${mins} 分鐘專注`,
-              lastInteractionAt: Date.now(),
+              lastInteractionAt: nowMs,
             },
-            dailyLogs: leveledUp
-              ? updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
-                  ...cur,
-                  stageUpTo: afterStage.level as 2 | 3 | 4,
-                }))
-              : prev.dailyLogs,
+            dailyLogs: bondRes.nextDailyLogs,
           }
         })
         setPomoPhase('break')
@@ -156,28 +152,25 @@ export function usePomodoroCare({
     showToast(`🍅 提早完工！已記錄 ${elapsedMin} 分鐘專注`)
     const breakMin = snap.pomodoro.breakPresetMin ?? 5
     setState((prev) => {
-      const beforeStage = getBondStage(prev.pet.bond)
-      const nextBond = prev.pet.bond + 2
-      const afterStage = getBondStage(nextBond)
-      const leveledUp = afterStage.level > beforeStage.level
-      if (leveledUp) triggerLevelUpCelebration(prev.pet.name, afterStage.title)
-      const todayKey = getDateKeyForTimestamp(Date.now())
+      const nowMs = Date.now()
+      const bondRes = applyCappedBondProgress({
+        pet: prev.pet,
+        dailyLogs: prev.dailyLogs,
+        rawDelta: 2,
+        nowMs,
+      })
+      if (bondRes.leveledUp) triggerLevelUpCelebration(prev.pet.name, bondRes.afterRank.title)
       return {
         ...prev,
         pomodoro: recordPomodoroComplete(prev.pomodoro, elapsedMin, pomoTaskLabel || '專注時光'),
         pet: {
           ...prev.pet,
-          bond: nextBond,
+          bond: bondRes.nextBond,
           activeExpression: reaction.expression,
           pendingTouchHint: `對方剛完成 ${elapsedMin} 分鐘專注`,
-          lastInteractionAt: Date.now(),
+          lastInteractionAt: nowMs,
         },
-        dailyLogs: leveledUp
-          ? updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
-              ...cur,
-              stageUpTo: afterStage.level as 2 | 3 | 4,
-            }))
-          : prev.dailyLogs,
+        dailyLogs: bondRes.nextDailyLogs,
       }
     })
     setPomoPhase('break')

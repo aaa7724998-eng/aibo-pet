@@ -9,7 +9,7 @@ import {
 } from 'react'
 import { hasConfiguredKey } from '../config/models'
 import { generatePetReply } from '../services/aiClient'
-import { getBondStage } from '../services/bondStages'
+import { applyCappedBondProgress } from '../services/bondProgression'
 import {
   applyAssistantBubblePatch,
   applyPostReplyBondAndMemoryPatch,
@@ -267,9 +267,14 @@ export function usePetChat({
             })
           : null
 
-        const beforeStage = getBondStage(postBubbleSnap.pet.bond)
-        const afterStage = ingest ? getBondStage(postBubbleSnap.pet.bond + ingest.bondDelta) : beforeStage
-        const leveledUp = Boolean(ingest && afterStage.level > beforeStage.level)
+        const bondPreview = ingest
+          ? applyCappedBondProgress({
+              pet: postBubbleSnap.pet,
+              dailyLogs: postBubbleSnap.dailyLogs,
+              rawDelta: ingest.bondDelta,
+              nowMs: finishedAt,
+            })
+          : null
         const newlySavedName =
           ingest?.detectedOwnerName && ingest.detectedOwnerName !== postBubbleSnap.pet.ownerName
             ? ingest.detectedOwnerName
@@ -280,8 +285,7 @@ export function usePetChat({
           return ingest
             ? applyPostReplyBondAndMemoryPatch(afterBubble, {
                 ingest,
-                stageUpLevel: leveledUp ? afterStage.level : null,
-                logDayKey: getDateKeyForTimestamp(finishedAt),
+                nowMs: finishedAt,
               })
             : afterBubble
         })
@@ -290,8 +294,8 @@ export function usePetChat({
           mentionedIds: detectMentionedMemoryIds(fullReply, stateRef.current.memories), latencyMs: Date.now() - turnStartedAt,
         })
 
-        if (leveledUp) {
-          triggerLevelUpCelebration(postBubbleSnap.pet.name, afterStage.title)
+        if (bondPreview?.leveledUp) {
+          triggerLevelUpCelebration(postBubbleSnap.pet.name, bondPreview.afterRank.title)
         }
         const latestSettings = stateRef.current.settings
         if (latestSettings.ttsEnabled && latestSettings.ttsAutoSpeak && fullReply.trim()) {

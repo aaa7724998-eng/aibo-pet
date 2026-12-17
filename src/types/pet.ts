@@ -250,7 +250,8 @@ export interface DailyActivityLog {
   overlayPetsToday: number
   snacksToday: SnackId[]
   overlaySnacksToday: number
-  stageUpTo?: 2 | 3 | 4
+  stageUpTo?: number
+  bondEarnedToday?: number
   weatherSummary?: string
   outingsToday?: string[]
   wishesDoneToday?: string[]

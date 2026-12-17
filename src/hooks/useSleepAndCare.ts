@@ -8,7 +8,8 @@ import {
   useState,
 } from 'react'
 import { SNACKS } from '../config/models'
-import { getBondStage, getSnackReaction, pickPetReaction } from '../services/bondStages'
+import { applyCappedBondProgress } from '../services/bondProgression'
+import { getSnackReaction, pickPetReaction } from '../services/bondStages'
 import {
   addWaterIntake,
   getWaterPetReaction,
@@ -164,28 +165,25 @@ export function useSleepAndCare({
       showWhisper(reaction.text)
       showToast(hitGoalNow ? `💧 今日喝水達標（${next.todayMl} ml）！` : `💧 ${label} +${ml} ml`)
       setState((prev) => {
-        const beforeStage = getBondStage(prev.pet.bond)
-        const nextBond = prev.pet.bond + (hitGoalNow ? 2 : 1)
-        const afterStage = getBondStage(nextBond)
-        const leveledUp = afterStage.level > beforeStage.level
-        if (leveledUp) triggerLevelUpCelebration(prev.pet.name, afterStage.title)
-        const todayKey = getDateKeyForTimestamp(Date.now())
+        const nowMs = Date.now()
+        const bondRes = applyCappedBondProgress({
+          pet: prev.pet,
+          dailyLogs: prev.dailyLogs,
+          rawDelta: hitGoalNow ? 2 : 1,
+          nowMs,
+        })
+        if (bondRes.leveledUp) triggerLevelUpCelebration(prev.pet.name, bondRes.afterRank.title)
         return {
           ...prev,
           hydration: next,
           pet: {
             ...prev.pet,
-            bond: nextBond,
+            bond: bondRes.nextBond,
             activeExpression: reaction.expression,
             pendingTouchHint: hitGoalNow ? '對方今天喝水達標了' : '對方剛喝了一杯水',
-            lastInteractionAt: Date.now(),
+            lastInteractionAt: nowMs,
           },
-          dailyLogs: leveledUp
-            ? updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
-                ...cur,
-                stageUpTo: afterStage.level as 2 | 3 | 4,
-              }))
-            : prev.dailyLogs,
+          dailyLogs: bondRes.nextDailyLogs,
         }
       })
     },

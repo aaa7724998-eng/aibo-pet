@@ -1,4 +1,5 @@
 import type { ChatTurn, MemoryNote, PetProfile } from '../types/pet'
+import { getCompanionRank } from './bondProgression'
 import { type FewShotPair, getBondStage } from './bondStages'
 import { describeRichTimeContext } from './contextAssembler'
 import {
@@ -225,7 +226,7 @@ export function buildPetSystemPromptDetailed(params: {
     return `你是「${pet.name}」，對方養在螢幕裡的小寵物。
 用自然、口語、鬆弛的台灣繁體中文聊天，像真的在傳短訊一樣。
 
-【現在的熟悉程度：${stage.title}】
+【現在的熟悉程度：${getCompanionRank(pet.bond).level >= 5 ? getCompanionRank(pet.bond).title : stage.title}】
 ${stage.voicePrompt}
 
 【說話方式】

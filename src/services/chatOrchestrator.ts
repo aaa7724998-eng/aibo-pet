@@ -1,4 +1,5 @@
 import type { GeneratePetReplyOptions } from './aiClient'
+import { applyCappedBondProgress } from './bondProgression'
 import { assembleAmbientContext } from './contextAssembler'
 import { detectMentionedMemoryIds, selectMemoriesForTurn, type HippocampusSelection } from './hippocampus'
 import { ingestTurnMathMemory } from './mathMemoryEngine'
@@ -340,105 +341,33 @@ export function applyProactiveBubblePatch(
   }
 }
 
-export function applyTurnLikeToggleState(
-  prev: PetAppState,
-  turnId: string,
-  nowMs = Date.now()
-): { nextState: PetAppState; updatedTurn?: ChatTurn; toastText?: string } {
-  const target = prev.turns.find((t) => t.id === turnId)
-  if (!target) return { nextState: prev }
-  const nextLiked = !target.liked
-  const updatedTurn: ChatTurn = {
-    ...target,
-    liked: nextLiked,
-    needsFix: nextLiked ? false : target.needsFix,
-  }
-  let nextMemories = prev.memories
-  let toastText: string | undefined
-  if (nextLiked && target.role === 'assistant' && !target.isError && !target.isPending) {
-    const petRes = ingestPetReplyMathMemory({
-      replyText: target.bubbles.join(' ||| '),
-      liked: true,
-      existingMemories: prev.memories,
-      nowMs,
-    })
-    nextMemories = petRes.memories
-    toastText = petRes.addedMemory
-      ? `★ 已記住這句語氣，也收進她的記憶：${petRes.addedMemory.text}`
-      : '★ 已記住這句自然語氣'
-  } else if (nextLiked) {
-    toastText = '★ 已記住這句自然語氣'
-  }
-  return {
-    nextState: {
-      ...prev,
-      memories: nextMemories,
-      turns: prev.turns.map((t) => (t.id === turnId ? updatedTurn : t)),
-    },
-    updatedTurn,
-    toastText,
-  }
-}
-
-export function applyTurnFixToggleState(
-  prev: PetAppState,
-  turnId: string
-): { nextState: PetAppState; updatedTurn?: ChatTurn; toastText?: string } {
-  const target = prev.turns.find((t) => t.id === turnId)
-  if (!target) return { nextState: prev }
-  const nextFix = !target.needsFix
-  const updatedTurn: ChatTurn = {
-    ...target,
-    needsFix: nextFix,
-    liked: nextFix ? false : target.liked,
-  }
-  return {
-    nextState: {
-      ...prev,
-      turns: prev.turns.map((t) => (t.id === turnId ? updatedTurn : t)),
-    },
-    updatedTurn,
-    toastText: nextFix ? '🛠 已標記待精修（只用於匯出微調資料，不影響對話）' : undefined,
-  }
-}
+export { applyTurnFixToggleState, applyTurnLikeToggleState } from './turnMarkActions'
 
 export function applyPostReplyBondAndMemoryPatch(
   prev: PetAppState,
   params: {
     ingest: ReturnType<typeof computePostReplyMemoryIngest>
-    stageUpLevel: number | null
-    logDayKey: string
+    stageUpLevel?: number | null
+    logDayKey?: string
+    nowMs?: number
   }
 ): PetAppState {
-  const { ingest, stageUpLevel, logDayKey } = params
-  const nextBond = prev.pet.bond + ingest.bondDelta
+  const { ingest, nowMs = Date.now() } = params
+  const bondRes = applyCappedBondProgress({
+    pet: prev.pet,
+    dailyLogs: prev.dailyLogs,
+    rawDelta: ingest.bondDelta,
+    nowMs,
+  })
   return {
     ...prev,
     pet: {
       ...prev.pet,
-      bond: nextBond,
+      bond: bondRes.nextBond,
       ownerName: ingest.detectedOwnerName || prev.pet.ownerName,
     },
     ...(ingest.autoMemoryOn ? { memories: ingest.updatedMemories } : {}),
-    ...(stageUpLevel !== null
-      ? {
-          dailyLogs: {
-            ...prev.dailyLogs,
-            [logDayKey]: {
-              ...(prev.dailyLogs[logDayKey] ?? {
-                dateKey: logDayKey,
-                chatCount: 0,
-                photosShared: 0,
-                petsToday: 0,
-                overlayPetsToday: 0,
-                snacksToday: [],
-                overlaySnacksToday: 0,
-              }),
-              stageUpTo: stageUpLevel as 2 | 3 | 4,
-            },
-          },
-        }
-      : {}),
+    dailyLogs: bondRes.nextDailyLogs,
   }
 }
 

@@ -12,7 +12,7 @@ import {
   exportPostcardImageNativeOrWeb,
   scheduleTripReturnNotification,
 } from '../services/backgroundBridge'
-import { getBondStage } from '../services/bondStages'
+import { applyCappedBondProgress } from '../services/bondProgression'
 import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
 import {
   fetchCurrentCoords,
@@ -80,12 +80,15 @@ export function useOutingAndGps({
           `🎒 ${snap.pet.name} 從「${trip.spotName}」回來了，帶回 ${result.souvenir.emoji} ${result.souvenir.name}！`
         )
         setState((prev) => {
-          const beforeStage = getBondStage(prev.pet.bond)
-          const nextBond = prev.pet.bond + 3
-          const afterStage = getBondStage(nextBond)
-          const leveledUp = afterStage.level > beforeStage.level
-          if (leveledUp) {
-            triggerLevelUpCelebration(prev.pet.name, afterStage.title)
+          const nowMs = Date.now()
+          const bondRes = applyCappedBondProgress({
+            pet: prev.pet,
+            dailyLogs: prev.dailyLogs,
+            rawDelta: 3,
+            nowMs,
+          })
+          if (bondRes.leveledUp) {
+            triggerLevelUpCelebration(prev.pet.name, bondRes.afterRank.title)
           }
 
           const hasSouvenir = prev.outing.souvenirs.some((s) => s.id === result.souvenir.id)
@@ -99,10 +102,10 @@ export function useOutingAndGps({
             ...prev,
             pet: {
               ...prev.pet,
-              bond: nextBond,
+              bond: bondRes.nextBond,
               activeExpression: '3clever',
               pendingTouchHint: result.touchHint,
-              lastInteractionAt: Date.now(),
+              lastInteractionAt: nowMs,
             },
             outing: {
               activeTrip: null,
@@ -110,10 +113,9 @@ export function useOutingAndGps({
               souvenirs: nextSouvenirs,
               visitedSpotIds: nextVisited,
             },
-            dailyLogs: updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
+            dailyLogs: updateDailyLogMap(bondRes.nextDailyLogs, todayKey, (cur) => ({
               ...cur,
               outingsToday: [...(cur.outingsToday ?? []), result.diaryNote].slice(-6),
-              ...(leveledUp ? { stageUpTo: afterStage.level as 2 | 3 | 4 } : {}),
             })),
           }
         })
@@ -265,31 +267,33 @@ export function useOutingAndGps({
         showWhisper(result.postcard.caption)
         showToast(`📷 已沖洗好「${result.postcard.placeLabel}」拍立得合照`)
         setState((prev) => {
-          const beforeStage = getBondStage(prev.pet.bond)
-          const nextBond = prev.pet.bond + 3
-          const afterStage = getBondStage(nextBond)
-          const leveledUp = afterStage.level > beforeStage.level
-          if (leveledUp) {
-            triggerLevelUpCelebration(prev.pet.name, afterStage.title)
+          const nowMs = Date.now()
+          const bondRes = applyCappedBondProgress({
+            pet: prev.pet,
+            dailyLogs: prev.dailyLogs,
+            rawDelta: 3,
+            nowMs,
+          })
+          if (bondRes.leveledUp) {
+            triggerLevelUpCelebration(prev.pet.name, bondRes.afterRank.title)
           }
           return {
             ...prev,
             pet: {
               ...prev.pet,
-              bond: nextBond,
+              bond: bondRes.nextBond,
               activeExpression: '4OAO',
               pendingTouchHint: result.touchHint,
-              lastInteractionAt: Date.now(),
+              lastInteractionAt: nowMs,
             },
             outing: {
               ...prev.outing,
               postcards: [result.postcard, ...prev.outing.postcards].slice(0, 24),
             },
-            dailyLogs: updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
+            dailyLogs: updateDailyLogMap(bondRes.nextDailyLogs, todayKey, (cur) => ({
               ...cur,
               photosShared: cur.photosShared + 1,
               outingsToday: [...(cur.outingsToday ?? []), result.diaryNote].slice(-6),
-              ...(leveledUp ? { stageUpTo: afterStage.level as 2 | 3 | 4 } : {}),
             })),
           }
         })

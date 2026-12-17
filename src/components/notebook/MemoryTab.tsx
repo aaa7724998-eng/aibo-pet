@@ -19,6 +19,7 @@ import type {
   PetProfile,
 } from '../../types/pet'
 import { ALL_CATEGORIES } from './helpers'
+import { BondMilestoneCard } from './BondMilestoneCard'
 import { CorePromotionBanner, LikedVoiceList, MemoryNoteList, PetInnerDesireBox } from './MemoryItemList'
 import { ResonanceCard } from './ResonanceCard'
 
@@ -123,6 +124,14 @@ export function MemoryTab({
 
   return (
     <>
+      <BondMilestoneCard
+        pet={pet}
+        dailyLogs={appState?.dailyLogs}
+        memoriesCount={memories.length}
+        diaryCount={diary.length}
+        postcardCount={appState?.outing.postcards.length ?? 0}
+        developerMode={developerMode}
+      />
       {appState && (
         <ResonanceCard
           appState={appState}

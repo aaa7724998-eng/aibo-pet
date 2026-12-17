@@ -7,8 +7,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { getBondStage } from '../services/bondStages'
-import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
+import { applyCappedBondProgress } from '../services/bondProgression'
 import {
   getHealthConnectStatus,
   type HealthConnectStatus,
@@ -168,12 +167,13 @@ export function useSleepCare({
       }
 
       setState((prev) => {
-        const beforeStage = getBondStage(prev.pet.bond)
-        const nextBond = prev.pet.bond + 2
-        const afterStage = getBondStage(nextBond)
-        const leveledUp = afterStage.level > beforeStage.level
-        if (leveledUp) triggerLevelUpCelebration(prev.pet.name, afterStage.title)
-        const todayKey = getDateKeyForTimestamp(now)
+        const bondRes = applyCappedBondProgress({
+          pet: prev.pet,
+          dailyLogs: prev.dailyLogs,
+          rawDelta: 2,
+          nowMs: now,
+        })
+        if (bondRes.leveledUp) triggerLevelUpCelebration(prev.pet.name, bondRes.afterRank.title)
         return {
           ...prev,
           sleep: {
@@ -183,17 +183,12 @@ export function useSleepCare({
           },
           pet: {
             ...prev.pet,
-            bond: nextBond,
+            bond: bondRes.nextBond,
             activeExpression: reaction.expression,
             pendingTouchHint: `對方剛睡了 ${formatSleepDuration(session.durationMin)} 醒來`,
             lastInteractionAt: now,
           },
-          dailyLogs: leveledUp
-            ? updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
-                ...cur,
-                stageUpTo: afterStage.level as 2 | 3 | 4,
-              }))
-            : prev.dailyLogs,
+          dailyLogs: bondRes.nextDailyLogs,
         }
       })
     })

@@ -7,6 +7,7 @@ import {
 } from 'react'
 import { extractEntitiesLocal, integrateMemoryIntoGraph } from '../services/associativeMemory'
 import { exportBackupNativeOrWeb } from '../services/backgroundBridge'
+import { applyCappedBondProgress } from '../services/bondProgression'
 import { getDateKeyForTimestamp, updateDailyLogMap } from '../services/diaryService'
 import { recordDebugEvent } from '../services/debugTrace'
 import { rebuildMemoriesFromTurnsMath } from '../services/mathMemoryEngine'
@@ -262,24 +263,26 @@ export function usePetMemoryActions({
         showWhisper(`「${target.text}」實現了耶！好開心。`)
         showToast(`✨ 願望實現：${target.text}`)
       }
-      const todayKey = getDateKeyForTimestamp(Date.now())
-      setState((prev) => ({
-        ...prev,
-        wishlist: prev.wishlist.map((w) =>
-          w.id === id
-            ? { ...w, done: nextDone, completedAt: nextDone ? Date.now() : undefined }
-            : w
-        ),
-        pet: nextDone
-          ? { ...prev.pet, bond: prev.pet.bond + 2, activeExpression: '3clever' }
-          : prev.pet,
-        dailyLogs: nextDone
-          ? updateDailyLogMap(prev.dailyLogs, todayKey, (cur) => ({
-              ...cur,
-              wishesDoneToday: [...(cur.wishesDoneToday ?? []), target.text].slice(-4),
-            }))
-          : prev.dailyLogs,
-      }))
+      const nowMs = Date.now()
+      const todayKey = getDateKeyForTimestamp(nowMs)
+      setState((prev) => {
+        const bondRes = nextDone
+          ? applyCappedBondProgress({ pet: prev.pet, dailyLogs: prev.dailyLogs, rawDelta: 2, nowMs })
+          : null
+        return {
+          ...prev,
+          wishlist: prev.wishlist.map((w) =>
+            w.id === id ? { ...w, done: nextDone, completedAt: nextDone ? nowMs : undefined } : w
+          ),
+          pet: bondRes ? { ...prev.pet, bond: bondRes.nextBond, activeExpression: '3clever' } : prev.pet,
+          dailyLogs: bondRes
+            ? updateDailyLogMap(bondRes.nextDailyLogs, todayKey, (cur) => ({
+                ...cur,
+                wishesDoneToday: [...(cur.wishesDoneToday ?? []), target.text].slice(-4),
+              }))
+            : prev.dailyLogs,
+        }
+      })
     },
     [setState, showToast, showWhisper, stateRef]
   )

@@ -11,10 +11,14 @@ afterEach(cleanup)
 function Harness({
   developerMode = false,
   memories = [],
+  petBond,
+  firstMetAt,
   spies,
 }: {
   developerMode?: boolean
   memories?: MemoryNote[]
+  petBond?: number
+  firstMetAt?: number
   spies: {
     onAddWish: (text: string, owner: 'aibo' | 'user') => void
     onAddMemory?: (text: string, category?: string, subject?: string) => void
@@ -25,7 +29,9 @@ function Harness({
   }
 }) {
   const [tab, setTab] = useState<NotebookTab>('diary')
-  const appState = createInitialPetState(1_700_000_000_000)
+  const appState = createInitialPetState(firstMetAt ?? 1_700_000_000_000)
+  if (typeof petBond === 'number') appState.pet.bond = petBond
+  if (typeof firstMetAt === 'number') appState.pet.firstMetAt = firstMetAt
   return (
     <NotebookDrawer
       open
@@ -243,5 +249,22 @@ describe('NotebookDrawer', () => {
 
     expect(screen.getByText('上個月去南港展覽館看展覽')).toBeTruthy()
     expect(screen.getByText('以前都點半糖珍奶')).toBeTruthy()
+  })
+
+  it('renders Lv.5+ companion rank and 30-day anniversary card in normal mode', () => {
+    const thirtyDaysAgo = Date.now() - 29 * 86_400_000
+    render(
+      <Harness
+        petBond={260}
+        firstMetAt={thirtyDaysAgo}
+        spies={{ onAddWish: vi.fn() }}
+      />
+    )
+    fireEvent.click(screen.getByRole('tab', { name: /記憶/ }))
+
+    expect(screen.getByRole('region', { name: '陪伴里程與紀念日' })).toBeTruthy()
+    expect(screen.getByText(/Lv\.5 默契拍檔/)).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toContain('滿月紀念')
+    expect(screen.queryByText(/今日熟悉度/)).toBeNull()
   })
 })

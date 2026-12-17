@@ -1,4 +1,6 @@
 import { Settings } from 'lucide-react'
+import { useState } from 'react'
+import { getAnniversaryStatus } from '../../services/bondProgression'
 import { formatMMSS } from '../../services/companionCare'
 import type { ActiveTrip, PetProfile, WeatherState } from '../../types/pet'
 import type { CareTab } from '../CompanionDrawer'
@@ -28,6 +30,16 @@ export function TopHud({
   onOpenLife,
   onOpenSettings,
 }: TopHudProps) {
+  const [nowMs] = useState(() => Date.now())
+  const anniversary = getAnniversaryStatus(
+    pet,
+    { memoriesCount: 0, diaryCount: 0, postcardCount: 0 },
+    nowMs
+  )
+  const subLabel = anniversary.activeCelebration
+    ? `${anniversary.activeCelebration.emoji} ${anniversary.activeCelebration.label} · 第 ${days} 天`
+    : `相伴第 ${days} 天`
+
   return (
     <header className="room-floating-hud">
       <div className="room-identity-pill">
@@ -36,8 +48,8 @@ export function TopHud({
           <div className="room-id-top">
             <span className="room-id-name">{pet.name}</span>
           </div>
-          <div className="room-bond-mini-wrap" title={`相伴第 ${days} 天`}>
-            <span className="room-id-sub">相伴第 {days} 天</span>
+          <div className="room-bond-mini-wrap" title={subLabel}>
+            <span className="room-id-sub">{subLabel}</span>
           </div>
         </div>
       </div>
