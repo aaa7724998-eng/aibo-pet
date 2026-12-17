@@ -19,7 +19,7 @@ const PET_FOOD_ASK_RE =
 const PET_AGENCY_ASK_RE =
   /(?:(?:你|妳)(?:有沒?有)?想(?:要)?(?:幹嘛|做什麼|去哪|玩什麼|做點什麼)|(?:你|妳)想要(?:什麼|啥)|(?:你|妳)(?:平常|最)?喜歡(?:什麼|做什麼)|有什麼(?:願望|想法|計畫|小念頭)|想做點什麼|想玩什麼)/
 
-function getCalendarMoodTag(now: Date): string {
+function getCalendarMoodTag(now: Date, suppressWeekendTag = false): string {
   const m = now.getMonth() + 1
   const d = now.getDate()
   const day = now.getDay()
@@ -31,6 +31,7 @@ function getCalendarMoodTag(now: Date): string {
   if (m === 12 && d === 24) return '（平安夜）'
   if (m === 12 && d === 25) return '（聖誕節）'
   if (m === 12 && d === 31) return '（跨年）'
+  if (suppressWeekendTag) return ''
   if (day === 5 && hour >= 17) return '（週五晚）'
   if (day === 0 || day === 6) return '（週末）'
   return ''
@@ -41,7 +42,11 @@ function getCalendarMoodTag(now: Date): string {
  * Gives Aibo natural awareness of date, day of week, time of day, weekend/holiday rhythm,
  * and conversation gap in <= 26 chars so normal chat stays effortless and human.
  */
-export function describeRichTimeContext(now: Date, lastInteractionAt: number): string {
+export function describeRichTimeContext(
+  now: Date,
+  lastInteractionAt: number,
+  options?: { suppressWeekendTag?: boolean }
+): string {
   const month = now.getMonth() + 1
   const date = now.getDate()
   const weekday = WEEKDAYS_ZH[now.getDay()]
@@ -58,7 +63,7 @@ export function describeRichTimeContext(now: Date, lastInteractionAt: number): s
   else if (hour >= 22 || hour < 2) period = '深夜'
   else period = '凌晨'
 
-  const moodTag = getCalendarMoodTag(now)
+  const moodTag = getCalendarMoodTag(now, Boolean(options?.suppressWeekendTag))
   const gapHours = Math.max(0, (now.getTime() - lastInteractionAt) / 3_600_000)
   let gapNote = ''
   if (gapHours >= 24) {

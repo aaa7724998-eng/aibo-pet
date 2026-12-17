@@ -52,6 +52,8 @@ export const DEFAULT_SETTINGS: PetSettings = {
   notificationsEnabled: true,
   autoDiaryEnabled: true,
   theme: 'system',
+  lifeRhythm: 'standard',
+  shiftDutyState: 'auto',
   developerMode: false,
 }
 

@@ -1,5 +1,6 @@
 import type { PetAppState, ResonanceState } from '../types/pet'
 import { extractEntitiesLocal } from './associativeMemory'
+import { resolveEffectiveRhythm } from './lifeRhythm'
 import { formatMemoryForPetPerspective, getMemorySubject } from './memoryPerspective'
 import { computePetInnerDesire } from './petDesireEngine'
 import {
@@ -282,6 +283,10 @@ export function evaluateProactiveEmergence(params: {
   const ambientForm = encodeAmbientForm(state, nowMs)
   const atoms = buildResonanceField(state, nowMs)
   const res = state.resonance
+  const rhythm = resolveEffectiveRhythm(state.settings, state.turns, nowMs)
+  const effectiveThreshold = Number(
+    clamp(PROACTIVE_FIRE_THRESHOLD + rhythm.proactiveThresholdDelta, 0.45, 0.85).toFixed(3)
+  )
 
   const scored: ScoredResonanceAtom[] = atoms
     .map((atom) => {
@@ -349,7 +354,7 @@ export function evaluateProactiveEmergence(params: {
       shouldFire: false,
       blockedReason: 'empty_field',
       pressure: 0,
-      threshold: PROACTIVE_FIRE_THRESHOLD,
+      threshold: effectiveThreshold,
       ambientForm,
       topAtoms: [],
       ...seeds,
@@ -361,7 +366,7 @@ export function evaluateProactiveEmergence(params: {
       shouldFire: false,
       blockedReason: 'waiting_for_user_reply',
       pressure,
-      threshold: PROACTIVE_FIRE_THRESHOLD,
+      threshold: effectiveThreshold,
       ambientForm,
       topAtoms,
       ...seeds,
@@ -373,7 +378,7 @@ export function evaluateProactiveEmergence(params: {
       shouldFire: false,
       blockedReason: 'global_cooldown',
       pressure,
-      threshold: PROACTIVE_FIRE_THRESHOLD,
+      threshold: effectiveThreshold,
       ambientForm,
       topAtoms,
       ...seeds,
@@ -386,19 +391,19 @@ export function evaluateProactiveEmergence(params: {
       shouldFire: false,
       blockedReason: 'too_recent_chat',
       pressure,
-      threshold: PROACTIVE_FIRE_THRESHOLD,
+      threshold: effectiveThreshold,
       ambientForm,
       topAtoms,
       ...seeds,
     }
   }
 
-  if (!force && (pressure < PROACTIVE_FIRE_THRESHOLD || lead.atom.inRefractory)) {
+  if (!force && (pressure < effectiveThreshold || lead.atom.inRefractory)) {
     return {
       shouldFire: false,
       blockedReason: 'below_threshold',
       pressure,
-      threshold: PROACTIVE_FIRE_THRESHOLD,
+      threshold: effectiveThreshold,
       ambientForm,
       topAtoms,
       ...seeds,
@@ -408,7 +413,7 @@ export function evaluateProactiveEmergence(params: {
   return {
     shouldFire: true,
     pressure,
-    threshold: PROACTIVE_FIRE_THRESHOLD,
+    threshold: effectiveThreshold,
     ambientForm,
     topAtoms,
     ...seeds,

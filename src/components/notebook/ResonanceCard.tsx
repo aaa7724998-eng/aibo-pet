@@ -1,5 +1,6 @@
 import { Sparkles } from 'lucide-react'
 import { useMemo } from 'react'
+import { resolveEffectiveRhythm } from '../../services/lifeRhythm'
 import { evaluateProactiveEmergence } from '../../services/resonanceField'
 import type { PetAppState } from '../../types/pet'
 
@@ -36,6 +37,11 @@ export function ResonanceCard({
   const emergence = useMemo(
     () => evaluateProactiveEmergence({ state: appState }),
     [appState]
+  )
+
+  const rhythm = useMemo(
+    () => resolveEffectiveRhythm(appState.settings, appState.turns),
+    [appState.settings, appState.turns]
   )
 
   const form = appState.resonance?.emaForm ?? emergence.ambientForm
@@ -83,6 +89,21 @@ export function ResonanceCard({
       <div className="field-hint" style={{ marginTop: 3 }}>
         {statusText}
       </div>
+      {rhythm.badgeLabel && (
+        <div
+          style={{
+            display: 'inline-block',
+            marginTop: 5,
+            fontSize: 11.5,
+            padding: '2px 8px',
+            borderRadius: 999,
+            background: 'var(--bg-page)',
+            color: 'var(--ink-muted)',
+          }}
+        >
+          {rhythm.badgeLabel}
+        </div>
+      )}
 
       <div
         style={{

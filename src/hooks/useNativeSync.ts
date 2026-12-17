@@ -108,14 +108,21 @@ export function useNativeSync({
     resonanceTopic,
   ])
 
-  // Re-schedule 4-stage gentle notifications only when stage level, name, or toggle changes
+  // Re-schedule 4-stage gentle notifications only when stage level, name, rhythm, or toggle changes
   useEffect(() => {
     if (!hydratedFromIdb || !isNative || !state.settings.notificationsEnabled) return
-    void scheduleDailyPetNotifications(state.pet.name, stateRef.current.pet.bond)
+    void scheduleDailyPetNotifications(
+      state.pet.name,
+      stateRef.current.pet.bond,
+      state.settings.lifeRhythm,
+      state.settings.shiftDutyState
+    )
   }, [
     hydratedFromIdb,
     isNative,
     state.settings.notificationsEnabled,
+    state.settings.lifeRhythm,
+    state.settings.shiftDutyState,
     state.pet.name,
     stage.level,
     stateRef,

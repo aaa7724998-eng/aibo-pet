@@ -57,4 +57,50 @@ describe('SettingsModal', () => {
     renderModal(true, false, true)
     expect(screen.queryByText(/匯出微調資料/)).toBeNull()
   })
+
+  it('changes life rhythm mode and shows standby/off-duty controls when shift_standby is active', () => {
+    const onUpdateSettings = vi.fn()
+    const pet = createInitialPetState(1_700_000_000_000).pet
+    const { rerender } = render(
+      <SettingsModal
+        open
+        settings={{ ...DEFAULT_SETTINGS, lifeRhythm: 'standard', shiftDutyState: 'auto' }}
+        pet={pet}
+        memories={[]}
+        onClose={vi.fn()}
+        onUpdateSettings={onUpdateSettings}
+        onExportBackup={vi.fn()}
+        onImportBackup={vi.fn()}
+        onClearChat={vi.fn()}
+        onResetAll={vi.fn()}
+        onToast={vi.fn()}
+      />
+    )
+
+    expect(screen.queryByRole('button', { name: /備勤中/ })).toBeNull()
+    fireEvent.change(screen.getByLabelText('生活作息節律'), {
+      target: { value: 'shift_standby' },
+    })
+    expect(onUpdateSettings).toHaveBeenCalledWith({ lifeRhythm: 'shift_standby' })
+
+    rerender(
+      <SettingsModal
+        open
+        settings={{ ...DEFAULT_SETTINGS, lifeRhythm: 'shift_standby', shiftDutyState: 'auto' }}
+        pet={pet}
+        memories={[]}
+        onClose={vi.fn()}
+        onUpdateSettings={onUpdateSettings}
+        onExportBackup={vi.fn()}
+        onImportBackup={vi.fn()}
+        onClearChat={vi.fn()}
+        onResetAll={vi.fn()}
+        onToast={vi.fn()}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /備勤中/ }))
+    expect(onUpdateSettings).toHaveBeenCalledWith({ shiftDutyState: 'on_duty' })
+    expect(screen.getByRole('button', { name: /排休中/ })).toBeTruthy()
+  })
 })

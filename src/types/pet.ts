@@ -33,6 +33,9 @@ export interface ChatImage {
   previewUrl: string
 }
 
+export type LifeRhythmMode = 'standard' | 'shift_standby' | 'night_owl'
+export type ShiftDutyState = 'auto' | 'on_duty' | 'off_duty'
+
 export interface PetSettings {
   provider: ProviderId
   geminiApiKey: string
@@ -52,6 +55,8 @@ export interface PetSettings {
   notificationsEnabled: boolean
   autoDiaryEnabled: boolean
   theme: 'system' | 'light' | 'dark'
+  lifeRhythm?: LifeRhythmMode
+  shiftDutyState?: ShiftDutyState
   /** Shows engineering/debug controls (Resonance metrics, QLoRA marks, Prompt viewer, rebuild buttons) */
   developerMode?: boolean
 }

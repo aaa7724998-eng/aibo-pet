@@ -123,6 +123,8 @@ export function buildPetSystemPromptDetailed(params: {
   subconsciousNote?: string
   proactiveSeed?: string
   searchFact?: string
+  rhythmHint?: string
+  suppressWeekendTag?: boolean
   now?: Date
 }): BuiltPromptResult {
   const {
@@ -139,11 +141,17 @@ export function buildPetSystemPromptDetailed(params: {
     subconsciousNote = '',
     proactiveSeed = '',
     searchFact = '',
+    rhythmHint = '',
+    suppressWeekendTag = false,
     now = new Date(),
   } = params
 
   const stage = getBondStage(pet.bond)
-  const timeNote = describeRichTimeContext(now, pet.lastChatAt ?? pet.lastInteractionAt)
+  const baseTimeNote = describeRichTimeContext(now, pet.lastChatAt ?? pet.lastInteractionAt, {
+    suppressWeekendTag,
+  })
+  const cleanRhythm = rhythmHint.trim()
+  const timeNote = cleanRhythm ? `${baseTimeNote}${cleanRhythm}` : baseTimeNote
   const ownerLine = pet.ownerName.trim()
     ? `對方叫「${pet.ownerName.trim()}」（平常直接叫「你」或偶爾叫名字都很自然）。`
     : '你還不知道對方叫什麼，先自然叫「你」就好。'

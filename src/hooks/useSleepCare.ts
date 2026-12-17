@@ -134,6 +134,7 @@ export function useSleepCare({
         endTimeMs: now,
         source: 'companion',
         sourceLabel: est.sourceLabel,
+        rhythmMode: snap.settings.lifeRhythm,
         ...(hasEstStages
           ? {
               deepMin: est.deepMin,
@@ -253,7 +254,12 @@ export function useSleepCare({
       start.setHours(bedHour, 0, 0, 0)
       const startMs = start.getTime()
       const endMs = startMs + Math.round(hours * 60) * 60_000
-      const session = createSleepSession({ startTimeMs: startMs, endTimeMs: endMs, source: 'manual' })
+      const session = createSleepSession({
+        startTimeMs: startMs,
+        endTimeMs: endMs,
+        source: 'manual',
+        rhythmMode: stateRef.current.settings.lifeRhythm,
+      })
       const reaction = getWakeupPetReaction(stateRef.current.pet.bond, session)
       showWhisper(reaction.text)
       showToast(`🌙 已記下昨晚睡眠 ${formatSleepDuration(session.durationMin)}（${session.score} 分）`)

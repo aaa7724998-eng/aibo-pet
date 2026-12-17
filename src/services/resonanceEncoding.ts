@@ -1,4 +1,5 @@
 import type { DynamicFormVector, PetAppState, ResonanceState } from '../types/pet'
+import { applyRhythmToAmbientForm, resolveEffectiveRhythm } from './lifeRhythm'
 import { formatSleepDuration } from './sleepService'
 import { clamp } from './textSimilarity'
 
@@ -255,9 +256,11 @@ export function encodeAmbientForm(state: PetAppState, nowMs = Date.now()): Dynam
     urgency: clamp(urgency, 0, 1),
     novelty: 0.7,
   }
+  const rhythm = resolveEffectiveRhythm(state.settings, state.turns, nowMs)
+  const rhythmBase = applyRhythmToAmbientForm(base, rhythm, hour)
   return state.resonance?.emaForm && gapHours < 4
-    ? blendEmaForm(state.resonance.emaForm, base, 0.65)
-    : base
+    ? blendEmaForm(state.resonance.emaForm, rhythmBase, 0.65)
+    : rhythmBase
 }
 
 export function isAtomRefractory(

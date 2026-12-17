@@ -1,15 +1,62 @@
+import {
+  LIFE_RHYTHM_META,
+  SHIFT_DUTY_META,
+} from '../../services/lifeRhythm'
 import { isTtsSupported } from '../../services/ttsService'
-import type { PetSettings } from '../../types/pet'
+import type { LifeRhythmMode, PetSettings, ShiftDutyState } from '../../types/pet'
 
 interface Props {
   settings: PetSettings
   onUpdateSettings: (patch: Partial<PetSettings>) => void
 }
 
-/** Temperature + background memory + auto diary. */
+/** Temperature + background memory + auto diary + life rhythm. */
 export function BehaviorSection({ settings, onUpdateSettings }: Props) {
+  const activeRhythm: LifeRhythmMode = settings.lifeRhythm ?? 'standard'
+  const activeDuty: ShiftDutyState = settings.shiftDutyState ?? 'auto'
+
   return (
     <>
+      <div className="field-group">
+        <label className="field-label" htmlFor="life-rhythm-select">
+          生活作息節律
+        </label>
+        <select
+          id="life-rhythm-select"
+          className="select-input"
+          value={activeRhythm}
+          onChange={(e) =>
+            onUpdateSettings({ lifeRhythm: e.target.value as LifeRhythmMode })
+          }
+        >
+          {(Object.keys(LIFE_RHYTHM_META) as LifeRhythmMode[]).map((mode) => (
+            <option key={mode} value={mode}>
+              {LIFE_RHYTHM_META[mode].label}
+            </option>
+          ))}
+        </select>
+        <div className="field-hint">{LIFE_RHYTHM_META[activeRhythm].description}</div>
+      </div>
+
+      {activeRhythm === 'shift_standby' && (
+        <div className="field-group">
+          <div className="field-label">目前值勤狀態</div>
+          <div className="seg-tabs">
+            {(['auto', 'on_duty', 'off_duty'] as ShiftDutyState[]).map((duty) => (
+              <button
+                key={duty}
+                type="button"
+                className={`seg-tab ${activeDuty === duty ? 'active' : ''}`}
+                aria-pressed={activeDuty === duty}
+                onClick={() => onUpdateSettings({ shiftDutyState: duty })}
+              >
+                {SHIFT_DUTY_META[duty]}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="field-group">
         <label className="field-label" htmlFor="temp-slider">
           語氣活潑度（Temperature：{settings.temperature.toFixed(2)}）

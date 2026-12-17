@@ -1,5 +1,6 @@
 import type { PetAppState } from '../types/pet'
 import { extractEntitiesLocal, getMemoryEntities } from './associativeMemory'
+import { resolveEffectiveRhythm } from './lifeRhythm'
 import { getMemorySubject } from './memoryPerspective'
 
 export type PetDesireOrigin = 'memory' | 'wish' | 'sensory'
@@ -147,8 +148,8 @@ export function computePetInnerDesire(
 ): PetDesireSnapshot {
   const d = new Date(nowMs)
   const hour = d.getHours()
-  const day = d.getDay()
-  const isWeekend = day === 0 || day === 6
+  const rhythm = resolveEffectiveRhythm(state.settings, state.turns, nowMs)
+  const isWeekend = rhythm.isRestDay
   const slot = Math.floor(hour / 3)
   const dateKey = formatLocalDateKey(d)
   const slotKey = `${dateKey}-s${slot}`
@@ -279,15 +280,20 @@ export function computePetInnerDesire(
       salience: 0.65,
     }
   } else {
+    const standbyVibes: SensoryAxisSeed[] = [
+      { id: 'standby_calm', emoji: '🫶', vibe: '值班空檔步調穩穩的，想安靜窩在旁邊不吵你、有空就聊兩句', reason: '備勤待命期間安靜陪伴', entities: ['備勤', '陪伴'] },
+    ]
     const vibePool = isRainy
       ? RAINY_ACTIVITY_VIBES
-      : hour >= 22 || hour < 5
-        ? NIGHT_ACTIVITY_VIBES
-        : hour >= 5 && hour < 10
-          ? MORNING_ACTIVITY_VIBES
-          : hour >= 10 && hour < 17
-            ? DAYTIME_ACTIVITY_VIBES
-            : EVENING_ACTIVITY_VIBES
+      : rhythm.duty === 'on_duty'
+        ? standbyVibes
+        : hour >= 22 || hour < 5
+          ? NIGHT_ACTIVITY_VIBES
+          : hour >= 5 && hour < 10
+            ? MORNING_ACTIVITY_VIBES
+            : hour >= 10 && hour < 17
+              ? DAYTIME_ACTIVITY_VIBES
+              : EVENING_ACTIVITY_VIBES
     const u = pickBySeed(vibePool, petSeed >>> 1)
     activityUrge = {
       id: `sensory_act_${u.id}`,

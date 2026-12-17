@@ -26,6 +26,7 @@ import {
 import { getBondStage } from './bondStages'
 import { recordDebugEvent } from './debugTrace'
 import { isStaleEpisode } from './hippocampus'
+import { resolveEffectiveRhythm } from './lifeRhythm'
 import { buildPetSystemPromptDetailed, inferUserStyleHint } from './promptBuilder'
 import { parsePetReply } from './replyParser'
 import { dedupRepeatedVerbalTic } from './replyVarietyGuard'
@@ -114,6 +115,7 @@ export async function generatePetReply(
     return { bubbles: generateDemoPetReply(pet, turns), modelUsed: 'demo' }
   }
 
+  const rhythm = resolveEffectiveRhythm(settings, turns)
   const built = buildPetSystemPromptDetailed({
     pet,
     memories,
@@ -127,6 +129,8 @@ export async function generatePetReply(
     extraContext,
     subconsciousNote,
     searchFact,
+    rhythmHint: rhythm.contextTag,
+    suppressWeekendTag: rhythm.suppressWeekendTag,
   })
   const history = buildConversationHistory(turns, 16)
   if (history.length === 0) {
@@ -392,6 +396,7 @@ export async function generateProactivePetOpener(params: {
   const petCoreMemories = memories
     .filter((m) => !m.supersededById && m.subject === 'pet' && !isStaleEpisode(m, nowMs))
     .slice(0, 2)
+  const rhythm = resolveEffectiveRhythm(settings, recentTurns, nowMs)
   const built = buildPetSystemPromptDetailed({
     pet,
     memories,
@@ -399,6 +404,8 @@ export async function generateProactivePetOpener(params: {
     likedVoicePairs,
     userStyleHint: inferUserStyleHint(recentTurns ?? []),
     proactiveSeed: topicSeed,
+    rhythmHint: rhythm.contextTag,
+    suppressWeekendTag: rhythm.suppressWeekendTag,
   })
 
   const recentContextLines = (recentTurns ?? [])

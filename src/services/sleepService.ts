@@ -1,4 +1,4 @@
-import type { ChatTurn, ExpressionId, SleepSession, SleepState } from '../types/pet'
+import type { ChatTurn, ExpressionId, LifeRhythmMode, SleepSession, SleepState } from '../types/pet'
 import { uid } from '../utils/id'
 import { getBondStage } from './bondStages'
 
@@ -25,7 +25,8 @@ export function hasSleepStages(session: SleepStageBreakdown | null | undefined):
 export function computeSleepScore(
   durationMin: number,
   startTimeMs: number,
-  stages?: SleepStageBreakdown
+  stages?: SleepStageBreakdown,
+  rhythmMode: LifeRhythmMode = 'standard'
 ): number {
   const hours = durationMin / 60
   const staged = hasSleepStages(stages)
@@ -42,7 +43,9 @@ export function computeSleepScore(
 
   const startHour = new Date(startTimeMs).getHours()
   let bedScore = maxBedPts
-  if (startHour >= 22 || startHour === 0) {
+  if (rhythmMode !== 'standard') {
+    bedScore = Math.round(maxBedPts * 0.92)
+  } else if (startHour >= 22 || startHour === 0) {
     bedScore = maxBedPts
   } else if (startHour === 1) {
     bedScore = Math.round(maxBedPts * 0.68)
@@ -115,6 +118,7 @@ export function createSleepSession(params: {
   remMin?: number
   lightMin?: number
   awakeMin?: number
+  rhythmMode?: LifeRhythmMode
 }): SleepSession {
   const safeEnd = Math.max(params.startTimeMs + 60_000, params.endTimeMs)
   const durationMin = Math.max(1, Math.round((safeEnd - params.startTimeMs) / 60_000))
@@ -133,7 +137,7 @@ export function createSleepSession(params: {
     remMin: params.remMin,
     lightMin: params.lightMin,
     awakeMin: params.awakeMin,
-    score: computeSleepScore(durationMin, params.startTimeMs, stages),
+    score: computeSleepScore(durationMin, params.startTimeMs, stages, params.rhythmMode ?? 'standard'),
     source: params.source,
     sourceLabel: params.sourceLabel,
   }

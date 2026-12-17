@@ -8,6 +8,8 @@ import {
   scheduleNativeTestNotification,
 } from './backgroundBridge'
 import { getBondStage } from './bondStages'
+import { buildRhythmDailyNotificationCopy } from './lifeRhythm'
+import type { LifeRhythmMode, ShiftDutyState } from '../types/pet'
 
 export function isNativeAndroid(): boolean {
   return Capacitor.isNativePlatform()
@@ -99,16 +101,18 @@ let lastDailyScheduleAt = 0
 
 export async function scheduleDailyPetNotifications(
   petName: string,
-  bond: number
+  bond: number,
+  rhythmMode: LifeRhythmMode = 'standard',
+  dutyState: ShiftDutyState = 'auto'
 ): Promise<{ ok: boolean; message: string }> {
   if (!Capacitor.isNativePlatform()) {
     return { ok: false, message: '定時通知需在安裝後的 Android App 中啟用。' }
   }
   const stage = getBondStage(bond)
-  const sig = `${petName.trim() || 'Aibo'}|${stage.id}`
+  const sig = `${petName.trim() || 'Aibo'}|${stage.id}|${rhythmMode}|${dutyState}`
   const now = Date.now()
   if (sig === lastDailyScheduleSig && now - lastDailyScheduleAt < 3000) {
-    return { ok: true, message: '已排程每日 12:15 / 21:00 / 23:30 溫柔提醒（逾時自動略過不誤報）' }
+    return { ok: true, message: '已排程每日溫柔提醒（逾時自動略過不誤報）' }
   }
   try {
     const perm = await LocalNotifications.requestPermissions()
@@ -123,11 +127,17 @@ export async function scheduleDailyPetNotifications(
     } catch {
       // ignore
     }
-    const items = buildStageDailyNotificationCopy(petName, bond)
+    const items = buildRhythmDailyNotificationCopy(
+      petName,
+      bond,
+      rhythmMode,
+      dutyState,
+      buildStageDailyNotificationCopy
+    )
     await scheduleNativeDailyNotifications(items)
     lastDailyScheduleSig = sig
     lastDailyScheduleAt = Date.now()
-    return { ok: true, message: '已排程每日 12:15 / 21:00 / 23:30 溫柔提醒（逾時自動略過不誤報）' }
+    return { ok: true, message: '已排程每日溫柔提醒（逾時自動略過不誤報）' }
   } catch (err) {
     return { ok: false, message: err instanceof Error ? err.message : '排程通知失敗' }
   }
@@ -149,7 +159,9 @@ export async function cancelDailyPetNotifications(): Promise<void> {
 
 export async function sendTestPetNotification(
   petName: string,
-  bond: number
+  bond: number,
+  rhythmMode: LifeRhythmMode = 'standard',
+  dutyState: ShiftDutyState = 'auto'
 ): Promise<{ ok: boolean; message: string }> {
   if (!Capacitor.isNativePlatform()) {
     return { ok: false, message: '測試系統通知需在 Android App 中執行。' }
@@ -159,7 +171,13 @@ export async function sendTestPetNotification(
     if (perm.display !== 'granted') {
       return { ok: false, message: '請先授權通知權限。' }
     }
-    const items = buildStageDailyNotificationCopy(petName, bond)
+    const items = buildRhythmDailyNotificationCopy(
+      petName,
+      bond,
+      rhythmMode,
+      dutyState,
+      buildStageDailyNotificationCopy
+    )
     await scheduleNativeTestNotification(items[1].title, items[1].body, 5000)
     return { ok: true, message: '已預約！按 Home 鍵回到桌面，5 秒後會跳出通知 🔔' }
   } catch (err) {
